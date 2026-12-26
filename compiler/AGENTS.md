@@ -90,7 +90,10 @@ load the `sapphire-red-team` skill
   # link tests.
   cargo build --manifest-path compiler/Cargo.toml -p sapphire-runtime
   cargo test --manifest-path compiler/Cargo.toml --workspace
+  # Full E2E-merged coverage (>=83% workspace & >=90% pure-Rust runtime floors)
+  # plus >=90% PR diff coverage; pass `--mode unit` for fast local iteration:
   pipenv run coverage-rust
+  pipenv run python -m tools.rust_coverage --mode unit
   pipenv run coverage-rust-diff
   MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test --manifest-path compiler/Cargo.toml -p sapphire-runtime
   SAPPHIRE_NATIVE_SANITIZERS=address,undefined pipenv run python -m unittest testing.e2e.native_e2e_test -v

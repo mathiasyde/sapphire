@@ -3,11 +3,13 @@
 Runnable `.sp` examples demonstrating core Sapphire language features, memory
 management, host interoperability, and idioms.
 
-Run any sample with the Python backend (default) or Lua 5.1 backend:
+Run any portable sample with the Python (default), Lua 5.1, or Stage 1 native
+LLVM backend:
 
 ```bash
 sapphire samples/overview.sp
 sapphire samples/overview.sp -t lua
+sapphire samples/overview.sp -t native --release
 ```
 
 ## Start here

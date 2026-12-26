@@ -360,6 +360,9 @@ Releases adhere to [semantic versioning](https://semver.org/)
 1. **Bump the compiler version in synchronized locations** (validated strictly
    by `release.yml`):
    * `pyproject.toml` under `[project] version`
+   * `compiler/Cargo.toml` under `[workspace.package] version` (and refresh
+     `compiler/Cargo.lock` with
+     `cargo check --manifest-path compiler/Cargo.toml`)
    * `sapphire/cli/sapphire.py` fallback string in `_get_cli_version()`
    * Only if the VS Code extension itself changed: also bump
      `tools/vscode-extension/package.json` (`"version"`), its lockfile

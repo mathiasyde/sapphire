@@ -160,3 +160,77 @@ func test_clear_collection_before_arena_reset(): int {
   return items.size() * 100 + items[0].hp;
 }
 
+struct SharedBoxStore {
+  var item: SharedRef<RefBox>;
+}
+
+impl SharedBoxStore {
+  func __copy__(): SharedBoxStore {
+    return SharedBoxStore { item = self.item.share() };
+  }
+}
+
+func clone_optional_store(store: SharedBoxStore?): SharedBoxStore? {
+  return copy store;
+}
+
+@test
+func test_explicit_copy_optional_custom_copy_survives_drop(): int {
+  var saved: SharedBoxStore? = none;
+  {
+    let local_store = SharedBoxStore {
+      item = SharedRef(RefBox { val = 42 }),
+    };
+    saved = clone_optional_store(local_store);
+  }
+  let empty = clone_optional_store(none);
+  var bonus = empty == none ? 1 : 0;
+  if let s ?= saved {
+    return s.item.val + bonus;
+  }
+  return -1;
+}
+
+struct UniqueRefHolder {
+  var inner: Ref<RefBox>;
+}
+
+@test
+func test_explicit_copy_optional_ref_and_struct_with_ref(): int {
+  var r1: Ref<RefBox>? = Ref(RefBox { val = 10 });
+  var r2: Ref<RefBox>? = copy r1;
+  if var v ?= r2 {
+    v.val = 99;
+  }
+  var opt_score = 0;
+  if let a ?= r1 {
+    if let b ?= r2 {
+      opt_score = a.val * 100 + b.val;
+    }
+  }
+
+  var h1 = UniqueRefHolder { inner = Ref(RefBox { val = 7 }) };
+  var h2 = copy h1;
+  h2.inner.val = 88;
+  let holder_score = h1.inner.val * 100 + h2.inner.val;
+  // 1099 + 788 = 1887
+  return opt_score + holder_score;
+}
+
+@test
+func test_explicit_copy_nested_optional_custom_copy(): int {
+  var saved: SharedBoxStore?? = none;
+  {
+    let inner: SharedBoxStore?? = SharedBoxStore {
+      item = SharedRef(RefBox { val = 55 }),
+    };
+    saved = copy inner;
+  }
+  if let outer ?= saved {
+    if let store ?= outer {
+      return store.item.val;
+    }
+  }
+  return -1;
+}
+

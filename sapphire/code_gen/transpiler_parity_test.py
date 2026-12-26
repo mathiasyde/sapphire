@@ -2500,6 +2500,59 @@ func main() {
       self.assertEqual(py_res.stdout.strip(), "true|true|true")
       self.assertEqual(lua_res.stdout.strip(), "true|true|true")
 
+  def test_explicit_copy_optional_raii_custom_copy_and_ref_parity(self):
+    """Explicit copy on Optional<__copy__>, Optional<Ref>, and Ref-holder."""
+    code = """
+    struct Cell { var v: int; }
+    struct Store { var item: SharedRef<Cell>; }
+    impl Store {
+      func __copy__(): Store {
+        return Store { item = self.item.share() };
+      }
+    }
+    struct RefHolder { var inner: Ref<Cell>; }
+    func clone_opt(s: Store?): Store? { return copy s; }
+    func run_explicit_copy_checks(): String {
+      var saved: Store? = none;
+      {
+        let local_store = Store { item = SharedRef(Cell { v = 42 }) };
+        saved = clone_opt(local_store);
+      }
+      let empty = clone_opt(none);
+
+      var nested: Store?? = none;
+      {
+        let inner: Store?? = Store { item = SharedRef(Cell { v = 55 }) };
+        nested = copy inner;
+      }
+
+      var r1: Ref<Cell>? = Ref(Cell { v = 10 });
+      var r2: Ref<Cell>? = copy r1;
+      if var v ?= r2 { v.v = 99; }
+
+      var h1 = RefHolder { inner = Ref(Cell { v = 7 }) };
+      var h2 = copy h1;
+      h2.inner.v = 88;
+
+      let opt_num: int? = 3;
+      let copied_num = copy opt_num;
+
+      var s_val = -1;
+      if let s ?= saved { s_val = s.item.v; }
+      var n_val = -1;
+      if let o ?= nested { if let b ?= o { n_val = b.item.v; } }
+      var r_pair = -1;
+      if let a ?= r1 { if let b ?= r2 { r_pair = a.v * 100 + b.v; } }
+      let h_pair = h1.inner.v * 100 + h2.inner.v;
+      let c_val = copied_num ?? 0;
+      return f"{s_val}|{empty == none}|{n_val}|{r_pair}|{h_pair}|{c_val}";
+    }
+    export { run_explicit_copy_checks }
+    """
+    py_val, lua_val = self._execute_both(code, "run_explicit_copy_checks")
+    self.assertEqual(py_val, lua_val)
+    self.assertEqual(py_val, "42|true|55|1099|788|3")
+
 
 if __name__ == "__main__":
   unittest.main()

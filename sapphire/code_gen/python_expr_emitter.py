@@ -562,7 +562,9 @@ class PythonExprMixin(_PythonTranspilerBase):
 
     inferred = self.get_inferred_type(node.expr)
     is_opt = isinstance(inferred, OptionalType)
-    unwrapped = inferred.base_type if is_opt else inferred
+    unwrapped = inferred
+    while isinstance(unwrapped, OptionalType):
+      unwrapped = unwrapped.base_type
     if (
       not is_opt
       and isinstance(unwrapped, StructType)
@@ -606,7 +608,9 @@ class PythonExprMixin(_PythonTranspilerBase):
       self.emit(f"{cls_name}._sp_copy(")
       self.visit(node.expr)
       self.emit(")")
-    elif inferred is not None and self._is_immutable_value_type(inferred):
+    elif inferred is not None and self._is_explicit_copy_noop_type(inferred):
+      # Only truly immutable/handle-identity types are no-ops for explicit
+      # `copy`; optional RAII/custom-copy structs and `Ref<T>` must still copy.
       self.visit(node.expr)
     else:
       self.emit("_sapphire_copy(")

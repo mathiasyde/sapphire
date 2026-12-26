@@ -23,5 +23,8 @@ pub use error::LlvmCodegenError;
 pub use layout::{compute_type_layout, TypeLayout};
 
 #[cfg(test)]
+mod verify_test_util;
+
+#[cfg(test)]
 #[path = "lib_test.rs"]
 mod tests;

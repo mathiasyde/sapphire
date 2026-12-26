@@ -434,7 +434,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
   )
   parser.add_argument(
     "--opt",
-    choices=["0", "2", "both"],
+    choices=["0", "2", "3", "both", "all"],
     default=None,
     help="Optimization level(s) forwarded to `diff_compiler.py`.",
   )

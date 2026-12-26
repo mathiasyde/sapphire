@@ -148,4 +148,5 @@ fn emits_optional_nested_tag_unwrap_and_none_global() {
     ] {
         assert!(ir.contains(expected), "missing `{expected}` in:\n{ir}");
     }
+    crate::verify_test_util::assert_valid_llvm_ir(&ir);
 }

@@ -254,6 +254,7 @@ jobs:
     env:
       PIPENV_PYTHON: "3.14"
       SAPPHIRE_NATIVE_SANITIZERS: "address,undefined"
+      SAPPHIRE_VERIFY_LLVM_IR: "1"
       UBSAN_OPTIONS: "halt_on_error=1:print_stacktrace=1"
     steps:
       - name: Check out code
@@ -302,8 +303,8 @@ jobs:
       - name: Run Sample Parity Matrix under ASan+UBSan
         run: pipenv run python tools/diff_compiler.py --phase 7 --asan
 
-      - name: Run Expanded Differential Fuzzer (Python vs Lua vs Native -O0/-O2) under ASan+UBSan
-        run: pipenv run python testing/e2e/fuzz_diff.py --cases 30 --opt both --asan
+      - name: Run Expanded Differential Fuzzer (Python vs Lua vs Native -O0/-O2/-O3) under ASan+UBSan
+        run: pipenv run python testing/e2e/fuzz_diff.py --cases 30 --opt all --asan
 
   vscode-extension:
     name: Test VS Code Extension

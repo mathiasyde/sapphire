@@ -219,6 +219,45 @@ class MirCollectionsLowererTest(unittest.TestCase):
     self.assertIn("@intrinsic(Map.insert)", text)
     self.assertIn("@intrinsic(Array.eq)", text)
 
+  def test_empty_map_and_array_literals_in_optional_slots(self) -> None:
+    """Verifies `{}` and `[]` unwrap `OptionalType` expected target types."""
+    source = """
+      struct Tile {
+        var id: int = 0;
+      }
+      struct Layer {
+        var grid: [int: [int: Tile]]?;
+        var tags: [String]?;
+      }
+      func exercise(): int {
+        let layer = Layer { grid = {}, tags = [] };
+        let nested_opt_map: [String: int]?? = {};
+        let nested_opt_arr: [int]?? = [];
+        var score = 0;
+        if let g ?= layer.grid {
+          score += g.empty() ? 1 : 0;
+        }
+        if let t ?= layer.tags {
+          score += t.empty() ? 2 : 0;
+        }
+        if let inner ?= nested_opt_map {
+          if let m ?= inner {
+            score += m.empty() ? 4 : 0;
+          }
+        }
+        if let inner ?= nested_opt_arr {
+          if let a ?= inner {
+            score += a.empty() ? 8 : 0;
+          }
+        }
+        return score;
+      }
+    """
+    program = lower_source(source)
+    text = self._assert_python_and_rust_parity(program)
+    self.assertIn("@intrinsic(Map.init)", text)
+    self.assertIn("@intrinsic(Array.init)", text)
+
 
 if __name__ == "__main__":
   unittest.main()

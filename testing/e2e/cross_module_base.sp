@@ -7,7 +7,10 @@
 export {
   BaseActor,
   BaseKind,
+  HostEngine,
+  HostService,
   Renderable,
+  call_shared_host_service,
   read_render_score,
 }
 
@@ -19,6 +22,17 @@ enum BaseKind {
 trait Renderable {
   func render_score(): int;
 }
+
+trait HostService {
+  static func scale(value: int): int;
+}
+
+struct HostEngine {
+  var service: HostService;
+}
+
+@extern
+var shared_host: HostEngine;
 
 struct BaseActor {
   var base_power: int = 10;
@@ -33,4 +47,8 @@ impl Renderable for BaseActor {
 
 func read_render_score(r: Renderable): int {
   return r.render_score();
+}
+
+func call_shared_host_service(value: int): int {
+  return shared_host.service.scale(value);
 }

@@ -67,7 +67,6 @@ from sapphire.mir.schema import (
   OptionalType,
   ProtoDef,
   ProtoType,
-  ReceiverKind,
   RefType,
   Rvalue,
   SharedRefType,
@@ -575,11 +574,10 @@ class _MirStrictChecksMixin:
     if not (0 <= callee.method_index < len(td.kind.methods)):
       return
     sig = td.kind.methods[callee.method_index]
-    exp_n = (
-      len(sig.params)
-      if sig.receiver_kind == ReceiverKind.STATIC
-      else len(sig.params) + 1
-    )
+    # Every TraitMethod call passes the TraitUnion receiver as args[0] so
+    # `trait_lowering` can switch on `__tag`, even for `static func` methods
+    # where the concrete target omits `self`.
+    exp_n = len(sig.params) + 1
     if len(arg_types) != exp_n:
       self._err(
         f"{ctx}: TraitMethod {td.name}.{sig.name} expects {exp_n} args, "

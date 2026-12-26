@@ -340,3 +340,40 @@ func test_trait_explicit_copy_isolation(): int {
   cloned.bump(1);
   return orig.value() * 100 + cloned.value();
 }
+
+trait StaticBackend {
+  static func compute(base: int, factor: int): int;
+}
+
+struct DoubleBackend {}
+
+impl StaticBackend for DoubleBackend {
+  static func compute(base: int, factor: int): int {
+    return base * factor * 2;
+  }
+}
+
+struct TripleBackend {}
+
+impl StaticBackend for TripleBackend {
+  static func compute(base: int, factor: int): int {
+    return base * factor * 3;
+  }
+}
+
+struct BackendHolder {
+  var backend: StaticBackend;
+}
+
+@extern
+var static_host: BackendHolder;
+
+@test
+func test_static_trait_method_dispatch_on_trait_field(): int {
+  static_host = BackendHolder { backend = DoubleBackend {} };
+  let first = static_host.backend.compute(5, 3);
+  static_host = BackendHolder { backend = TripleBackend {} };
+  let second = static_host.backend.compute(5, 3);
+  // 5*3*2 + 5*3*3 = 30 + 45 = 75
+  return first + second;
+}

@@ -71,3 +71,25 @@ func test_map_get_or_insert(): int {
   // 10 + 25 + 25 = 60
   return existing + inserted + after;
 }
+
+struct OptionalContainers {
+  var grid: [int: [int: int]]?;
+  var items: [String]?;
+}
+
+@test
+func test_empty_map_and_array_in_optional_fields(): int {
+  let box = OptionalContainers { grid = {}, items = [] };
+  var total = 0;
+  if let grid ?= box.grid {
+    if grid.empty() {
+      total += 10;
+    }
+  }
+  if let items ?= box.items {
+    if items.empty() {
+      total += 5;
+    }
+  }
+  return total;
+}

@@ -1325,6 +1325,123 @@ class MirVerifierTest(unittest.TestCase):
     )
     self.assertTrue(any("99" in e for e in errs))
 
+  def test_static_trait_method_requires_receiver_arg(self) -> None:
+    """Verifies `ReceiverKind.STATIC` TraitMethod expects `len(params) + 1`."""
+    from sapphire.mir import (
+      BorrowOperand,
+      BorrowType,
+      CallTerm,
+      ConstOperand,
+      IntConst,
+      ReceiverKind,
+      StructDef,
+      StructType,
+      TraitDef,
+      TraitImplEntry,
+      TraitMethodCallee,
+      TraitMethodSig,
+      TraitUnionType,
+    )
+
+    def _build(call_args: tuple[object, ...]) -> MirProgram:
+      return MirProgram(
+        types=(
+          IntType(),
+          StructType(def_id=0),
+          TraitUnionType(def_id=1),
+          BorrowType(inner=2, mutable=False),
+        ),
+        type_defs=(
+          MirTypeDef(
+            id=0,
+            name="Impl",
+            kind=StructDef(
+              fields=(),
+              traits=(TraitImplEntry(trait_def=1, methods=(0,)),),
+            ),
+          ),
+          MirTypeDef(
+            id=1,
+            name="Api",
+            kind=TraitDef(
+              methods=(
+                TraitMethodSig(
+                  name="scale",
+                  receiver_kind=ReceiverKind.STATIC,
+                  params=(0,),
+                  return_type=0,
+                ),
+              ),
+              implementors=(0,),
+            ),
+          ),
+        ),
+        functions=(
+          MirFunction(
+            id=0,
+            name="Impl.scale",
+            kind=NormalFunc(),
+            params=(1,),
+            return_type=0,
+            locals=(
+              LocalDecl(id=0, name=None, type_id=0, mutable=True),
+              LocalDecl(id=1, name="x", type_id=0),
+            ),
+            blocks=(
+              BasicBlock(
+                id=0,
+                statements=(
+                  AssignStmt(
+                    lvalue=Lvalue(local=0),
+                    rvalue=UseRvalue(CopyOperand(Lvalue(local=1))),
+                  ),
+                ),
+                terminator=ReturnTerm(),
+              ),
+            ),
+          ),
+          MirFunction(
+            id=1,
+            name="caller",
+            kind=NormalFunc(),
+            params=(1,),
+            return_type=0,
+            locals=(
+              LocalDecl(id=0, name=None, type_id=0, mutable=True),
+              LocalDecl(id=1, name="api", type_id=3),
+            ),
+            blocks=(
+              BasicBlock(
+                id=0,
+                statements=(),
+                terminator=CallTerm(
+                  callee=TraitMethodCallee(trait_def=1, method_index=0),
+                  args=call_args,  # type: ignore[arg-type]
+                  dest=Lvalue(local=0),
+                  next_block=1,
+                ),
+              ),
+              BasicBlock(id=1, statements=(), terminator=ReturnTerm()),
+            ),
+          ),
+        ),
+      )
+
+    ok_prog = _build(
+      (
+        BorrowOperand(Lvalue(local=1)),
+        ConstOperand(IntConst(7), type_id=0),
+      )
+    )
+    self.assertEqual(verify_mir(ok_prog), [])
+
+    bad_prog = _build((ConstOperand(IntConst(7), type_id=0),))
+    bad_errs = verify_mir(bad_prog)
+    self.assertTrue(
+      any("TraitMethod Api.scale expects 2 args, got 1" in e for e in bad_errs),
+      f"unexpected errors: {bad_errs}",
+    )
+
 
 if __name__ == "__main__":
   unittest.main()

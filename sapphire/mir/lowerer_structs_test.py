@@ -407,5 +407,173 @@ class MirLowererStructsTest(unittest.TestCase):
     self.assertIn("global let INF_VAL: float;", text)
 
 
+class MirCrossModuleExternAndCacheTest(unittest.TestCase):
+  """Python-only MIR tests for `@extern` dedup and multi-file session cache."""
+
+  def test_cross_module_extern_globals_deduplicate_and_upgrade_mut(
+    self,
+  ) -> None:
+    """Verifies shared `@extern` globals deduplicate across modules."""
+    from sapphire.mir.lowerer_state import MirLoweringError
+
+    with tempfile.TemporaryDirectory() as tmp:
+      with open(os.path.join(tmp, "api.sp"), "w", encoding="utf-8") as fh:
+        fh.write(
+          """
+          export { Service, Engine }
+          trait Service { static func mul(x: int): int; }
+          struct Engine { var service: Service; }
+          """
+        )
+      with open(os.path.join(tmp, "consumer.sp"), "w", encoding="utf-8") as fh:
+        fh.write(
+          """
+          import api;
+          export { run_service }
+          @extern
+          let host: api.Engine;
+          @extern("shared_alias")
+          let aliased_flag: int;
+          func run_service(v: int): int {
+            return host.service.mul(v) + aliased_flag;
+          }
+          """
+        )
+      main_path = os.path.join(tmp, "main.sp")
+      with open(main_path, "w", encoding="utf-8") as fh:
+        fh.write(
+          """
+          import api;
+          import consumer;
+          @extern
+          var host: api.Engine;
+          @extern("shared_alias")
+          var flag_writer: int;
+          struct DoubleService {}
+          impl api.Service for DoubleService {
+            static func mul(x: int): int { return x * 2; }
+          }
+          @test
+          func test_shared_extern(): int {
+            host = api.Engine { service = DoubleService {} };
+            flag_writer = 3;
+            return consumer.run_service(5);
+          }
+          """
+        )
+      prog = lower_file(main_path)
+      self.assertEqual(verify_mir(prog), [])
+      host_globals = [g for g in prog.globals if g.name == "host"]
+      self.assertEqual(len(host_globals), 1)
+      self.assertTrue(host_globals[0].mutable)
+      alias_globals = [g for g in prog.globals if g.name == "shared_alias"]
+      self.assertEqual(len(alias_globals), 1)
+      self.assertTrue(alias_globals[0].mutable)
+
+      # Conflicting `@extern` types across modules fail fast.
+      bad_path = os.path.join(tmp, "bad_conflict.sp")
+      with open(bad_path, "w", encoding="utf-8") as fh:
+        fh.write(
+          """
+          import consumer;
+          @extern
+          var host: int;
+          func main(): int { return host + consumer.run_service(1); }
+          """
+        )
+      with self.assertRaises(MirLoweringError) as ctx:
+        lower_file(bad_path)
+      self.assertIn("Conflicting '@extern' global 'host'", str(ctx.exception))
+
+  def test_sequential_lower_file_preserves_cached_inherited_ast(self) -> None:
+    """Sequential `lower_file()` calls preserve cached base-module sessions."""
+    from sapphire.semantics.import_loader import ImportLoaderMixin
+
+    ImportLoaderMixin.clear_cache()
+    with tempfile.TemporaryDirectory() as tmp:
+      with open(os.path.join(tmp, "consts.sp"), "w", encoding="utf-8") as fh:
+        fh.write("export { OFFSET }\nlet OFFSET = 8;\n")
+      with open(os.path.join(tmp, "base.sp"), "w", encoding="utf-8") as fh:
+        fh.write(
+          """
+          import consts;
+          export { Base }
+          struct Base { var h: int = consts.OFFSET; }
+          impl Base {
+            func get_offset(): int { return consts.OFFSET; }
+          }
+          """
+        )
+      with open(os.path.join(tmp, "child.sp"), "w", encoding="utf-8") as fh:
+        fh.write(
+          """
+          import base;
+          export { Child }
+          struct Child: base.Base {}
+          """
+        )
+      first_path = os.path.join(tmp, "first_test.sp")
+      with open(first_path, "w", encoding="utf-8") as fh:
+        fh.write(
+          """
+          import base;
+          @test
+          func test_base(): int {
+            let b = base.Base {};
+            return b.get_offset();
+          }
+          """
+        )
+      second_path = os.path.join(tmp, "second_test.sp")
+      with open(second_path, "w", encoding="utf-8") as fh:
+        fh.write(
+          """
+          import child;
+          @test
+          func test_child(): int {
+            let c = child.Child {};
+            return c.get_offset();
+          }
+          """
+        )
+      prog1 = lower_file(first_path)
+      self.assertEqual(verify_mir(prog1), [])
+      prog2 = lower_file(second_path)
+      self.assertEqual(verify_mir(prog2), [])
+
+  def test_only_functions_reachability_and_optional_empty_literals(
+    self,
+  ) -> None:
+    """Covers `_collect_sema_type_names`, optional `{}`/`[]`, and init_globals."""
+    src = """
+    struct Item { var x: int = 1; }
+    struct Child: Item {}
+    struct Box { var grid: [int: [int: Item]]?; var list: [Item]?; }
+    let SEED: [int] = [1, 2];
+    func gen(): Coroutine<Item> { yield Item { x = 1 }; }
+    func pair(a: Item): Item, Item { return copy a, Item { x = 2 }; }
+    func helper(
+      r: Ref<Item>,
+      arr: [Child],
+      mp: [int: Item],
+      cb: (Item) -> Item
+    ): int {
+      let b = Box { grid = {}, list = [] };
+      var c = gen();
+      let _step = c.step();
+      let x, y = pair(cb(Item { x = r.x }));
+      var n = SEED.size() + arr.size() + mp.size() + x.x + y.x;
+      if let g ?= b.grid { n += g.size(); }
+      if let l ?= b.list { n += l.size(); }
+      return n;
+    }
+    func unused(): int { return 0; }
+    """
+    prog = lower_source(src, only_functions={"helper"})
+    self.assertEqual(verify_mir(prog), [])
+    self.assertNotIn("unused", [fn.name for fn in prog.functions])
+    self.assertIsNotNone(prog.init_globals)
+
+
 if __name__ == "__main__":
   unittest.main()

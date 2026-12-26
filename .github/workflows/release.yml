@@ -193,6 +193,7 @@ jobs:
       - name: Build and test Rust workspace on ARM64
         run: |
           cargo build --manifest-path compiler/Cargo.toml -p sapphire-runtime -p sapphire-native
+          cargo build --release --manifest-path compiler/Cargo.toml -p sapphire-runtime -p sapphire-native
           cargo test --manifest-path compiler/Cargo.toml --workspace
 
       - name: Run Sapphire native E2E tests and sample parity on ARM64
@@ -323,6 +324,7 @@ jobs:
         env:
           SAPPHIRE_VERIFY_LLVM_IR: "1"
         run: |
+          cargo build --release --manifest-path compiler/Cargo.toml -p sapphire-runtime -p sapphire-native
           pipenv run sapphire test -t native -j 0
           pipenv run sapphire test -t native --release -j 0
 

@@ -32,7 +32,12 @@ from sapphire.semantics.types import ArrayType as SemaArrayType
 from sapphire.semantics.types import MapType as SemaMapType
 from sapphire.semantics.types import Type as SemaType
 
-from .lowerer_state import MirLoweringError, _FunctionBuilder, _TypeInterner
+from .lowerer_state import (
+  MirLoweringError,
+  _FunctionBuilder,
+  _TypeInterner,
+  _unwrap_optional_type_id,
+)
 from .schema import (
   AggregateRvalue,
   ArrayType,
@@ -203,11 +208,15 @@ class _MirCollectionsLoweringMixin:
     expected_tid: TypeId | None,
   ) -> tuple[Operand, TypeId]:
     span = self._span(expr)
+    unwrapped_expected_type_id = _unwrap_optional_type_id(
+      self._interner, expected_tid
+    )
     target_tid = (
-      expected_tid
-      if expected_tid is not None
+      unwrapped_expected_type_id
+      if unwrapped_expected_type_id is not None
       and isinstance(
-        self._interner.get(expected_tid), (ArrayType, FixedArrayType)
+        self._interner.get(unwrapped_expected_type_id),
+        (ArrayType, FixedArrayType),
       )
       else self._intern_sema_type(self._ctx.get_type(expr), expr)
     )

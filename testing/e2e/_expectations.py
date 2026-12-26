@@ -85,6 +85,7 @@ EXPECTATIONS: dict[str, dict[str, object]] = {
         "test_enum_map_keys": 40,
         "test_nested_map_copy_out_write_back": 70,
         "test_map_get_or_insert": 60,
+        "test_empty_map_and_array_in_optional_fields": 15,
     },
     "match_expressions_test.sp": {
         "test_match_statement": 20,
@@ -219,6 +220,7 @@ EXPECTATIONS: dict[str, dict[str, object]] = {
         "test_trait_default_method_and_override": 95,
         "test_trait_stack_mixing_arena_proto_and_copy_structs_with_factory": 64,
         "test_trait_explicit_copy_isolation": 1012,
+        "test_static_trait_method_dispatch_on_trait_field": 75,
     },
     "feature_interactions_test.sp": {
         "test_struct_with_enum_matching_in_loop": 200,
@@ -288,6 +290,7 @@ EXPECTATIONS: dict[str, dict[str, object]] = {
     },
     "cross_module_test.sp": {
         "test_cross_module_inheritance_trait_and_ancestor_dispatch": 127,
+        "test_cross_module_extern_global_and_static_trait_dispatch": 36,
     },
     "cross_module_generics_test.sp": {
         "test_cross_module_generic_impl_and_static_let": 39,

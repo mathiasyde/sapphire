@@ -197,7 +197,13 @@ Module-level `let`/`var` globals holding scalar or plain-struct compile-time
 constants lower directly to static LLVM globals. Module-level constant arrays,
 maps, or formatted strings (permitted by [SPEC.md](SPEC.md)) are initialized in
 a deterministic, compiler-synthesized `init_globals` function invoked once
-before `main()` or `@test` execution.
+before `main()` or `@test` execution. Cross-module `@extern` variable
+declarations (such as `@extern var love: love2d.LoveEngine`) deduplicate by
+their canonical extern symbol name onto a single shared `MirGlobal` with
+`initializer = None`; in LLVM IR this lowers to writable zero-initialized
+storage (`zeroinitializer`), so `Optional` and `TraitUnion` variant slots start
+as `none` (making pre-overwrite drop on first assignment a safe no-op and
+uninitialized dispatch a fail-fast panic).
 
 ### Functions, locals, and lvalues
 
@@ -751,9 +757,11 @@ passes:
   of trait type) lowers to a closed-world tagged union
   `{ u16 tag, [max_size x u8] payload }` using the `Trait.implementors` list
   recorded on each `MirTypeDef`.
-* `Callee::TraitMethod` on a tagged union lowers to a `Switch` jump table
-  dispatching directly to each concrete method (and similarly for tagged-union
-  `Drop` dispatch when mixing move-only, arena-owning, and plain structs).
+* `Callee::TraitMethod` on a tagged union always passes the `TraitUnion`
+  receiver as `args[0]`—even for `static func` (`ReceiverKind::Static`)
+  methods—so `trait_lowering` can switch on `__tag` before lowering to a direct
+  call (omitting `self` for static targets) and emitting tagged-union `Drop`
+  dispatch when mixing move-only, arena-owning, and plain structs.
 * `Dynamic<Trait>` (reserved for future open-boundary plugins) lowers to a
   2-word fat pointer `{ ptr data, ptr vtable }` pointing to an immutable static
   vtable.

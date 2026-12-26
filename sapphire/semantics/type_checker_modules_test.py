@@ -1451,6 +1451,61 @@ class TestTypeCheckerModules(TypeCheckerTestBase, unittest.TestCase):
         fh.write(good_src)
       self._check(good_src, source_file_path=good_path)
 
+  def test_import_loader_session_cache_populates_and_invalidates(self) -> None:
+    """Verifies `_session_cache` tracks cached imports and invalidates."""
+    import os
+    import tempfile
+    from pathlib import Path
+
+    from sapphire.semantics.import_loader import ImportLoaderMixin
+
+    ImportLoaderMixin.clear_cache()
+    with tempfile.TemporaryDirectory() as tmp:
+      leaf_path = str(Path(os.path.join(tmp, "leaf.sp")).resolve())
+      mid_path = str(Path(os.path.join(tmp, "mid.sp")).resolve())
+      with open(leaf_path, "w", encoding="utf-8") as fh:
+        fh.write("export { K }\nlet K: int = 4;\n")
+      with open(mid_path, "w", encoding="utf-8") as fh:
+        fh.write(
+          "import leaf;\n"
+          "export { get_k }\n"
+          "func get_k(): int { return leaf.K; }\n"
+        )
+
+      root_path = os.path.join(tmp, "root.sp")
+      root_src = "import mid;\nfunc main(): int { return mid.get_k(); }\n"
+      with open(root_path, "w", encoding="utf-8") as fh:
+        fh.write(root_src)
+
+      # First check populates both `_module_cache` and `_session_cache`.
+      first_checker = self._check(root_src, source_file_path=root_path)
+      self.assertIn(mid_path, ImportLoaderMixin._session_cache)
+      self.assertIn(leaf_path, ImportLoaderMixin._session_cache)
+      first_mid_ast = first_checker._imported_module_sessions[mid_path][0]
+
+      # Second check hits `_module_cache` and reuses exact session ASTs.
+      second_checker = self._check(root_src, source_file_path=root_path)
+      self.assertIn(mid_path, second_checker._imported_module_sessions)
+      self.assertIn(leaf_path, second_checker._imported_module_sessions)
+      self.assertIs(
+        second_checker._imported_module_sessions[mid_path][0], first_mid_ast
+      )
+
+      # Modifying `mid.sp` invalidates and replaces the cached session.
+      with open(mid_path, "w", encoding="utf-8") as fh:
+        fh.write(
+          "import leaf;\n"
+          "export { get_k }\n"
+          "func get_k(): int { return leaf.K + 1; }\n"
+        )
+      third_checker = self._check(root_src, source_file_path=root_path)
+      self.assertIsNot(
+        third_checker._imported_module_sessions[mid_path][0], first_mid_ast
+      )
+
+      ImportLoaderMixin.clear_cache()
+      self.assertEqual(ImportLoaderMixin._session_cache, {})
+
 
 if __name__ == "__main__":
   unittest.main()

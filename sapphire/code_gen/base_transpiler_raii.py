@@ -688,8 +688,6 @@ class BaseTranspilerRaiiMixin(
       WeakRefType,
     )
 
-    if typ is None:
-      return False
     while isinstance(typ, OptionalType):
       typ = typ.base_type
     if isinstance(
@@ -714,6 +712,49 @@ class BaseTranspilerRaiiMixin(
       if self._type_needs_destructor(typ):
         return True
     return False
+
+  def _is_explicit_copy_noop_type(self, typ: Any) -> bool:
+    """Returns True if explicit `copy expr` on *typ* is a runtime no-op.
+
+    Unlike `_is_immutable_value_type` (which also treats move-only `Ref<T>` and
+    RAII structs as no-ops for *implicit* value copies), explicit `copy` must
+    still deep-copy `Ref<T>` and structs with `__copy__` or owned `Ref<T>`
+    fields—including when wrapped in `Optional<T>`.
+    """
+    from sapphire.semantics.types import (
+      ArenaType,
+      CoroutineType,
+      EnumType,
+      FunctionType,
+      NoneType,
+      OptionalType,
+      PrimitiveType,
+      RangeType,
+      SharedRefType,
+      StringType,
+      StructType,
+      WeakRefType,
+    )
+
+    while isinstance(typ, OptionalType):
+      typ = typ.base_type
+    if isinstance(
+      typ,
+      (
+        PrimitiveType,
+        StringType,
+        NoneType,
+        EnumType,
+        FunctionType,
+        ArenaType,
+        SharedRefType,
+        WeakRefType,
+        CoroutineType,
+        RangeType,
+      ),
+    ):
+      return True
+    return isinstance(typ, StructType) and bool(typ.is_prototype)
 
   _NON_COPY_EXPR_TYPES = (
     LiteralNode,

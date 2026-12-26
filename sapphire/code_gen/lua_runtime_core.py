@@ -677,6 +677,9 @@ if not _SP_RT then
     if _type(val) ~= "table" then return val end
     if val == _SP_NONE or val == _SP_UNSET then return val end
     local mt = _getmetatable(val)
+    if mt and mt.__is_some then
+      return _some(_SP_RT._sapphire_copy(val.v, seen, copy_refs))
+    end
     if mt and mt.__get_active then
       val = mt.__get_active(val)
       if _type(val) ~= "table" then return val end
@@ -696,7 +699,9 @@ if not _SP_RT then
     if _type(val.__copy__) == "function" then
       return val:__copy__()
     end
-    if _type(val.__del__) == "function" then
+    -- Explicit `copy` (`copy_refs == true`) is statically validated so structs
+    -- with synthesized `__del__` (e.g. owning `Ref<T>`) still deep-copy fields.
+    if not copy_refs and _type(val.__del__) == "function" then
       return val
     end
     seen = seen or {}
@@ -706,7 +711,9 @@ if not _SP_RT then
     local copy = {}
     seen[val] = copy
     for k, v in _pairs(val) do
-      copy[k] = _SP_RT._sapphire_copy(v, seen, copy_refs)
+      if k ~= "_sapphire_disposed_" and k ~= "_sapphire_destroyed_classes_" then
+        copy[k] = _SP_RT._sapphire_copy(v, seen, copy_refs)
+      end
     end
     if mt then
       _setmetatable(copy, mt)

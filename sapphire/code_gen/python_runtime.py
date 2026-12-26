@@ -768,17 +768,33 @@ def _sapphire_copy(val, _seen=None, _copy_refs=False):
     res = custom_copy(val)
     _seen[obj_id] = res
     return res
-  if not _sp_builtins.hasattr(cls, '__del__') and not _sp_builtins.hasattr(cls, '_sapphire_destroy'):
+  # Explicit `copy` (`_copy_refs=True`) is statically validated by TypeChecker
+  # so structs with synthesized `_sapphire_destroy` (e.g. holding `Ref<T>`)
+  # still deep-copy their owned fields without copying internal RAII flags.
+  if _copy_refs or (
+    not _sp_builtins.hasattr(cls, '__del__')
+    and not _sp_builtins.hasattr(cls, '_sapphire_destroy')
+  ):
     if _sp_builtins.hasattr(val, '__dict__'):
       res = _sp_copy.copy(val)
       _seen[obj_id] = res
       for k, v in val.__dict__.items():
-        res.__dict__[k] = _sapphire_copy(v, _seen, _copy_refs=_copy_refs)
+        if k in _SP_INTERNAL_STRUCT_FIELDS:
+          _sp_builtins.setattr(res, k, None if k == '_sapphire_destroyed_classes_' else False)
+        else:
+          res.__dict__[k] = _sapphire_copy(v, _seen, _copy_refs=_copy_refs)
       return res
     if _sp_builtins.hasattr(cls, '__slots__'):
       res = cls.__new__(cls)
       _seen[obj_id] = res
       for k in _iter_slots(cls):
+        if k in _SP_INTERNAL_STRUCT_FIELDS:
+          _sp_builtins.object.__setattr__(
+            res,
+            k,
+            None if k == '_sapphire_destroyed_classes_' else False,
+          )
+          continue
         if _sp_builtins.hasattr(val, k):
           _sp_builtins.object.__setattr__(res, k, _sapphire_copy(_sp_builtins.getattr(val, k), _seen, _copy_refs=_copy_refs))
       return res

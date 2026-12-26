@@ -251,16 +251,24 @@ fn map_ensure_unique_get_checked_and_mut_ptrs_isolate_cow() {
         assert_eq!(checked_val, 1);
 
         assert!(sp_map_get_ptr_mut(&raw mut shared, (&raw const probe_y).cast()).is_null());
-        let ptr_x = sp_map_get_ptr_mut(&raw mut shared, (&raw const probe_x).cast());
-        assert!(!ptr_x.is_null());
+        let ptr_x = ptr::NonNull::new(sp_map_get_ptr_mut(
+            &raw mut shared,
+            (&raw const probe_x).cast(),
+        ))
+        .unwrap();
         ptr_x.cast::<i64>().write(42);
 
         let probe_z = sp_string_new_from_str("z");
-        let elem_z = sp_map_elem_ptr_mut(&raw mut shared, (&raw const probe_z).cast());
+        let elem_z = ptr::NonNull::new(sp_map_elem_ptr_mut(
+            &raw mut shared,
+            (&raw const probe_z).cast(),
+        ))
+        .unwrap();
         elem_z.cast::<i64>().write(99);
 
         let first_idx = sp_map_iter_next_index(shared, 0);
-        let iter_mut = sp_map_entry_val_ptr_mut(&raw mut shared, first_idx);
+        let iter_mut =
+            ptr::NonNull::new(sp_map_entry_val_ptr_mut(&raw mut shared, first_idx)).unwrap();
         iter_mut.cast::<i64>().write(77);
 
         sp_map_get_checked(

@@ -368,8 +368,7 @@ fn elem_ptr_const_and_get_ptr_mut_handle_cow_bounds_and_zst() {
         assert!(!ptr::eq(orig, shared));
         assert!(sp_array_get_ptr_mut(&raw mut shared, 3).is_null());
 
-        let mut_ptr = sp_array_get_ptr_mut(&raw mut shared, 1);
-        assert!(!mut_ptr.is_null());
+        let mut_ptr = ptr::NonNull::new(sp_array_get_ptr_mut(&raw mut shared, 1)).unwrap();
         mut_ptr.cast::<i64>().write(99);
         assert_eq!(sp_array_elem_ptr_const(orig, 1).cast::<i64>().read(), 20);
         assert_eq!(sp_array_elem_ptr_const(shared, 1).cast::<i64>().read(), 99);

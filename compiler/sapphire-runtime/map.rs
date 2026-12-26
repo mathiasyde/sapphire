@@ -443,13 +443,16 @@ pub(crate) unsafe fn map_ensure_unique_checked(map_slot: *mut *mut SpMapHeader) 
     if old_hdr.refcount.get() <= 1 {
         return;
     }
-    // SAFETY: `old_hdr` descriptors are valid.
+    // SAFETY: `old_hdr` descriptors are valid when non-null.
+    let key_desc =
+        unsafe { crate::array::require_type_desc(old_hdr.key_desc, "sp_map_ensure_unique") };
+    let val_desc =
+        unsafe { crate::array::require_type_desc(old_hdr.val_desc, "sp_map_ensure_unique") };
+    // SAFETY: `old_hdr` descriptors were validated above.
     let cloned = unsafe { sp_map_new(old_hdr.key_desc, old_hdr.val_desc, old_hdr.live_len) };
     // SAFETY: `cloned` is freshly allocated and `old_hdr` is valid.
     unsafe {
         let dst = &mut *cloned;
-        let key_desc = &*old_hdr.key_desc;
-        let val_desc = &*old_hdr.val_desc;
         let mask = u64_to_usize(dst.bucket_cap).saturating_sub(1);
         let mut next_idx = 0_usize;
         for old_idx in 0..u64_to_usize(old_hdr.entries_used) {

@@ -219,6 +219,17 @@ class DifferentialFuzzerTest(unittest.TestCase):
     assert lua_diff.error is not None
     self.assertIn("Python=7 vs Lua=99", lua_diff.error)
 
+  def test_expand_opt_levels_supports_both_all_and_o3(self) -> None:
+    from testing.e2e.fuzz_diff import _expand_opt_levels, _parse_args
+
+    self.assertEqual(_expand_opt_levels("0"), ("0",))
+    self.assertEqual(_expand_opt_levels("2"), ("2",))
+    self.assertEqual(_expand_opt_levels("3"), ("3",))
+    self.assertEqual(_expand_opt_levels("both"), ("0", "2"))
+    self.assertEqual(_expand_opt_levels("all"), ("0", "2", "3"))
+    parsed = _parse_args(["--cases", "2", "--opt", "all"])
+    self.assertEqual(parsed.opt, "all")
+
 
 if __name__ == "__main__":
   unittest.main()

@@ -1,18 +1,17 @@
-name: Nightly Differential Fuzzing
+name: Nightly Native Deep Fuzz & Runtime Soundness
 
 on:
   schedule:
-    # Run daily at 07:00 UTC with a rotating date-derived seed.
     - cron: "0 7 * * *"
   workflow_dispatch:
     inputs:
       cases:
-        description: "Number of fuzz cases to run (default: 200)"
+        description: "Number of differential fuzz cases to run"
         required: false
         default: "200"
         type: string
       seed:
-        description: "Optional integer seed (defaults to UTC YYYYMMDD)"
+        description: "Optional PRNG base seed (defaults to UTC YYYYMMDD)"
         required: false
         default: ""
         type: string
@@ -25,13 +24,15 @@ permissions:
   contents: read
 
 jobs:
-  nightly-fuzz:
-    name: Nightly Differential Fuzzer (Python vs Lua vs Native ASan+UBSan)
+  nightly-fuzz-and-msan:
+    name: Deep Differential Fuzz (-O0/-O2/-O3 + ASan/UBSan) & MSan
     runs-on: ubuntu-latest
     env:
       PIPENV_PYTHON: "3.14"
-      SAPPHIRE_NATIVE_SANITIZERS: "address,undefined"
+      SAPPHIRE_VERIFY_LLVM_IR: "1"
       UBSAN_OPTIONS: "halt_on_error=1:print_stacktrace=1"
+      INPUT_CASES: ${{ inputs.cases }}
+      INPUT_SEED: ${{ inputs.seed }}
     steps:
       - name: Check out code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -55,16 +56,16 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             compiler/target
-          key: cargo-${{ runner.os }}-${{ hashFiles('compiler/Cargo.lock') }}
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('compiler/Cargo.lock') }}
           restore-keys: |
-            cargo-${{ runner.os }}-
+            cargo-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Cache Pipenv virtualenv
         id: venv-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.local/share/virtualenvs
-          key: pipenv-venv-${{ runner.os }}-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('Pipfile', 'Pipfile.lock') }}
+          key: pipenv-venv-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('Pipfile', 'Pipfile.lock') }}
 
       - name: Install Pipenv
         run: pip install pipenv==2026.15.0
@@ -73,10 +74,13 @@ jobs:
         if: steps.venv-cache.outputs.cache-hit != 'true'
         run: pipenv --python 3.14 install --dev --deploy
 
-      - name: Run rotating-seed differential fuzzer under ASan+UBSan
-        env:
-          INPUT_CASES: ${{ inputs.cases }}
-          INPUT_SEED: ${{ inputs.seed }}
+      - name: Build sapphire-runtime and sapphire-native
+        run: cargo build --manifest-path compiler/Cargo.toml -p sapphire-runtime -p sapphire-native
+
+      - name: Run Scoped MemorySanitizer Regression Matrix
+        run: pipenv run python -m unittest testing/e2e/native_msan_test.py -v
+
+      - name: Run Deep 3-Way Differential Fuzzer (-O0/-O2/-O3 + ASan/UBSan)
         run: |
           CASES="${INPUT_CASES:-200}"
           SEED="${INPUT_SEED:-$(date -u +%Y%m%d)}"
@@ -86,9 +90,31 @@ jobs:
           case "$SEED" in
             ''|*[!0-9]*) echo "Invalid seed value: $SEED" >&2; exit 2 ;;
           esac
-          echo "Running nightly differential fuzzer: cases=${CASES}, seed=${SEED}"
-          pipenv run python testing/e2e/fuzz_diff.py \
-            --cases "$CASES" \
-            --seed "$SEED" \
-            --opt both \
-            --asan
+          echo "Running differential fuzzer: cases=${CASES} seed=${SEED}"
+          pipenv run python testing/e2e/fuzz_diff.py --cases "${CASES}" --seed "${SEED}" --opt all --asan
+
+  nightly-miri:
+    name: Nightly Rust Runtime Miri Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install nightly toolchain with Miri
+        run: rustup toolchain install nightly --profile minimal --component miri
+
+      - name: Cache Cargo registry for Miri
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-miri-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('compiler/Cargo.lock') }}
+          restore-keys: |
+            cargo-miri-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Run Miri on sapphire-runtime
+        env:
+          MIRIFLAGS: "-Zmiri-disable-isolation"
+        run: cargo +nightly miri test --manifest-path compiler/Cargo.toml -p sapphire-runtime

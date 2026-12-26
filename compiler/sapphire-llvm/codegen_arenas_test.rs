@@ -317,4 +317,5 @@ fn emits_arena_proto_clone_descriptors_and_deep_array_copy() {
     ] {
         assert!(ir.contains(expected), "missing `{expected}` in:\n{ir}");
     }
+    crate::verify_test_util::assert_valid_llvm_ir(&ir);
 }

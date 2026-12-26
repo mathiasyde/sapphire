@@ -88,6 +88,8 @@ def discover_mir_test_modules(
       else:
         modules.append("testing.e2e.native_e2e_test")
     for extra in (
+      "testing.e2e.native_msan_test",
+      "testing.e2e.native_opt_ir_test",
       "testing.e2e.panic_parity_test",
       "testing.e2e.fuzz_diff_test",
       "testing.perf.bench_transpilers_test",
@@ -434,7 +436,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
   )
   parser.add_argument(
     "--opt",
-    choices=["0", "2", "both"],
+    choices=["0", "2", "3", "both", "all"],
     default=None,
     help="Optimization level(s) forwarded to `diff_compiler.py`.",
   )

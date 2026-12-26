@@ -136,4 +136,5 @@ fn emits_stdlib_runtime_calls_across_math_fs_os_time_and_utf8() {
     assert!(ir.contains("call double @sp_time_now()"));
     assert!(ir.contains("call i1 @sp_utf8_size("));
     assert!(ir.contains("call i64 @sp_math_ceil("));
+    crate::verify_test_util::assert_valid_llvm_ir(&ir);
 }

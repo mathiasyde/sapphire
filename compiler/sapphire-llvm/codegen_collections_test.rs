@@ -233,6 +233,7 @@ fn emits_type_descs_composite_thunks_fixed_array_bounds_and_collection_drops() {
     assert!(typedef_pos < thunk_pos);
 
     assert_all_allocas_in_entry(&ir);
+    crate::verify_test_util::assert_valid_llvm_ir(&ir);
 
     // Composite `eq` thunks use `zeroext i1` to match Rust C-ABI `bool`.
     assert!(

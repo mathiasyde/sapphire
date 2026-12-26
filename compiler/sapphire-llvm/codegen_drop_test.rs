@@ -227,6 +227,7 @@ fn emits_lifetime_markers_drop_flags_optional_and_recursive_struct_drops() {
     let outer_pos = ir.find("call void @sp_f_1_Outer___del__(ptr").unwrap();
     let inner_pos = ir.find("call void @sp_f_0_Inner___del__(ptr").unwrap();
     assert!(outer_pos < inner_pos);
+    crate::verify_test_util::assert_valid_llvm_ir(&ir);
 }
 
 #[test]
@@ -287,4 +288,5 @@ fn emits_parent_destructor_chain_after_own_destructor() {
     assert!(child_pos < parent_pos);
     // Empty struct has size 0, so parameter omits `dereferenceable(0)`.
     assert!(!ir.contains("dereferenceable(0)"));
+    crate::verify_test_util::assert_valid_llvm_ir(&ir);
 }

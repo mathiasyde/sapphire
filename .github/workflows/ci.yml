@@ -266,10 +266,10 @@ jobs:
         run: |
           cargo llvm-cov --no-report --manifest-path compiler/Cargo.toml --workspace
           cargo llvm-cov report --manifest-path compiler/Cargo.toml \
-            --exclude-filename-regex '_test\.rs$' \
+            --ignore-filename-regex '_test\.rs$' \
             --lcov --output-path compiler/target/lcov.info
           cargo llvm-cov report --manifest-path compiler/Cargo.toml \
-            --exclude-filename-regex '_test\.rs$' \
+            --ignore-filename-regex '_test\.rs$' \
             --summary-only --fail-under-lines 80
 
       - name: Check PR Rust diff coverage (>=90%)

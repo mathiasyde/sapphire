@@ -20,7 +20,9 @@ mod type_desc_copy;
 
 pub use emitter::{IrEmitter, TextLlvmEmitter};
 pub use error::LlvmCodegenError;
-pub use layout::{compute_type_layout, TypeLayout};
+pub use layout::{
+    compute_type_layout, compute_type_layout_with_target, TargetDataLayout, TypeLayout,
+};
 
 #[cfg(test)]
 mod verify_test_util;

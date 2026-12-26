@@ -163,3 +163,147 @@ fn ref_deep_copy_invokes_custom_copy_thunk() {
         sp_ref_drop(orig);
     }
 }
+
+static REF_ELEM_DESC: SpTypeDesc = SpTypeDesc {
+    elem_size: std::mem::size_of::<*mut SpRefHeader>() as u64,
+    elem_align: std::mem::align_of::<*mut SpRefHeader>() as u64,
+    retain_fn: None,
+    release_fn: Some(sp_td_ref_release),
+    eq_fn: None,
+    hash_fn: None,
+    cmp_fn: None,
+    fmt_repr_fn: Some(sp_td_ref_fmt),
+    fmt_str_fn: Some(sp_td_ref_fmt),
+};
+
+static SHARED_ELEM_DESC: SpTypeDesc = SpTypeDesc {
+    elem_size: std::mem::size_of::<*mut SpSharedBlock>() as u64,
+    elem_align: std::mem::align_of::<*mut SpSharedBlock>() as u64,
+    retain_fn: Some(sp_td_shared_retain),
+    release_fn: Some(sp_td_shared_release),
+    eq_fn: None,
+    hash_fn: None,
+    cmp_fn: None,
+    fmt_repr_fn: Some(sp_td_shared_fmt),
+    fmt_str_fn: Some(sp_td_shared_fmt),
+};
+
+static WEAK_ELEM_DESC: SpTypeDesc = SpTypeDesc {
+    elem_size: std::mem::size_of::<*mut SpSharedBlock>() as u64,
+    elem_align: std::mem::align_of::<*mut SpSharedBlock>() as u64,
+    retain_fn: Some(sp_td_weak_retain),
+    release_fn: Some(sp_td_weak_release),
+    eq_fn: None,
+    hash_fn: None,
+    cmp_fn: None,
+    fmt_repr_fn: Some(sp_td_weak_fmt),
+    fmt_str_fn: Some(sp_td_weak_fmt),
+};
+
+static UNFORMATTED_I64_DESC: SpTypeDesc = SpTypeDesc {
+    elem_size: 8,
+    elem_align: 8,
+    retain_fn: None,
+    release_fn: None,
+    eq_fn: None,
+    hash_fn: None,
+    cmp_fn: None,
+    fmt_repr_fn: None,
+    fmt_str_fn: None,
+};
+
+#[test]
+fn smart_refs_stored_in_arrays_run_td_retain_release_and_fmt_cleanly() {
+    use crate::array::{
+        sp_array_format, sp_array_new, sp_array_push, sp_array_release, sp_array_retain,
+    };
+
+    let v1: i64 = 11;
+    let v2: i64 = 22;
+    // SAFETY: array descriptors match the smart-ref element handles pushed into each array.
+    unsafe {
+        let mut ref_arr = sp_array_new(&raw const REF_ELEM_DESC, 1);
+        let r1 = sp_ref_init(&raw const TRACKED_I64_DESC, (&raw const v1).cast());
+        sp_array_push(&raw mut ref_arr, (&raw const r1).cast(), ptr::null_mut());
+        let fmt_r = sp_array_format(ref_arr);
+        assert_eq!(sp_string_as_str(fmt_r), "[11]");
+        sp_string_release(fmt_r);
+        sp_array_release(ref_arr);
+
+        let mut shared_arr = sp_array_new(&raw const SHARED_ELEM_DESC, 1);
+        let s1 = sp_shared_init(&raw const TRACKED_I64_DESC, (&raw const v1).cast());
+        let s2 = sp_shared_init(&raw const TRACKED_I64_DESC, (&raw const v2).cast());
+        sp_array_push(&raw mut shared_arr, (&raw const s1).cast(), ptr::null_mut());
+        let mut shared_cow = sp_array_retain(shared_arr);
+        sp_array_push(&raw mut shared_cow, (&raw const s2).cast(), ptr::null_mut());
+        let fmt_s = sp_array_format(shared_cow);
+        assert_eq!(sp_string_as_str(fmt_s), "[11, 22]");
+        sp_string_release(fmt_s);
+
+        let mut weak_arr = sp_array_new(&raw const WEAK_ELEM_DESC, 1);
+        let w1 = sp_shared_downgrade(s1);
+        let w2 = sp_weak_retain(w1);
+        sp_array_push(&raw mut weak_arr, (&raw const w1).cast(), ptr::null_mut());
+        let mut weak_cow = sp_array_retain(weak_arr);
+        sp_array_push(&raw mut weak_cow, (&raw const w2).cast(), ptr::null_mut());
+        let fmt_w = sp_array_format(weak_cow);
+        assert_eq!(sp_string_as_str(fmt_w), "[<weak_ref>, <weak_ref>]");
+        sp_string_release(fmt_w);
+
+        sp_array_release(shared_arr);
+        sp_array_release(shared_cow);
+        sp_array_release(weak_arr);
+        sp_array_release(weak_cow);
+    }
+}
+
+#[test]
+fn ref_null_noops_default_format_and_deep_copy_none_delegate() {
+    let val: i64 = 5;
+    // SAFETY: null pointers and live handles satisfy each helper's contract.
+    unsafe {
+        sp_ref_drop(ptr::null_mut());
+        assert!(sp_shared_retain(ptr::null_mut()).is_null());
+        sp_shared_release(ptr::null_mut());
+        assert!(sp_weak_retain(ptr::null_mut()).is_null());
+        sp_weak_release(ptr::null_mut());
+        assert!(sp_weak_upgrade(ptr::null_mut()).is_null());
+        sp_td_ref_release(ptr::null_mut());
+        sp_td_shared_retain(ptr::null());
+        sp_td_shared_release(ptr::null_mut());
+        sp_td_weak_retain(ptr::null());
+        sp_td_weak_release(ptr::null_mut());
+
+        let r_unfmt = sp_ref_init(&raw const UNFORMATTED_I64_DESC, (&raw const val).cast());
+        let fmt_r = sp_ref_format(r_unfmt);
+        assert_eq!(sp_string_as_str(fmt_r), "<ref>");
+        sp_string_release(fmt_r);
+
+        let r_cloned = sp_ref_deep_copy(r_unfmt, None);
+        let s_unfmt = sp_shared_from_ref(r_cloned);
+        let fmt_s = sp_shared_format(s_unfmt);
+        assert_eq!(sp_string_as_str(fmt_s), "<shared_ref>");
+        sp_string_release(fmt_s);
+
+        sp_ref_drop(r_unfmt);
+        sp_shared_release(s_unfmt);
+    }
+}
+
+#[test]
+#[should_panic(expected = "sp_td_ref_fmt: null slot")]
+fn td_ref_fmt_rejects_null_slot() {
+    // SAFETY: verifying defensive null panic in `td_ref_fmt_checked`.
+    unsafe {
+        let _ = td_ref_fmt_checked(ptr::null());
+    }
+}
+
+#[test]
+#[should_panic(expected = "sp_td_shared_fmt: null slot")]
+fn td_shared_fmt_rejects_null_slot() {
+    // SAFETY: verifying defensive null panic in `td_shared_fmt_checked`.
+    unsafe {
+        let _ = td_shared_fmt_checked(ptr::null());
+    }
+}

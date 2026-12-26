@@ -140,18 +140,36 @@ pub(crate) fn checked_index(index: i64, len: usize) -> Option<usize> {
     (idx < len).then_some(idx)
 }
 
-/// Allocates an empty `SpArray` with `initial_cap` pre-reserved element slots.
-///
-/// # Safety
-/// `desc` must be a valid non-null pointer to a static `SpTypeDesc`.
-#[no_mangle]
-pub unsafe extern "C" fn sp_array_new(
+/// Validates an array index or formats the canonical Sapphire OOB panic message.
+pub(crate) fn checked_index_or_err(index: i64, len: usize) -> Result<usize, String> {
+    checked_index(index, len)
+        .ok_or_else(|| format!("Array index out of bounds: {index} (size {len})"))
+}
+
+/// Validates a non-null `SpTypeDesc` pointer at an FFI boundary.
+pub(crate) unsafe fn require_type_desc<'a>(
+    desc: *const SpTypeDesc,
+    context: &str,
+) -> &'a SpTypeDesc {
+    // SAFETY: Caller guarantees `desc` points to a valid static `SpTypeDesc` when non-null.
+    unsafe { desc.as_ref() }.unwrap_or_else(|| panic!("{context}: null desc"))
+}
+
+/// Validates a non-null `SpArrayHeader` pointer at an FFI boundary.
+pub(crate) unsafe fn require_array_ref<'a>(
+    arr: *const SpArrayHeader,
+    context: &str,
+) -> &'a SpArrayHeader {
+    // SAFETY: Caller guarantees `arr` points to a live `SpArrayHeader` when non-null.
+    unsafe { arr.as_ref() }.unwrap_or_else(|| panic!("{context}: null array"))
+}
+
+pub(crate) unsafe fn array_new_checked(
     desc: *const SpTypeDesc,
     initial_cap: u64,
 ) -> *mut SpArrayHeader {
-    assert!(!desc.is_null(), "sp_array_new called with null SpTypeDesc");
-    // SAFETY: `desc` is non-null and points to a static `SpTypeDesc`.
-    let desc_ref = unsafe { &*desc };
+    // SAFETY: `desc` validity is required by caller.
+    let desc_ref = unsafe { require_type_desc(desc, "sp_array_new") };
     let cap = u64_to_usize(initial_cap);
     let data = alloc_buffer(desc_ref, cap);
     let layout = header_layout();
@@ -173,6 +191,19 @@ pub unsafe extern "C" fn sp_array_new(
         });
     }
     hdr_ptr
+}
+
+/// Allocates an empty `SpArray` with `initial_cap` pre-reserved element slots.
+///
+/// # Safety
+/// `desc` must be a valid non-null pointer to a static `SpTypeDesc`.
+#[no_mangle]
+pub unsafe extern "C" fn sp_array_new(
+    desc: *const SpTypeDesc,
+    initial_cap: u64,
+) -> *mut SpArrayHeader {
+    // SAFETY: Delegated to `array_new_checked` with identical preconditions.
+    unsafe { array_new_checked(desc, initial_cap) }
 }
 
 /// Creates a new `SpArray` by copying `count` contiguous elements from `elems`.
@@ -266,18 +297,13 @@ pub unsafe extern "C" fn sp_array_release(arr: *mut SpArrayHeader) {
     }
 }
 
-/// Ensures `*arr_slot` has `refcount == 1`, cloning the array lazily if shared.
-///
-/// # Safety
-/// `arr_slot` must point to a valid writable `*mut SpArrayHeader` holding a live array.
-#[no_mangle]
-pub unsafe extern "C" fn sp_array_ensure_unique(arr_slot: *mut *mut SpArrayHeader) {
-    assert!(!arr_slot.is_null(), "sp_array_ensure_unique: null slot");
-    // SAFETY: `arr_slot` points to a valid `*mut SpArrayHeader`.
-    let old = unsafe { *arr_slot };
-    assert!(!old.is_null(), "sp_array_ensure_unique: null array");
-    // SAFETY: `old` is a live `SpArrayHeader`.
-    let old_hdr = unsafe { &*old };
+pub(crate) unsafe fn ensure_unique_checked(arr_slot: *mut *mut SpArrayHeader) {
+    // SAFETY: Caller guarantees `arr_slot` points to a valid `*mut SpArrayHeader` when non-null.
+    let slot =
+        unsafe { arr_slot.as_mut() }.unwrap_or_else(|| panic!("sp_array_ensure_unique: null slot"));
+    let old = *slot;
+    // SAFETY: Caller guarantees `*arr_slot` points to a live `SpArrayHeader` when non-null.
+    let old_hdr = unsafe { require_array_ref(old, "sp_array_ensure_unique") };
     if old_hdr.refcount.get() <= 1 {
         return;
     }
@@ -285,10 +311,19 @@ pub unsafe extern "C" fn sp_array_ensure_unique(arr_slot: *mut *mut SpArrayHeade
     let cloned = unsafe { sp_array_from_raw(old_hdr.desc, old_hdr.data, old_hdr.len, true) };
     // Install the new handle BEFORE releasing `old` so any re-entrant
     // destructor observes the new unique buffer rather than the dying one.
-    unsafe {
-        *arr_slot = cloned;
-        sp_array_release(old);
-    }
+    *slot = cloned;
+    // SAFETY: `old` is a live `SpArrayHeader` with `refcount >= 2`.
+    unsafe { sp_array_release(old) };
+}
+
+/// Ensures `*arr_slot` has `refcount == 1`, cloning the array lazily if shared.
+///
+/// # Safety
+/// `arr_slot` must point to a valid writable `*mut SpArrayHeader` holding a live array.
+#[no_mangle]
+pub unsafe extern "C" fn sp_array_ensure_unique(arr_slot: *mut *mut SpArrayHeader) {
+    // SAFETY: Delegated to `ensure_unique_checked` with identical preconditions.
+    unsafe { ensure_unique_checked(arr_slot) };
 }
 
 /// Returns the element count of `arr`.
@@ -402,13 +437,10 @@ pub unsafe extern "C" fn sp_array_get_checked(
     index: i64,
     out_elem: *mut u8,
 ) {
-    assert!(!arr.is_null(), "sp_array_get_checked: null array");
-    // SAFETY: `arr` is a live `SpArrayHeader`.
-    let hdr = unsafe { &*arr };
+    // SAFETY: Caller guarantees `arr` is a live `SpArrayHeader` when non-null.
+    let hdr = unsafe { require_array_ref(arr, "sp_array_get_checked") };
     let len = u64_to_usize(hdr.len);
-    let Some(pos) = checked_index(index, len) else {
-        panic_with_str(&format!("Array index out of bounds: {index} (size {len})"));
-    };
+    let pos = checked_index_or_err(index, len).unwrap_or_else(|msg| panic_with_str(&msg));
     // SAFETY: `pos` is in bounds and `out_elem` is writable.
     unsafe {
         copy_and_retain(&*hdr.desc, elem_ptr_const(hdr, pos), out_elem);
@@ -482,9 +514,7 @@ pub unsafe extern "C" fn sp_array_set_checked(
     unsafe {
         let raw_hdr = *arr_slot;
         let len = u64_to_usize((*raw_hdr).len);
-        let Some(pos) = checked_index(index, len) else {
-            panic_with_str(&format!("Array index out of bounds: {index} (size {len})"));
-        };
+        let pos = checked_index_or_err(index, len).unwrap_or_else(|msg| panic_with_str(&msg));
         let desc = &*(*raw_hdr).desc;
         let slot = elem_ptr_mut(&*raw_hdr, pos);
         let stride = desc.stride();
@@ -514,16 +544,12 @@ pub unsafe extern "C" fn sp_array_elem_ptr_const(
     arr: *const SpArrayHeader,
     index: i64,
 ) -> *const u8 {
-    assert!(!arr.is_null(), "sp_array_elem_ptr_const: null array");
-    // SAFETY: `arr` is a live `SpArrayHeader`.
-    unsafe {
-        let hdr = &*arr;
-        let len = u64_to_usize(hdr.len);
-        let Some(pos) = checked_index(index, len) else {
-            panic_with_str(&format!("Array index out of bounds: {index} (size {len})"));
-        };
-        elem_ptr_const(hdr, pos)
-    }
+    // SAFETY: Caller guarantees `arr` is a live `SpArrayHeader` when non-null.
+    let hdr = unsafe { require_array_ref(arr, "sp_array_elem_ptr_const") };
+    let len = u64_to_usize(hdr.len);
+    let pos = checked_index_or_err(index, len).unwrap_or_else(|msg| panic_with_str(&msg));
+    // SAFETY: `pos` is in bounds for `hdr`.
+    unsafe { elem_ptr_const(hdr, pos) }
 }
 
 /// Ensures `*arr_slot` is unique, bounds-checks `index` (panicking if OOB),
@@ -542,9 +568,7 @@ pub unsafe extern "C" fn sp_array_elem_ptr_mut(
     unsafe {
         let hdr = &**arr_slot;
         let len = u64_to_usize(hdr.len);
-        let Some(pos) = checked_index(index, len) else {
-            panic_with_str(&format!("Array index out of bounds: {index} (size {len})"));
-        };
+        let pos = checked_index_or_err(index, len).unwrap_or_else(|msg| panic_with_str(&msg));
         elem_ptr_mut(hdr, pos)
     }
 }
@@ -770,9 +794,8 @@ pub unsafe extern "C" fn sp_array_slice(
     has_end: bool,
     end: i64,
 ) -> *mut SpArrayHeader {
-    assert!(!arr.is_null(), "sp_array_slice: null array");
-    // SAFETY: `arr` is a live `SpArrayHeader`.
-    let hdr = unsafe { &*arr };
+    // SAFETY: Caller guarantees `arr` is a live `SpArrayHeader` when non-null.
+    let hdr = unsafe { require_array_ref(arr, "sp_array_slice") };
     let len = u64_to_usize(hdr.len);
     let len_i64 = usize_to_i64(len);
     let start_pos =

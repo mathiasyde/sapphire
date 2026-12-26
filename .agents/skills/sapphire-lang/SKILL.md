@@ -196,11 +196,20 @@ referenced (mutably or immutably, including as `self`) in the same call.
 - Nullable type: `T?`. Empty literal is `none` (never `nil`).
 - Optional chaining: `target?.get_name()` (evaluates to `String?`; nested
   optionals flatten to `T?`, never `T??`, on both property and method access).
+  - **Prefer `?.` over single-statement unwraps**: Write `engine?.update(dt);`
+    and `grid.get(row)?.get(col) ?? false` instead of single-statement
+    `if let`/`if var` wrappers. Explicitly discard non-`void` `?.` results with
+    `let _ = opt?.method();` to avoid the discarded-optional warning.
+  - **Mutating `?.` receiver rule**: `var func` calls through `?.` work on
+    mutable lvalue receivers (`self.active?.step()`), whereas mutating calls on
+    temporary `.get(k)` results require `if var v ?= map.get(k) { v.mut(); }`.
   - **Multi-hop chains**: Because each `?.` expression evaluates to `T?`, every
     subsequent property or method access in a chain **must** also use `?.`
     (e.g. `outcome.defeated_character?.get_unit()?.name ?? ""`, never
     `outcome.defeated_character?.get_unit().name`).
-- Nil-coalescing: `val ?? fallback`.
+- Nil-coalescing & direct equality: `val ?? fallback`; compare `T?` directly
+  with `T` (`current_state == State.MENU`, `actual != expected`) instead of
+  unwrapping just to compare.
 - Multi-binding `if let ?=` and `guard let ?=`:
   Use `let` for immutable bindings and `var` (never `let var`) when the
   unwrapped value needs to be mutated:

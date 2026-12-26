@@ -44,16 +44,22 @@ MIR specification.
     `sapphire-parser`, `sapphire-semantics`, and `sapphire-frontend-mir`.
   * Keep all `unsafe` code strictly inside `sapphire-runtime` with explicit
     `// SAFETY:` comments justifying every pointer, alignment, and aliasing
-    invariant. At FFI boundaries, prefer `ptr.as_ref()` / `ptr.as_mut()` or
-    `ptr::NonNull::new(...)` (avoiding `assert!(!ptr.is_null())` + raw `*ptr`
-    derefs flagged by CodeQL `rust/access-invalid-pointer` and `if ptr.is_null()
-    { panic! }` flagged by `clippy::manual_assert`), pair `SharedRef` payload
-    reads/formatting with `assert!(blk.strong != 0, ...)` expiry checks, and
-    unwrap nullable FFI returns (`sp_closure_env_data`, `sp_shared_retain`,
-    `sp_weak_upgrade`) via `NonNull::new` before reading them in runtime code
-    and tests. Because `extern "C"` functions cannot unwind (`SIGABRT` on
-    panic), delegate defensive FFI checks to a private Rust-ABI helper when
-    writing `#[should_panic]` regression tests.
+    invariant. Stage dynamically typed FFI elements in
+    `AlignedStagingBuf::new(size, desc.align())` rather than `Vec<u8>` (1-byte
+    alignment triggers Miri alignment UB in typed FFI callbacks). At FFI
+    boundaries and when reading struct-held raw descriptor pointers
+    (`hdr.key_desc`, `hdr.val_desc`), validate via `ptr.as_ref()` /
+    `ptr.as_mut()` / `require_type_desc` (avoiding `assert!(!ptr.is_null())` +
+    raw `*ptr` flagged by CodeQL `rust/access-invalid-pointer` and
+    `if ptr.is_null() { panic! }` flagged by `clippy::manual_assert`), pair
+    `SharedRef` payload reads/formatting with `assert!(blk.strong != 0, ...)`
+    expiry checks, and unwrap nullable or element-pointer FFI returns
+    (`sp_array_get_ptr_mut`, `sp_map_{get,elem,entry_val}_ptr_mut`,
+    `sp_closure_env_data`, `sp_shared_retain`, `sp_weak_upgrade`) via
+    `NonNull::new` before reading/writing in runtime code and tests. Because
+    `extern "C"` functions cannot unwind (`SIGABRT` on panic), delegate
+    defensive FFI checks to a private Rust-ABI helper when writing
+    `#[should_panic]` regression tests.
 
 ## 2. Synchronizing Python & Rust MIR Contracts (Stage 1)
 
@@ -126,13 +132,24 @@ verifier rules:
   `libsapphire_runtime.a`, and Cargo places unit-test binaries under
   `target/<profile>/build/<crate>/<hash>/out/`, so runtime lookup must walk
   ancestor directories.)
+* **Rust LLVM coverage & `#[no_mangle]` isolation**: Run
+  `pipenv run coverage-rust` (or `pipenv run python -m tools.rust_coverage
+  --mode unit` locally) and `pipenv run coverage-rust-diff`. Never measure
+  `sapphire-runtime` and `sapphire-llvm` in the same `CARGO_TARGET_DIR` under
+  `cargo-llvm-cov`: `sapphire-llvm` dev-depends on `sapphire-runtime`, causing
+  duplicate unmangled `#[no_mangle]` `sp_*` symbols across object files
+  (`warning: N functions have mismatched data`) that silently zero out runtime
+  coverage. `tools/rust_coverage.py` isolates `sapphire-runtime` in
+  `compiler/target/llvm-cov-runtime` and merges LCOV outputs cleanly.
 * **New Python E2E harnesses & coverage discovery**: When adding a Python
   harness or fuzzer under `testing/e2e/`, whitelist both the module and its
   `*_test.py` in `testing/e2e/.gitignore`, register the test module in
   `tools/check_mir.py:discover_mir_test_modules(include_e2e=True)` so
   `check-mir --coverage-diff` measures it, and pass `test_mode=True` to
   `transpile_file(...)` whenever executing `@test` functions on the Python
-  backend.
+  backend. Unit tests asserting default env-gated behavior (e.g.,
+  `SAPPHIRE_NATIVE_E2E_OPT`) must explicitly clear that env var via
+  `patch.dict(os.environ, ..., clear=False)` so coverage runs stay hermetic.
 
 ## 4. Stage 1 Lowering & LLVM 18 Codegen Cheatsheet
 

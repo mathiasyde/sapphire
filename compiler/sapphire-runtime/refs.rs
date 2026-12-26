@@ -502,17 +502,22 @@ pub unsafe extern "C" fn sp_td_ref_release(slot: *mut u8) {
     }
 }
 
+unsafe fn td_ref_fmt_checked(slot: *const u8) -> *mut SpStringHeader {
+    let Some(slot_nn) = ptr::NonNull::new(slot.cast_mut()) else {
+        panic!("sp_td_ref_fmt: null slot");
+    };
+    // SAFETY: `slot_nn` is non-null and holds a `*const SpRefHeader`.
+    unsafe { sp_ref_format(slot_nn.cast::<*const SpRefHeader>().read_unaligned()) }
+}
+
 /// `SpTypeDesc` format callback for `Ref<T>` elements stored in containers.
 ///
 /// # Safety
 /// `slot` must point to a valid `*const SpRefHeader`.
 #[no_mangle]
 pub unsafe extern "C" fn sp_td_ref_fmt(slot: *const u8) -> *mut SpStringHeader {
-    let Some(slot_nn) = ptr::NonNull::new(slot.cast_mut()) else {
-        panic!("sp_td_ref_fmt: null slot");
-    };
-    // SAFETY: `slot_nn` is non-null and holds a `*const SpRefHeader`.
-    unsafe { sp_ref_format(slot_nn.cast::<*const SpRefHeader>().read_unaligned()) }
+    // SAFETY: Delegated to `td_ref_fmt_checked` with identical preconditions.
+    unsafe { td_ref_fmt_checked(slot) }
 }
 
 /// `SpTypeDesc` retain callback for `SharedRef<T>` elements stored in containers.
@@ -545,17 +550,22 @@ pub unsafe extern "C" fn sp_td_shared_release(slot: *mut u8) {
     }
 }
 
+unsafe fn td_shared_fmt_checked(slot: *const u8) -> *mut SpStringHeader {
+    let Some(slot_nn) = ptr::NonNull::new(slot.cast_mut()) else {
+        panic!("sp_td_shared_fmt: null slot");
+    };
+    // SAFETY: `slot_nn` is non-null and holds a `*const SpSharedBlock`.
+    unsafe { sp_shared_format(slot_nn.cast::<*const SpSharedBlock>().read_unaligned()) }
+}
+
 /// `SpTypeDesc` format callback for `SharedRef<T>` elements stored in containers.
 ///
 /// # Safety
 /// `slot` must point to a valid `*const SpSharedBlock`.
 #[no_mangle]
 pub unsafe extern "C" fn sp_td_shared_fmt(slot: *const u8) -> *mut SpStringHeader {
-    let Some(slot_nn) = ptr::NonNull::new(slot.cast_mut()) else {
-        panic!("sp_td_shared_fmt: null slot");
-    };
-    // SAFETY: `slot_nn` is non-null and holds a `*const SpSharedBlock`.
-    unsafe { sp_shared_format(slot_nn.cast::<*const SpSharedBlock>().read_unaligned()) }
+    // SAFETY: Delegated to `td_shared_fmt_checked` with identical preconditions.
+    unsafe { td_shared_fmt_checked(slot) }
 }
 
 /// `SpTypeDesc` retain callback for `WeakRef<T>` elements stored in containers.

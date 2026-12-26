@@ -179,3 +179,81 @@ fn formatting_and_json_escaping_match_python_and_lua() {
         }
     }
 }
+
+#[test]
+fn print_string_and_json_formatting_cover_control_chars_and_special_floats() {
+    use super::{
+        escape_cstr_name, format_json_float_value, sp_print_string, sp_string_from_bool,
+        sp_string_from_float,
+    };
+
+    assert_eq!(format_sapphire_float(f64::NEG_INFINITY), "-inf");
+    assert_eq!(format_sapphire_float(1.5), "1.5");
+    assert_eq!(format_json_float_value(f64::NAN), "NaN");
+    assert_eq!(format_json_float_value(f64::INFINITY), "Infinity");
+    assert_eq!(format_json_float_value(f64::NEG_INFINITY), "-Infinity");
+    assert_eq!(format_json_float_value(2.5), "2.5");
+    assert_eq!(
+        json_escape_bytes("\r\x08\x0C\x01é"),
+        b"\\r\\b\\f\\u0001\xC3\xA9\0"
+    );
+
+    // SAFETY: null and valid C strings / `SpStringHeader`s satisfy all helper preconditions.
+    unsafe {
+        assert_eq!(escape_cstr_name(ptr::null()), b"\0");
+        assert_eq!(escape_cstr_name(c"a\"b".as_ptr()), b"a\\\"b\0");
+
+        let msg = sp_string_new_from_str("hello");
+        sp_print_string(msg);
+        sp_print_string(ptr::null());
+        sp_string_release(msg);
+
+        let false_s = sp_string_from_bool(false);
+        assert_eq!(sp_string_as_str(false_s), "false");
+        let neg_inf_s = sp_string_from_float(f64::NEG_INFINITY);
+        assert_eq!(sp_string_as_str(neg_inf_s), "-inf");
+        sp_string_release(false_s);
+        sp_string_release(neg_inf_s);
+    }
+}
+
+#[test]
+#[cfg(not(miri))]
+fn test_print_json_string_and_float_wrappers_run_without_leaks() {
+    use super::{sp_test_print_json_float, sp_test_print_json_string};
+
+    // SAFETY: valid C strings and owned `SpStringHeader`s (`sp_test_print_json_string` releases it).
+    unsafe {
+        let val = sp_string_new_from_str("line1\nline2");
+        sp_test_print_json_string(c"msg".as_ptr(), val);
+        sp_test_print_json_string(ptr::null(), ptr::null_mut());
+        sp_test_print_json_float(c"normal".as_ptr(), 3.25);
+        sp_test_print_json_float(c"nan".as_ptr(), f64::NAN);
+        sp_test_print_json_float(c"pos_inf".as_ptr(), f64::INFINITY);
+        sp_test_print_json_float(c"neg_inf".as_ptr(), f64::NEG_INFINITY);
+        sp_test_print_json_float(ptr::null(), 0.0);
+    }
+}
+
+#[test]
+fn parse_int_and_float_radix_and_boundary_cases() {
+    use super::{parse_sapphire_float, parse_sapphire_int};
+
+    assert_eq!(parse_sapphire_int("", 10), None);
+    assert_eq!(parse_sapphire_int("42", 1), None);
+    assert_eq!(parse_sapphire_int("42", 37), None);
+    assert_eq!(parse_sapphire_int("+0b1010", 2), Some(10));
+    assert_eq!(parse_sapphire_int("0o77", 8), Some(63));
+    assert_eq!(
+        parse_sapphire_int("-9223372036854775808", 10),
+        Some(i64::MIN)
+    );
+    assert_eq!(parse_sapphire_int("-9223372036854775809", 10), None);
+    assert_eq!(parse_sapphire_int("-42", 10), Some(-42));
+    assert_eq!(parse_sapphire_int("12!3", 10), None);
+
+    assert_eq!(parse_sapphire_float("   "), None);
+    assert_eq!(parse_sapphire_float("0x10"), None);
+    assert_eq!(parse_sapphire_float("+inf"), Some(f64::INFINITY));
+    assert_eq!(parse_sapphire_float("3.5"), Some(3.5));
+}

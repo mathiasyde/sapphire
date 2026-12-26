@@ -249,7 +249,11 @@ To measure Rust compiler line coverage across `compiler/sapphire-*` (excluding
 requires `rustup component add llvm-tools-preview` and `cargo-llvm-cov`):
 
 ```bash
+# Full E2E-merged coverage (enforces >=83% workspace & >=90% pure-Rust runtime):
 pipenv run coverage-rust
+# Fast unit-only local iteration (skips E2E sapphire-native runs):
+pipenv run python -m tools.rust_coverage --mode unit
+# Verify >=90% line coverage on added/modified Rust lines vs origin/main:
 pipenv run coverage-rust-diff
 ```
 

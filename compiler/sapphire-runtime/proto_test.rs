@@ -161,3 +161,71 @@ fn proto_supports_more_than_64_fields_shadowing_and_drop() {
         assert_eq!(WIDE_DROPS.load(Ordering::SeqCst), expected_root_sum + 1000);
     }
 }
+
+#[test]
+fn proto_td_eq_fmt_and_user_dtor_behave_correctly() {
+    use crate::array::{sp_array_eq, sp_array_format, sp_array_from_raw, sp_array_release};
+    use crate::string::{sp_string_as_str, sp_string_release};
+
+    static USER_DTOR_CALLS: AtomicI64 = AtomicI64::new(0);
+
+    unsafe extern "C" fn custom_dtor(_proto_slot: *mut u8) {
+        USER_DTOR_CALLS.fetch_add(1, Ordering::SeqCst);
+    }
+
+    static DTOR_PROTO_DESC: SpProtoDesc = SpProtoDesc {
+        payload_size: 16,
+        payload_align: 8,
+        field_count: 2,
+        fields: TWO_FIELDS.as_ptr(),
+        has_any_drop: true,
+        user_dtor: Some(custom_dtor),
+    };
+
+    static PROTO_ELEM_DESC: SpTypeDesc = SpTypeDesc {
+        elem_size: std::mem::size_of::<*mut SpProtoHeader>() as u64,
+        elem_align: std::mem::align_of::<*mut SpProtoHeader>() as u64,
+        retain_fn: None,
+        release_fn: None,
+        eq_fn: Some(sp_td_proto_eq),
+        hash_fn: None,
+        cmp_fn: None,
+        fmt_repr_fn: Some(sp_td_proto_fmt),
+        fmt_str_fn: Some(sp_td_proto_fmt),
+    };
+
+    USER_DTOR_CALLS.store(0, Ordering::SeqCst);
+    let arena = sp_arena_init();
+    let init: [i64; 2] = [1, 2];
+    // SAFETY: arena and proto descriptors stay live across all array and callback calls.
+    unsafe {
+        let root = sp_proto_alloc(arena, &raw const DTOR_PROTO_DESC, init.as_ptr().cast());
+        let child = sp_proto_clone(root, arena);
+
+        assert!(sp_td_proto_eq(
+            (&raw const root).cast(),
+            (&raw const root).cast()
+        ));
+        assert!(!sp_td_proto_eq(
+            (&raw const root).cast(),
+            (&raw const child).cast()
+        ));
+
+        let single_fmt = sp_td_proto_fmt((&raw const root).cast());
+        assert_eq!(sp_string_as_str(single_fmt), "<proto>");
+        sp_string_release(single_fmt);
+
+        let pair = [root, child];
+        let arr_a = sp_array_from_raw(&raw const PROTO_ELEM_DESC, pair.as_ptr().cast(), 2, false);
+        let arr_b = sp_array_from_raw(&raw const PROTO_ELEM_DESC, pair.as_ptr().cast(), 2, false);
+        assert!(sp_array_eq(arr_a, arr_b));
+        let arr_fmt = sp_array_format(arr_a);
+        assert_eq!(sp_string_as_str(arr_fmt), "[<proto>, <proto>]");
+
+        sp_string_release(arr_fmt);
+        sp_array_release(arr_a);
+        sp_array_release(arr_b);
+        sp_arena_drop(arena);
+        assert_eq!(USER_DTOR_CALLS.load(Ordering::SeqCst), 2);
+    }
+}

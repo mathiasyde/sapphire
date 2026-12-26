@@ -697,6 +697,31 @@ pub(crate) fn json_escape_bytes(source: &str) -> Vec<u8> {
     out
 }
 
+pub(crate) unsafe fn escape_cstr_name(name_cstr: *const c_char) -> Vec<u8> {
+    if name_cstr.is_null() {
+        vec![0_u8]
+    } else {
+        // SAFETY: caller guarantees `name_cstr` is a valid NUL-terminated C string.
+        let raw_name = unsafe { CStr::from_ptr(name_cstr) }.to_string_lossy();
+        json_escape_bytes(&raw_name)
+    }
+}
+
+#[must_use]
+pub(crate) fn format_json_float_value(val: f64) -> String {
+    if val.is_nan() {
+        "NaN".to_string()
+    } else if val.is_infinite() {
+        if val.is_sign_negative() {
+            "-Infinity".to_string()
+        } else {
+            "Infinity".to_string()
+        }
+    } else {
+        format!("{val}")
+    }
+}
+
 /// Prints `"\"<name>\": \"<json-escaped>\""` to C `stdout` and releases `value`.
 ///
 /// Using C `printf` keeps output synchronized with the LLVM test harness's
@@ -711,12 +736,7 @@ pub unsafe extern "C" fn sp_test_print_json_string(
     value: *mut SpStringHeader,
 ) {
     // SAFETY: Caller guarantees valid NUL-terminated `name_cstr` and valid `value`.
-    let escaped_name = if name_cstr.is_null() {
-        vec![0_u8]
-    } else {
-        let raw_name = unsafe { CStr::from_ptr(name_cstr) }.to_string_lossy();
-        json_escape_bytes(&raw_name)
-    };
+    let escaped_name = unsafe { escape_cstr_name(name_cstr) };
     let escaped = {
         let source = unsafe { sp_string_as_str(value) };
         json_escape_bytes(source)
@@ -742,24 +762,9 @@ pub unsafe extern "C" fn sp_test_print_json_string(
 /// `name_cstr` must be a valid NUL-terminated UTF-8 C string.
 #[no_mangle]
 pub unsafe extern "C" fn sp_test_print_json_float(name_cstr: *const c_char, val: f64) {
-    let escaped_name = if name_cstr.is_null() {
-        vec![0_u8]
-    } else {
-        // SAFETY: caller guarantees `name_cstr` is a valid NUL-terminated C string.
-        let raw_name = unsafe { CStr::from_ptr(name_cstr) }.to_string_lossy();
-        json_escape_bytes(&raw_name)
-    };
-    let rendered = if val.is_nan() {
-        "NaN".to_string()
-    } else if val.is_infinite() {
-        if val.is_sign_negative() {
-            "-Infinity".to_string()
-        } else {
-            "Infinity".to_string()
-        }
-    } else {
-        format!("{val}")
-    };
+    // SAFETY: caller guarantees `name_cstr` is a valid NUL-terminated C string when non-null.
+    let escaped_name = unsafe { escape_cstr_name(name_cstr) };
+    let rendered = format_json_float_value(val);
     let rendered_c = std::ffi::CString::new(rendered).unwrap_or_default();
     // SAFETY: Both `escaped_name` and `rendered_c` are valid NUL-terminated C strings.
     unsafe {

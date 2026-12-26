@@ -192,3 +192,7 @@ pub fn assert_valid_mir(
 #[cfg(test)]
 #[path = "../verifier_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../verifier_checks_test.rs"]
+mod checks_tests;

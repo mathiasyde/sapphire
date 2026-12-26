@@ -308,6 +308,18 @@ def resolve_native_jobs(jobs: int | None = None) -> int:
   return min(os.cpu_count() or 4, 8)
 
 
+def resolve_e2e_opt_levels() -> tuple[str, ...]:
+  """Resolves Clang opt levels for E2E matrices (`SAPPHIRE_NATIVE_E2E_OPT`)."""
+  raw = os.environ.get("SAPPHIRE_NATIVE_E2E_OPT", "").strip()
+  if not raw:
+    return ("0", "2")
+  if raw in ("0", "2"):
+    return (raw,)
+  raise ValueError(
+    f"Unsupported SAPPHIRE_NATIVE_E2E_OPT={raw!r}; expected '0', '2', or unset"
+  )
+
+
 def build_and_run_mir_json(
   native_bin: str,
   mir_json: str,
@@ -444,13 +456,14 @@ def _assert_fixtures_match(
     mir_json = dumps_mir_json(lower_file(sp_path, only_functions=only_funcs))
     prepared.append((filename, target_names, expected_map, mir_json))
 
+  opt_levels = resolve_e2e_opt_levels()
   tasks: list[
     tuple[str, str, list[str], dict[str, Any], Future[dict[str, Any]]]
   ] = []
-  max_workers = min(resolve_native_jobs(), max(1, len(prepared) * 2))
+  max_workers = min(resolve_native_jobs(), max(1, len(prepared) * len(opt_levels)))
   with ThreadPoolExecutor(max_workers=max_workers) as pool:
     for filename, target_names, expected_map, mir_json in prepared:
-      for opt in ("0", "2"):
+      for opt in opt_levels:
         fut = pool.submit(
           build_and_run_mir_json,
           native_bin,
@@ -746,6 +759,19 @@ class NativeRunnerHelpersTest(unittest.TestCase):
     with patch.dict(os.environ, {"SAPPHIRE_NATIVE_JOBS": ""}, clear=False):
       self.assertGreaterEqual(resolve_native_jobs(), 1)
 
+  def test_resolve_e2e_opt_levels_respects_env_and_validates(self) -> None:
+    from unittest.mock import patch
+
+    with patch.dict(os.environ, {"SAPPHIRE_NATIVE_E2E_OPT": ""}, clear=False):
+      self.assertEqual(resolve_e2e_opt_levels(), ("0", "2"))
+    with patch.dict(os.environ, {"SAPPHIRE_NATIVE_E2E_OPT": "0"}, clear=False):
+      self.assertEqual(resolve_e2e_opt_levels(), ("0",))
+    with patch.dict(os.environ, {"SAPPHIRE_NATIVE_E2E_OPT": "2"}, clear=False):
+      self.assertEqual(resolve_e2e_opt_levels(), ("2",))
+    with patch.dict(os.environ, {"SAPPHIRE_NATIVE_E2E_OPT": "3"}, clear=False):
+      with self.assertRaises(ValueError):
+        resolve_e2e_opt_levels()
+
   def test_assert_fixtures_lowers_once_and_runs_isolated_cwd(self) -> None:
     from unittest.mock import patch
 
@@ -761,6 +787,7 @@ class NativeRunnerHelpersTest(unittest.TestCase):
       return dict(EXPECTATIONS["arithmetic_test.sp"])
 
     with (
+      patch.dict(os.environ, {"SAPPHIRE_NATIVE_E2E_OPT": ""}, clear=False),
       patch("testing.e2e.native_e2e_test.lower_file", side_effect=fake_lower),
       patch(
         "testing.e2e.native_e2e_test.dumps_mir_json", return_value="{}"

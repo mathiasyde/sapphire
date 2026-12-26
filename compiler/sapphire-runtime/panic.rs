@@ -10,15 +10,43 @@ pub fn format_panic_message(message: &str) -> String {
     format!("Sapphire panic: {message}\n")
 }
 
-/// Prints a formatted panic message to stderr and aborts with exit code 1.
-pub fn panic_with_str(message: &str) -> ! {
+/// Writes the canonical Sapphire panic line to `writer` without intermediate `format!` allocation.
+pub(crate) fn write_panic_message(writer: &mut impl Write, message: &str) {
     // Write directly without `format!` so out-of-memory panics do not trigger
     // a recursive allocation failure before printing diagnostics.
+    let _ = writer.write_all(b"Sapphire panic: ");
+    let _ = writer.write_all(message.as_bytes());
+    let _ = writer.write_all(b"\n");
+    let _ = writer.flush();
+}
+
+/// Decodes a `(data, len)` UTF-8 byte slice into a panic message, defaulting to `"runtime error"`.
+pub(crate) unsafe fn decode_panic_bytes(data: *const u8, len: u64) -> String {
+    if data.is_null() || len == 0 {
+        return "runtime error".to_string();
+    }
+    let Ok(byte_len) = usize::try_from(len) else {
+        return "panic message too long".to_string();
+    };
+    // SAFETY: Caller guarantees `data` is valid for `byte_len` readable bytes.
+    let bytes = unsafe { std::slice::from_raw_parts(data, byte_len) };
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// Decodes a nullable NUL-terminated C string into a panic message, defaulting to `"runtime error"`.
+pub(crate) unsafe fn decode_panic_cstr(message: *const c_char) -> String {
+    if message.is_null() {
+        return "runtime error".to_string();
+    }
+    // SAFETY: Caller guarantees `message` is a valid NUL-terminated C string.
+    let cstr = unsafe { CStr::from_ptr(message) };
+    cstr.to_string_lossy().into_owned()
+}
+
+/// Prints a formatted panic message to stderr and aborts with exit code 1.
+pub fn panic_with_str(message: &str) -> ! {
     let mut stderr = std::io::stderr();
-    let _ = stderr.write_all(b"Sapphire panic: ");
-    let _ = stderr.write_all(message.as_bytes());
-    let _ = stderr.write_all(b"\n");
-    let _ = stderr.flush();
+    write_panic_message(&mut stderr, message);
     std::process::exit(1)
 }
 
@@ -28,14 +56,8 @@ pub fn panic_with_str(message: &str) -> ! {
 /// When `len > 0`, `data` must point to at least `len` readable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn sp_runtime_panic(data: *const u8, len: u64) -> ! {
-    if data.is_null() || len == 0 {
-        panic_with_str("runtime error");
-    }
-    let byte_len =
-        usize::try_from(len).unwrap_or_else(|_| panic_with_str("panic message too long"));
-    // SAFETY: Caller guarantees `data` is valid for `byte_len` readable bytes.
-    let bytes = unsafe { std::slice::from_raw_parts(data, byte_len) };
-    let message = String::from_utf8_lossy(bytes);
+    // SAFETY: Caller guarantees `data` is readable for `len` bytes when non-null.
+    let message = unsafe { decode_panic_bytes(data, len) };
     panic_with_str(&message)
 }
 
@@ -45,12 +67,8 @@ pub unsafe extern "C" fn sp_runtime_panic(data: *const u8, len: u64) -> ! {
 /// If non-null, `message` must point to a valid NUL-terminated C string.
 #[no_mangle]
 pub unsafe extern "C" fn sp_runtime_panic_cstr(message: *const c_char) -> ! {
-    if message.is_null() {
-        panic_with_str("runtime error");
-    }
-    // SAFETY: Caller guarantees `message` is a valid NUL-terminated C string.
-    let cstr = unsafe { CStr::from_ptr(message) };
-    let text = cstr.to_string_lossy();
+    // SAFETY: Caller guarantees `message` is a valid NUL-terminated C string when non-null.
+    let text = unsafe { decode_panic_cstr(message) };
     panic_with_str(&text)
 }
 

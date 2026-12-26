@@ -4,7 +4,8 @@ use std::ptr;
 
 use crate::array::{sp_array_new, sp_array_push, SpArrayHeader};
 use crate::map::{
-    copy_and_retain, entry_key_const, entry_val_const, entry_val_mut, find_slot, SpMapHeader,
+    copy_and_retain, entry_key_const, entry_val_const, entry_val_mut, find_slot, require_map_ref,
+    SpMapHeader,
 };
 use crate::panic::panic_with_str;
 use crate::string::{sp_string_as_str, sp_string_new_from_str, sp_string_release, SpStringHeader};
@@ -16,10 +17,10 @@ use crate::type_desc::{u64_to_usize, usize_to_i64};
 /// `map` must point to a live `SpMapHeader`.
 #[no_mangle]
 pub unsafe extern "C" fn sp_map_keys(map: *const SpMapHeader) -> *mut SpArrayHeader {
-    assert!(!map.is_null(), "sp_map_keys: null map");
-    // SAFETY: `map` is a live `SpMapHeader`.
+    // SAFETY: Caller guarantees `map` is a live `SpMapHeader` when non-null.
+    let hdr = unsafe { require_map_ref(map, "sp_map_keys") };
+    // SAFETY: `hdr` descriptors and entry buffers are valid.
     unsafe {
-        let hdr = &*map;
         let key_desc = &*hdr.key_desc;
         let mut arr = sp_array_new(hdr.key_desc, hdr.live_len);
         for idx in 0..u64_to_usize(hdr.entries_used) {
@@ -42,10 +43,10 @@ pub unsafe extern "C" fn sp_map_keys(map: *const SpMapHeader) -> *mut SpArrayHea
 /// `map` must point to a live `SpMapHeader`.
 #[no_mangle]
 pub unsafe extern "C" fn sp_map_values(map: *const SpMapHeader) -> *mut SpArrayHeader {
-    assert!(!map.is_null(), "sp_map_values: null map");
-    // SAFETY: `map` is a live `SpMapHeader`.
+    // SAFETY: Caller guarantees `map` is a live `SpMapHeader` when non-null.
+    let hdr = unsafe { require_map_ref(map, "sp_map_values") };
+    // SAFETY: `hdr` descriptors and entry buffers are valid.
     unsafe {
-        let hdr = &*map;
         let val_desc = &*hdr.val_desc;
         let mut arr = sp_array_new(hdr.val_desc, hdr.live_len);
         for idx in 0..u64_to_usize(hdr.entries_used) {
@@ -86,13 +87,22 @@ pub unsafe extern "C" fn sp_map_iter_next_index(map: *const SpMapHeader, start_i
     }
 }
 
+/// Validates that `idx` refers to a currently live entry in `hdr`, returning an error string if not.
+pub(crate) unsafe fn validate_live_entry_or_err(
+    hdr: &SpMapHeader,
+    idx: i64,
+) -> Result<usize, &'static str> {
+    let pos = usize::try_from(idx).map_err(|_| "invalid map entry index")?;
+    if pos >= u64_to_usize(hdr.entries_used) || unsafe { *hdr.entries_alive.add(pos) } == 0 {
+        return Err("stale or out-of-bounds map iterator index");
+    }
+    Ok(pos)
+}
+
 /// Validates that `idx` refers to a currently live entry in `hdr`.
 unsafe fn validate_live_entry(hdr: &SpMapHeader, idx: i64) -> usize {
-    let pos = usize::try_from(idx).unwrap_or_else(|_| panic_with_str("invalid map entry index"));
-    if pos >= u64_to_usize(hdr.entries_used) || unsafe { *hdr.entries_alive.add(pos) } == 0 {
-        panic_with_str("stale or out-of-bounds map iterator index");
-    }
-    pos
+    // SAFETY: Caller guarantees `hdr` is live.
+    unsafe { validate_live_entry_or_err(hdr, idx) }.unwrap_or_else(|msg| panic_with_str(msg))
 }
 
 /// Copies and retains the key of live entry `idx` into `out_key`.
@@ -101,10 +111,10 @@ unsafe fn validate_live_entry(hdr: &SpMapHeader, idx: i64) -> usize {
 /// `map` must be a live `SpMapHeader`, `idx` a live entry index, and `out_key` writable.
 #[no_mangle]
 pub unsafe extern "C" fn sp_map_entry_key(map: *const SpMapHeader, idx: i64, out_key: *mut u8) {
-    assert!(!map.is_null(), "sp_map_entry_key: null map");
-    // SAFETY: `map` is live and `validate_live_entry` verifies `idx` is live.
+    // SAFETY: Caller guarantees `map` is live when non-null.
+    let hdr = unsafe { require_map_ref(map, "sp_map_entry_key") };
+    // SAFETY: `validate_live_entry` verifies `idx` is live.
     unsafe {
-        let hdr = &*map;
         let pos = validate_live_entry(hdr, idx);
         copy_and_retain(&*hdr.key_desc, entry_key_const(hdr, pos), out_key);
     }
@@ -116,10 +126,10 @@ pub unsafe extern "C" fn sp_map_entry_key(map: *const SpMapHeader, idx: i64, out
 /// `map` must be a live `SpMapHeader`, `idx` a live entry index, and `out_val` writable.
 #[no_mangle]
 pub unsafe extern "C" fn sp_map_entry_val(map: *const SpMapHeader, idx: i64, out_val: *mut u8) {
-    assert!(!map.is_null(), "sp_map_entry_val: null map");
-    // SAFETY: `map` is live and `validate_live_entry` verifies `idx` is live.
+    // SAFETY: Caller guarantees `map` is live when non-null.
+    let hdr = unsafe { require_map_ref(map, "sp_map_entry_val") };
+    // SAFETY: `validate_live_entry` verifies `idx` is live.
     unsafe {
-        let hdr = &*map;
         let pos = validate_live_entry(hdr, idx);
         copy_and_retain(&*hdr.val_desc, entry_val_const(hdr, pos), out_val);
     }
@@ -134,10 +144,13 @@ pub unsafe extern "C" fn sp_map_entry_val_ptr_mut(
     map_slot: *mut *mut SpMapHeader,
     idx: i64,
 ) -> *mut u8 {
-    assert!(!map_slot.is_null(), "sp_map_entry_val_ptr_mut: null slot");
-    // SAFETY: `map_slot` points to a live handle and `validate_live_entry` checks `idx`.
+    // SAFETY: Caller guarantees `map_slot` points to a valid handle when non-null.
+    let slot = unsafe { map_slot.as_mut() }
+        .unwrap_or_else(|| panic!("sp_map_entry_val_ptr_mut: null slot"));
+    // SAFETY: Caller guarantees `*map_slot` is a live handle when non-null.
+    let hdr = unsafe { require_map_ref(*slot, "sp_map_entry_val_ptr_mut") };
+    // SAFETY: `validate_live_entry` checks `idx`.
     unsafe {
-        let hdr = &**map_slot;
         let pos = validate_live_entry(hdr, idx);
         entry_val_mut(hdr, pos)
     }
@@ -152,10 +165,10 @@ pub unsafe extern "C" fn sp_map_entry_val_ptr_const(
     map: *const SpMapHeader,
     idx: i64,
 ) -> *const u8 {
-    assert!(!map.is_null(), "sp_map_entry_val_ptr_const: null map");
-    // SAFETY: `map` is live and `validate_live_entry` checks `idx`.
+    // SAFETY: Caller guarantees `map` is live when non-null.
+    let hdr = unsafe { require_map_ref(map, "sp_map_entry_val_ptr_const") };
+    // SAFETY: `validate_live_entry` checks `idx`.
     unsafe {
-        let hdr = &*map;
         let pos = validate_live_entry(hdr, idx);
         entry_val_const(hdr, pos)
     }
@@ -245,31 +258,23 @@ pub unsafe extern "C" fn sp_map_deep_copy(
     src: *const SpMapHeader,
     val_copy_fn: crate::array_ops::SpCopyElemFn,
 ) -> *mut SpMapHeader {
-    assert!(!src.is_null(), "sp_map_deep_copy: null map");
-    // SAFETY: `src` is a live `SpMapHeader` with valid descriptors.
+    // SAFETY: Caller guarantees `src` is a live `SpMapHeader` when non-null.
+    let hdr = unsafe { require_map_ref(src, "sp_map_deep_copy") };
+    // SAFETY: `hdr` descriptors are valid and `val_copy_fn` initializes `v_dst`.
     unsafe {
-        let hdr = &*src;
         let key_desc = &*hdr.key_desc;
         let val_desc = &*hdr.val_desc;
         let key_size = key_desc.stride();
         let val_size = val_desc.stride();
         let mut dst = crate::map::sp_map_new(hdr.key_desc, hdr.val_desc, hdr.live_len);
-        let mut key_buf = vec![0_u8; key_size];
-        let mut val_buf = vec![0_u8; val_size];
+        let key_buf = crate::type_desc::AlignedStagingBuf::new(key_size, key_desc.align());
+        let val_buf = crate::type_desc::AlignedStagingBuf::new(val_size, val_desc.align());
+        let k_dst = key_buf.as_mut_ptr();
+        let v_dst = val_buf.as_mut_ptr();
         for idx in 0..u64_to_usize(hdr.entries_used) {
             if *hdr.entries_alive.add(idx) == 0 {
                 continue;
             }
-            let k_dst = if key_size > 0 {
-                key_buf.as_mut_ptr()
-            } else {
-                crate::type_desc::dangling_aligned(key_desc.align())
-            };
-            let v_dst = if val_size > 0 {
-                val_buf.as_mut_ptr()
-            } else {
-                crate::type_desc::dangling_aligned(val_desc.align())
-            };
             copy_and_retain(key_desc, entry_key_const(hdr, idx), k_dst);
             val_copy_fn(entry_val_const(hdr, idx), v_dst);
             crate::map::sp_map_insert(&raw mut dst, k_dst, v_dst, ptr::null_mut());

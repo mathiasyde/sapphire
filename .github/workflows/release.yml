@@ -215,6 +215,22 @@ jobs:
           pipenv run sapphire test -t native -j 0
           pipenv run sapphire test -t native --release -j 0
 
+      - name: Run Miri on sapphire-runtime
+        env:
+          MIRIFLAGS: "-Zmiri-disable-isolation"
+        run: |
+          rustup toolchain install nightly --profile minimal --component miri
+          cargo +nightly miri test --manifest-path compiler/Cargo.toml -p sapphire-runtime
+
+      - name: Run Native E2E, Sample Parity & Differential Fuzzer under ASan+UBSan
+        env:
+          SAPPHIRE_NATIVE_SANITIZERS: "address,undefined"
+          UBSAN_OPTIONS: "halt_on_error=1:print_stacktrace=1"
+        run: |
+          pipenv run python -m unittest testing/e2e/native_e2e_test.py
+          pipenv run python tools/diff_compiler.py --phase 7 --asan
+          pipenv run python testing/e2e/fuzz_diff.py --cases 30 --opt both --asan
+
       - name: Build Python sdist and wheel
         run: python -m build
 

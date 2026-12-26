@@ -1130,7 +1130,7 @@ fn verify_trait_method_calls_validate_receiver_arity_and_dest_type() {
                     trait_def: DEF_TRAIT,
                     method_index: 1,
                 },
-                vec![const_int(1), const_int(2)],
+                vec![const_int(1)],
                 3,
                 2,
             ),
@@ -1146,7 +1146,7 @@ fn verify_trait_method_calls_validate_receiver_arity_and_dest_type() {
     for expected in [
         "TraitMethod Speak.label expects 2 args, got 1",
         "TraitMethod Speak.label dest type mismatch",
-        "TraitMethod Speak.tag expects 1 args, got 2",
+        "TraitMethod Speak.tag expects 2 args, got 1",
         "TraitMethod Speak.tag dest type mismatch",
     ] {
         assert!(

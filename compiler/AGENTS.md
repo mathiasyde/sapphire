@@ -87,6 +87,8 @@ For detailed phase checklists and parity workflows, load the
   # link tests.
   cargo build --manifest-path compiler/Cargo.toml -p sapphire-runtime
   cargo test --manifest-path compiler/Cargo.toml --workspace
+  pipenv run coverage-rust
+  pipenv run coverage-rust-diff
   MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test --manifest-path compiler/Cargo.toml -p sapphire-runtime
   SAPPHIRE_NATIVE_SANITIZERS=address,undefined pipenv run python -m unittest testing.e2e.native_e2e_test -v
   ```

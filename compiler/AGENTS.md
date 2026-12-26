@@ -30,13 +30,17 @@ load the `sapphire-red-team` skill
   sapphire-runtime`. Guard container operations against checked-arithmetic
   overflow, callback re-entrancy, and spurious element copies/drops on uniquely
   owned in-place mutations (e.g., `sp_array_sort_by`). At FFI boundaries,
-  convert raw pointers via `ptr.as_ref()` / `ptr.as_mut()` or
-  `ptr::NonNull::new(...)`
-  (rather than `assert!(!ptr.is_null())` + raw `*ptr` dereferences, which
-  CodeQL `rust/access-invalid-pointer` flags, or `if ptr.is_null() { panic! }`,
-  which `clippy::manual_assert` rejects) and explicitly unwrap nullable FFI
-  return values with `NonNull::new` before reading them in runtime code and
-  tests.
+  stage dynamically typed FFI elements in `AlignedStagingBuf::new(size,
+  desc.align())` (never `Vec<u8>`, whose 1-byte alignment causes Miri UB in
+  typed `copy_fn`/`retain_fn`/`release_fn` thunks), validate both incoming raw
+  pointers and struct-held descriptor pointers (`hdr.{key,val}_desc`) via
+  `ptr.as_ref()` / `ptr.as_mut()` / `require_type_desc` (never
+  `assert!(!ptr.is_null())` + raw `*ptr`, which CodeQL
+  `rust/access-invalid-pointer` flags, or `if ptr.is_null() { panic! }`, which
+  `clippy::manual_assert` rejects), and unwrap nullable or element-pointer FFI
+  returns (`sp_array_get_ptr_mut`, `sp_map_{get,elem,entry_val}_ptr_mut`,
+  `sp_closure_env_data`, `sp_shared_retain`, `sp_weak_upgrade`) via
+  `NonNull::new` before reading or writing in runtime code and tests.
 * **MIR contract**: Keep Rust `sapphire-mir` IR definitions, SemVer checks
   (`MIR_SCHEMA_VERSION`), JSON serialization, canonical Sapphire-aligned
   printer, and verifier strictly synchronized with Python's `sapphire/mir/`.

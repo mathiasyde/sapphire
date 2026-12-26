@@ -68,7 +68,11 @@ class NativeTargetCliTest(unittest.TestCase):
       with (
         mock.patch.dict(
           os.environ,
-          {"SAPPHIRE_NATIVE_BIN": "", "SAPPHIRE_RUNTIME_LIB": ""},
+          {
+            "SAPPHIRE_NATIVE_BIN": "",
+            "SAPPHIRE_RUNTIME_LIB": "",
+            "XDG_DATA_HOME": str(root / "empty_xdg"),
+          },
           clear=False,
         ),
         mock.patch("shutil.which", return_value=None),
@@ -76,6 +80,55 @@ class NativeTargetCliTest(unittest.TestCase):
       ):
         resolve_native_toolchain(repo_root=root)
       self.assertIn("sapphire-native", str(ctx.exception))
+      self.assertIn("https://github.com/zziccardi/sapphire/releases", str(ctx.exception))
+
+      # Prebuilt release tarball unpacked into $XDG_DATA_HOME/sapphire/native
+      # resolves both `sapphire-native` and its sibling `libsapphire_runtime.a`.
+      xdg_root = root / "xdg_data"
+      install_dir = xdg_root / "sapphire" / "native"
+      install_dir.mkdir(parents=True)
+      xdg_bin = install_dir / "sapphire-native"
+      xdg_rt = install_dir / "libsapphire_runtime.a"
+      xdg_bin.write_text("", encoding="utf-8")
+      xdg_rt.write_text("", encoding="utf-8")
+      with (
+        mock.patch.dict(
+          os.environ,
+          {
+            "SAPPHIRE_NATIVE_BIN": "",
+            "SAPPHIRE_RUNTIME_LIB": "",
+            "XDG_DATA_HOME": str(xdg_root),
+          },
+          clear=False,
+        ),
+        mock.patch("shutil.which", return_value=None),
+      ):
+        got_bin, got_rt = resolve_native_toolchain(repo_root=root)
+        self.assertEqual(got_bin, str(xdg_bin))
+        self.assertEqual(got_rt, str(xdg_rt.resolve()))
+
+      # Without XDG_DATA_HOME, falls back to ~/.local/share/sapphire/native.
+      fake_home = root / "fake_home"
+      home_install = fake_home / ".local" / "share" / "sapphire" / "native"
+      home_install.mkdir(parents=True)
+      home_bin = home_install / "sapphire-native"
+      home_bin.write_text("", encoding="utf-8")
+      with (
+        mock.patch.dict(
+          os.environ,
+          {
+            "SAPPHIRE_NATIVE_BIN": "",
+            "SAPPHIRE_RUNTIME_LIB": "",
+            "XDG_DATA_HOME": "",
+          },
+          clear=False,
+        ),
+        mock.patch("pathlib.Path.home", return_value=fake_home),
+        mock.patch("shutil.which", return_value=None),
+      ):
+        got_bin, got_rt = resolve_native_toolchain(repo_root=root)
+        self.assertEqual(got_bin, str(home_bin))
+        self.assertIsNone(got_rt)
 
       # Manifest present but cargo missing raises actionable error.
       (root / "compiler").mkdir()
@@ -83,7 +136,11 @@ class NativeTargetCliTest(unittest.TestCase):
       with (
         mock.patch.dict(
           os.environ,
-          {"SAPPHIRE_NATIVE_BIN": "", "SAPPHIRE_RUNTIME_LIB": ""},
+          {
+            "SAPPHIRE_NATIVE_BIN": "",
+            "SAPPHIRE_RUNTIME_LIB": "",
+            "XDG_DATA_HOME": str(root / "empty_xdg"),
+          },
           clear=False,
         ),
         mock.patch("shutil.which", return_value=None),
@@ -99,7 +156,11 @@ class NativeTargetCliTest(unittest.TestCase):
       with (
         mock.patch.dict(
           os.environ,
-          {"SAPPHIRE_NATIVE_BIN": "", "SAPPHIRE_RUNTIME_LIB": ""},
+          {
+            "SAPPHIRE_NATIVE_BIN": "",
+            "SAPPHIRE_RUNTIME_LIB": "",
+            "XDG_DATA_HOME": str(root / "empty_xdg"),
+          },
           clear=False,
         ),
         mock.patch(

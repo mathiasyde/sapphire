@@ -10,8 +10,8 @@ readability with compile-time safety.
 Python is widely loved for its readability, low syntactic ceremony, and rapid
 prototyping workflow. Sapphire deliberately adopts several of Python's most
 ergonomic touches—including f-strings, `__init__` constructors, named and
-default arguments, and clean control flow—and transpiles directly to readable
-Python today alongside Lua, with a native compiler on the roadmap.
+default arguments, and clean control flow—and compiles to readable Python,
+Lua, and standalone native binaries via its Stage 1 Rust/LLVM 18 backend.
 
 As Python codebases grow, however, dynamic execution introduces recurring
 friction points:
@@ -352,7 +352,7 @@ guarantees and runtime predictability:
 | **Dynamic metaprogramming** | Runtime `eval`, metaclasses, decorators, monkey-patching, and arbitrary reflection. | Static compile-time types, generics, and explicit traits. | **Trade-off:** Runtime code generation and attribute injection are disallowed. In exchange, refactoring, IDE tooling, and performance are predictable. |
 | **Interactive REPL** | First-class interactive REPL and notebook workflows. | File-based compilation, `sapphire check`, and `--dev` live hot-reloading. | **Trade-off:** No ad-hoc expression REPL. In exchange, module invariants and full type checking hold across every run. |
 | **Untyped scripting** | Zero type annotations needed for quick throwaway scripts. | Static types required on function signatures and struct fields (inferred locally). | **Trade-off:** Slightly more upfront ceremony on function signatures. In exchange, entire classes of `None` and type bugs disappear at compile time. |
-| **Runtime maturity** | Decades of CPython, PyPy, and C-extension maturity. | Transpiles to Python and Lua today; native AOT/LLVM backend on the roadmap. | **Trade-off:** Sapphire prioritizes language stability and fast iteration while its native compiler matures. |
+| **Runtime maturity** | Decades of CPython, PyPy, and C-extension maturity. | Transpiles to Python and Lua and compiles standalone native binaries via its Stage 1 Rust/LLVM 18 backend (`-t native`); Stage 2 pure-Rust frontend and native debuggers remain on the roadmap. | **Trade-off:** Sapphire's native toolchain is younger than Python's ecosystem, trading C-extension breadth for static safety and native AOT performance. |
 
 ## 4. Feature summary matrix
 

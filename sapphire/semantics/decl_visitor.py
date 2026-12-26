@@ -468,7 +468,7 @@ class DeclVisitorMixin(_TypeCheckerBase):
           has_concrete_arg = True
           self.error(
             "Concrete type arguments in 'impl' header for generic struct "
-            f"'{node.struct_name}' are not supported in v0.1.",
+            f"'{node.struct_name}' are not yet supported.",
             node=arg,
             hint=(
               "Use generic type parameters matching "

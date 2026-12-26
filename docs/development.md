@@ -386,28 +386,37 @@ Releases adhere to [semantic versioning](https://semver.org/)
 ### Release CI automation
 
 Pushing a `v*` tag triggers `.github/workflows/release.yml`, which:
-1. Validates that the tag (`vX.Y.Z`) matches `pyproject.toml` and the CLI
-   fallback version in `sapphire/cli/sapphire.py`, and checks whether
+1. Validates that the tag (`vX.Y.Z`) matches `pyproject.toml`,
+   `compiler/Cargo.toml` (`workspace.package.version`), and the CLI fallback
+   version in `sapphire/cli/sapphire.py`, and checks whether
    `tools/vscode-extension/package.json` matches to decide whether to attach
    the `.vsix` asset.
-2. Runs the verification suite: ANTLR parser and TextMate grammar sync checks,
-   `pipenv run lint`, `pipenv run typecheck`, `pipenv run coverage-ci`,
-   `pipenv run sapphire test -j 0`, `pipenv run coverage-lua`, Rust
-   `cargo fmt`/`clippy`/`test`, and `tools/diff_compiler.py` parity checks.
+2. Runs the verification suite across parallel jobs: ANTLR parser and TextMate
+   grammar sync checks, `pipenv run lint`, `pipenv run typecheck`,
+   `pipenv run coverage-ci`, `pipenv run sapphire test -j 0`,
+   `pipenv run coverage-lua`, Rust `cargo fmt`/`clippy`/`test`,
+   `tools/diff_compiler.py` parity checks (Phases 0–7) and
+   `sapphire test -t native` (`-O0` and `-O2`) with `SAPPHIRE_VERIFY_LLVM_IR=1`,
+   Linux ARM64 (`ubuntu-24.04-arm`) native verification, Miri (`cargo +nightly
+   miri test -p sapphire-runtime`), and ASan+UBSan+MSan native E2E, sample
+   parity, and `-O0`/`-O2`/`-O3` differential fuzzing.
 3. Builds the source distribution and wheel via `python -m build`, validates
    them with `twine check dist/*`, and smoke-tests installing and running the
    built wheel across Python, Lua, `sapphire check --json`, `build -t love2d`,
    and `sapphire lsp` in an isolated virtualenv.
-4. Runs VS Code extension tests (`npm test`), packages the `.vsix` archive via
-   `npx --yes @vscode/vsce package`, and smoke-tests that
-   `vscode-languageclient` and `out/extension.js` load cleanly from the
-   unpacked `.vsix`.
-5. Runs website unit tests and builds the Astro site (`web/`).
-6. Publishes a GitHub Release using curated release notes from
-   `docs/releases/<tag>.md` when present (falling back to auto-generated
-   release notes otherwise), automatically marks `v0.*` and `-` pre-release tags
-   as prereleases, and attaches `.whl`, `.tar.gz`, and (when its version matches
-   the tag) `.vsix` assets.
+4. Builds release prebuilt native toolchain tarballs (`sapphire-native` and
+   `libsapphire_runtime.a`) for Linux x86\_64 (built on `ubuntu-22.04` and
+   smoke-tested with the wheel on `ubuntu-latest` / `clang` 18) and macOS ARM64
+   (built and smoke-tested on `macos-latest`).
+5. Runs VS Code extension tests (`npm test`), packages the `.vsix` archive via
+   `npx --yes @vscode/vsce package`, smoke-tests that `vscode-languageclient`
+   and `out/extension.js` load cleanly from the unpacked `.vsix`, and runs
+   website tests and the Astro production build (`web/`).
+6. Stages `.whl`, `.tar.gz`, prebuilt native toolchain archives, and (when its
+   version matches the tag) `.vsix`, generates and verifies `SHA256SUMS.txt`,
+   and publishes a GitHub Release using curated release notes from
+   `docs/releases/<tag>.md` when present (automatically marking `v0.*` and `-`
+   pre-release tags as prereleases).
 7. In a separate `publish-pypi` job scoped to the `pypi` GitHub environment,
    downloads the built `.whl` and `.tar.gz` artifacts and publishes them to PyPI
    via Trusted Publishing (`pypa/gh-action-pypi-publish@release/v1` using OIDC
@@ -415,5 +424,7 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`, which:
    runs on `v*` tag pushes.
 
 The workflow can also be triggered manually via `workflow_dispatch` with a
-required `tag` input (e.g. `v0.1.0`) to rebuild and publish GitHub Release
-assets without re-uploading to PyPI.
+required `tag` input (e.g. `v0.2.0`) and a `dry_run` boolean input (defaulting
+to `true`). When `dry_run` is `true`, the full verification, build, tarball
+matrix, checksum, and smoke-test pipeline runs without creating a GitHub Release
+or uploading to PyPI—allowing full rehearsal before tagging.

@@ -57,13 +57,16 @@ rendered docs and try code in the browser at
 * [mir_design.md](mir_design.md) — Sapphire Mid-level Intermediate
   Representation (MIR) specification, pass pipeline, and staged Rust/LLVM
   architecture.
-* [roadmap.md](roadmap.md) — What is available in `0.1.0` today, the native
-  AOT backend roadmap, and post-0.1 language exploration.
-* [proposals.md](proposals.md) — Evaluated post-0.1 language and standard
-  library proposals, verdicts, and design rationale.
+* [roadmap.md](roadmap.md) — What is implemented across Python, Lua, and the
+  Stage 1 native LLVM backend today, plus Stage 2 and future exploration.
+* [proposals.md](proposals.md) — Evaluated language and standard library
+  proposals, priorities, verdicts, and design rationale.
 * [development.md](development.md) — Local development setup, test commands,
   and tooling workflow.
+* [releases/v0.2.0.md](releases/v0.2.0.md) — `v0.2.0` release notes (Stage 1
+  native Rust/LLVM 18 backend, ray tracer showcase, cross-backend parity, and
+  audit hardening).
 * [releases/v0.1.1.md](releases/v0.1.1.md) — `v0.1.1` patch release notes
   (Love2D crash-screen demangling and `--dev` hot-reload fixes).
-* [releases/v0.1.0.md](releases/v0.1.0.md) — `v0.1.0` release notes and
-  feature overview.
+* [releases/v0.1.0.md](releases/v0.1.0.md) — `v0.1.0` initial public alpha
+  release notes and feature overview.

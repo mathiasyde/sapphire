@@ -106,14 +106,14 @@ export const DOC_PAGES: DocPageMeta[] = [
     file: 'roadmap.md',
     title: 'Roadmap & native backend',
     group: 'Compiler & contributing',
-    summary: 'What works today across Python, Lua, and Stage 1 native LLVM, plus Stage 2 pure-Rust frontend and post-0.1 plans.',
+    summary: 'What works today across Python, Lua, and Stage 1 native LLVM, plus Stage 2 pure-Rust frontend and future language exploration.',
   },
   {
     slug: 'proposals',
     file: 'proposals.md',
     title: 'Proposals & design decisions',
     group: 'Compiler & contributing',
-    summary: 'Evaluated post-0.1 language and stdlib proposals with approved, deferred, and rejected verdicts.',
+    summary: 'Evaluated language and stdlib proposals with priorities, readiness statuses, and rejected verdicts.',
   },
   {
     slug: 'development',

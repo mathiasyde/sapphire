@@ -90,8 +90,25 @@ your `PATH`):
 sapphire hello.sp -t lua
 ```
 
-To compile and run as a native executable via LLVM AOT (requires the Rust
-workspace under `compiler/` and `clang` on your `PATH`):
+To compile and run as a native executable via LLVM AOT (`-t native` /
+`-t llvm`), install `clang` plus the prebuilt native toolchain archive
+(`sapphire-native` and `libsapphire_runtime.a`) for your platform from
+[GitHub releases](https://github.com/zziccardi/sapphire/releases):
+
+```bash
+# Example for Linux x86_64 (use macos-arm64 on Apple Silicon)
+mkdir -p ~/.local/share/sapphire/native
+tar -xzf sapphire-native-v0.2.0-linux-x86_64.tar.gz \
+  -C ~/.local/share/sapphire/native
+```
+
+The `sapphire` CLI automatically discovers `sapphire-native` and
+`libsapphire_runtime.a` in `~/.local/share/sapphire/native` (or
+`$XDG_DATA_HOME/sapphire/native`), on `PATH`, via `SAPPHIRE_NATIVE_BIN` /
+`SAPPHIRE_RUNTIME_LIB`, or by building automatically with `cargo` inside a git
+source checkout.
+
+Once installed, compile and run natively:
 
 ```bash
 sapphire hello.sp -t native

@@ -4,6 +4,8 @@ use sapphire_mir::{
     Terminator, TypeDefKind,
 };
 
+use crate::emitter::StringPool;
+use crate::type_desc::TypeDescPool;
 use crate::{IrEmitter, TextLlvmEmitter};
 
 fn build_collections_program() -> MirProgram {
@@ -239,6 +241,45 @@ fn emits_type_descs_composite_thunks_fixed_array_bounds_and_collection_drops() {
     );
     assert!(
         ir.contains("define internal zeroext i1 @sp.td_eq_5("),
+        "{ir}"
+    );
+}
+
+#[test]
+fn emits_fixed_string_array_and_deep_copy_leaf_thunks() {
+    let mut program = build_collections_program();
+    // TypeId 9: FixedArray<String, 2> exercises retain/release/eq loop thunks.
+    program.types.push(MirType::FixedArray { elem: 1, length: 2 });
+
+    let mut pool = TypeDescPool::new();
+    let mut strings = StringPool::new();
+    let desc_sym = pool
+        .intern(&program, 9, &mut strings)
+        .expect("intern [String; 2] type descriptor");
+    let copy_sym = pool
+        .intern_deep_copy_elem_thunk(&program, 1, &mut strings)
+        .expect("intern String deep-copy leaf thunk");
+
+    let mut ir = String::new();
+    pool.emit_definitions(&mut ir);
+
+    assert_eq!(desc_sym, "@sp.td.9");
+    assert_eq!(copy_sym, "@sp.copy_elem_1");
+    assert!(ir.contains("define internal void @sp.td_retain_9("), "{ir}");
+    assert!(
+        ir.contains("define internal void @sp.td_release_9("),
+        "{ir}"
+    );
+    assert!(
+        ir.contains("define internal zeroext i1 @sp.td_eq_9("),
+        "{ir}"
+    );
+    assert!(ir.contains("define internal void @sp.copy_elem_1("), "{ir}");
+    assert!(
+        ir.contains(
+            "getelementptr inbounds { i64, i64, ptr, ptr, ptr, ptr, ptr, ptr, ptr }, \
+             ptr @sp.td.1, i32 0, i32 2"
+        ),
         "{ir}"
     );
 }

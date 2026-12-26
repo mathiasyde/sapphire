@@ -85,9 +85,9 @@ Sapphire separates **data composition**, **static polymorphism**, and
    zero vtables and no up-casting/slicing
    ([docs/SPEC.md (Static Structural Inheritance)](SPEC.md#static-structural-inheritance)).
 2. **Traits**: `trait Damageable` defines compile-time behavioral contracts
-   (checked statically and erased in `0.1` transpilers, with monomorphization
-   and closed tagged unions on the native AOT roadmap)—no duck-typing surprises
-   at runtime.
+   (checked statically and erased in the Python/Lua transpilers, and lowered to
+   monomorphized calls and closed tagged unions in the Stage 1 native LLVM
+   backend)—no duck-typing surprises at runtime.
 3. **Opt-in prototypes (`proto` & `clone`)**: When you actually want
    Lua-style prototype sharing, `proto` gives you typed dynamic field
    delegation with **Copy-on-Write (CoW)** isolation on nested mutations

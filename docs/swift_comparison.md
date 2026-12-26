@@ -63,7 +63,7 @@ delegation, and explicit fallibility**.
      stack-allocated by default with deterministic LIFO teardown. Destructors
      (`func __del__()`) execute predictably upon scope exit or loop jumps
      (`break`/`continue`), and local returns use Return-Value Optimization
-     (RVO) copy elision on the planned native AOT backend.
+     (RVO) copy elision in the Stage 1 native LLVM backend.
   2. **Lexical arenas (`Arena`)**: Dynamic prototypes live in explicit,
      lexically scoped arenas (`var arena = Arena(); let e = Entity { ... } in
      arena;`). When the arena exits its lexical block, all contained
@@ -214,12 +214,12 @@ func main() {
   Sapphire achieves zero-vtable heterogeneous trait collections without fat
   pointers or existential containers
   ([docs/SPEC.md (Traits)](SPEC.md#traits-compile-time-contracts-and-implicit-subtyping)):
-  1. **Compiler-synthesized tagged unions (native AOT)**: In `0.1`, transpilers
-     verify traits statically and erase them at runtime. On the planned native
-     AOT backend, an array typed as `[Renderable]` does not use boxed
-     containers or witness tables; instead, the compiler inspects all concrete
-     struct types implementing `Renderable` and synthesizes an internal closed
-     tagged union (sum type).
+  1. **Compiler-synthesized tagged unions (native AOT)**: The Python and Lua
+     transpilers verify traits statically and erase them at runtime. In the
+     Stage 1 native LLVM backend, an array typed as `[Renderable]` does not use
+     boxed containers or witness tables; instead, the compiler inspects all
+     concrete struct types implementing `Renderable` and synthesizes an internal
+     closed tagged union (sum type).
   2. **Contiguous memory & direct jump tables**: In native AOT builds,
      heterogeneous trait collections are stored contiguously in memory, and
      iteration and method calls compile into inlinable branch/jump tables that

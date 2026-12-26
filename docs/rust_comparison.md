@@ -79,7 +79,7 @@ Sapphire targets a different balance:
      references to local stack frames (or escaping stack-capturing
      closures/coroutines) is statically prohibited. Returning structs is done
      by value with **return-value optimization (RVO)** copy elision directly
-     into the caller's stack frame on the planned native AOT backend
+     into the caller's stack frame in the Stage 1 native LLVM backend
      ([docs/SPEC.md (Calling Conventions)](SPEC.md#calling-conventions-vs-storage-semantics)),
      with no `'a` lifetime parameters or subtyping anywhere in the language.
   6. **Collection & optional mutation ergonomics**: Sapphire supports in-place
@@ -249,7 +249,7 @@ where Rust chooses absolute fine-grained control:
 | **Dynamic pairwise mutation** | `slice::split_at_mut` / `get_disjoint_mut` yield disjoint `&mut T` views at runtime indices. | `arr.swap(i, j)` and constant-index disjointness; general dynamic pairs pass indices and the mutable array (`func update(i: int, j: int, var arr: [Item])`). | **Trade-off:** Avoids lifetime-bound split slices in exchange for explicit index-based helpers (flow-sensitive `if i != j` narrowing is evaluated in [docs/proposals.md](proposals.md)). |
 | **Dynamic proto indirection** | Flat memory layouts; all layout known statically. | Standard `struct`s are flat; `proto` types use lookup and shadow tables. | **Trade-off:** Cloned `proto` property lookups carry minor pointer-chasing overhead. In exchange, grants dynamic live state delegation. |
 | **Closed vs. open polymorphism** | Trait objects (`dyn Trait`) can be extended across crates without recompilation (open set); `Drop` types implement traits freely. | Closed-world `trait` contracts with zero implicit vtables (`0.1` restricts traits to copyable implementors; move-only traits leaning approved post-`0.1`). | **Trade-off:** Internal collections require whole-program or module visibility of implementors for zero-vtable optimization, and RAII trait impls await post-`0.1`. |
-| **Toolchain & native target** | Mature LLVM native compiler producing optimized machine code. | Transpiles to Python and Lua today; native Rust/LLVM AOT compiler planned (frozen `llvmlite` prototype). | **Trade-off:** Sapphire prioritizes fast prototyping, host engine integration, and syntax stabilization before finalizing its native Rust/LLVM compiler. |
+| **Toolchain & native target** | Mature LLVM native compiler producing optimized machine code. | Transpiles to Python and Lua and compiles natively via its Stage 1 Rust/LLVM 18 backend (`-t native` / `-t llvm`); Stage 2 pure-Rust frontend and DWARF debug info remain on the roadmap. | **Trade-off:** Sapphire's native backend is younger than `rustc`, but shares one frontend across scripting hosts and standalone native binaries. |
 
 ## 4. Feature-by-feature comparison matrix
 

@@ -34,14 +34,14 @@ dependencies = [
 
 [[package]]
 name = "sapphire-llvm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "sapphire-mir",
 ]
 
 [[package]]
 name = "sapphire-mir"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -49,14 +49,14 @@ dependencies = [
 
 [[package]]
 name = "sapphire-mir-passes"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "sapphire-mir",
 ]
 
 [[package]]
 name = "sapphire-native"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "sapphire-llvm",
  "sapphire-mir",
@@ -66,7 +66,7 @@ dependencies = [
 
 [[package]]
 name = "sapphire-runtime"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "serde"

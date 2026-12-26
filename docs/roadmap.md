@@ -13,9 +13,9 @@ Sapphire follows a deliberate two-stage compiler strategy:
    in-memory compilation, and expand multi-platform ABI, debugging, and
    isolate-concurrency support.
 
-This page separates what is **implemented today** (in the `0.1.x` transpiler
-toolchain and the Stage 1 native workspace) from **Stage 2 native work** and
-**post-0.1 language exploration**.
+This page separates what is **implemented today** (across the Python, Lua, and
+Stage 1 native LLVM backends) from **Stage 2 native work** and **future
+language exploration**.
 
 ## Available today
 
@@ -26,7 +26,7 @@ Everything below is implemented and tested in the repository:
 | **Static analyzer** | Full type checker, scope-bound exclusivity checker, interprocedural `self`-field projection, collection iteration freeze, lexical `Arena` and LIFO escape checker, move/RAII drop-flag analysis, finite stack layout checks, monomorphized generics, and static lints. |
 | **Python backend** | Production transpiler with slotted structs, deterministic `_sapphire_del` RAII, lazy CoW prototypes, PEP 701 f-strings, and `@extern`/`@export` interop. |
 | **Lua 5.1 / LuaJIT backend** | Production transpiler tuned to avoid LuaJIT trace aborts, with V3 source maps (`.lua.map`), runtime stack-trace demangling, Love2D crash-screen integration, and `--dev` live hot-reloading. |
-| **Stage 1 native backend (`compiler/`)** | Rust MIR verifier and passes (`drop_elaboration`, `trait_lowering`, `coroutine_transform`, `mir_simplify`), textual LLVM 18 IR emitter (`sapphire-llvm`), `sapphire-native` CLI, and Miri-tested `sapphire-runtime` staticlib covering scalars, structs, optionals, RAII, CoW arrays/maps, closures, smart refs, arenas/protos, closed-world traits, stackless coroutines, and `std.*`. Integrated directly into the unified CLI (`-t native`, `-t llvm`, `--release`, `sapphire test -t native`) and validated across all 353 `@test` cases and 30 portable samples at `-O0` and `-O2` under ASan/UBSan and differential fuzzing (see [native_compiler.md](native_compiler.md)). |
+| **Stage 1 native backend (`compiler/`)** | Rust MIR verifier and passes (`drop_elaboration`, `trait_lowering`, `coroutine_transform`, `mir_simplify`), textual LLVM 18 IR emitter (`sapphire-llvm`), `sapphire-native` CLI, and Miri-tested `sapphire-runtime` staticlib covering scalars, structs, optionals, RAII, CoW arrays/maps, closures, smart refs, arenas/protos, closed-world traits, stackless coroutines, and `std.*`. Integrated directly into the unified CLI (`-t native`, `-t llvm`, `--release`, `sapphire test -t native`) and validated across the full `@test` suite and portable samples at `-O0` and `-O2` under ASan/UBSan and differential fuzzing (see [native_compiler.md](native_compiler.md)). |
 | **Standard library and bindings** | Cross-backend `std.math`, `std.fs`, `std.os`, `std.time`, `std.utf8`, `std.testing`, plus built-in Love2D host bindings (`lib.love2d.*`). |
 | **Tooling and IDE** | Unified `sapphire` CLI (`run`, `build`, `check`, `test`, `explain`, `lsp`, `parse`, `dump-ast`, `dump-mir`) across Python, Lua, and native LLVM targets, `--json` diagnostics, LSP server (including quick-fix code actions), VS Code extension, and browser playground. |
 
@@ -135,9 +135,9 @@ high-level themes:
 
 ## Why code written today stays portable
 
-Writing Sapphire against the `0.1.0` transpilers is not throwaway work. The
-semantic analyzer already enforces the static invariants a native compiler
-needs:
+Writing Sapphire against the Python and Lua transpilers is not throwaway work.
+The semantic analyzer already enforces the static invariants required by the
+native LLVM backend:
 
 * Finite inline `struct` layout checks disallow unboxed recursive types.
 * Scope-bound exclusivity, collection iteration freezes, and global reentrancy
@@ -148,8 +148,8 @@ needs:
 * Coroutine suspension checks prohibit holding RAII resources live across
   `yield` points.
 
-Code that passes `sapphire check` today is already structured for deterministic
-native compilation tomorrow.
+Code that passes `sapphire check` today compiles cleanly across Python, Lua,
+and the Stage 1 native LLVM backend alike.
 
 ## Related documentation
 

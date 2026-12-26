@@ -31,30 +31,51 @@ def default_native_output_path(
   return f"{stem}{ext}"
 
 
+_NATIVE_RELEASES_URL = "https://github.com/zziccardi/sapphire/releases"
+
+
+def _default_native_install_dir() -> Path:
+  """Returns the user install directory for prebuilt native toolchains."""
+  xdg_data = os.environ.get("XDG_DATA_HOME", "").strip()
+  base = Path(xdg_data) if xdg_data else Path.home() / ".local" / "share"
+  return base / "sapphire" / "native"
+
+
 def _find_prebuilt_toolchain(
   profile: str, repo_root: Path
 ) -> tuple[str | None, str | None]:
   """Locates prebuilt `sapphire-native` and `libsapphire_runtime.a` paths."""
   exe_ext = ".exe" if sys.platform == "win32" else ""
+  bin_name = f"sapphire-native{exe_ext}"
   env_bin = os.environ.get("SAPPHIRE_NATIVE_BIN", "").strip()
   env_rt = os.environ.get("SAPPHIRE_RUNTIME_LIB", "").strip()
   target_dir = repo_root / "compiler" / "target" / profile
+  install_dir = _default_native_install_dir()
 
   native_bin: str | None = None
   if env_bin and Path(env_bin).is_file():
     native_bin = env_bin
-  elif (target_dir / f"sapphire-native{exe_ext}").is_file():
-    native_bin = str(target_dir / f"sapphire-native{exe_ext}")
+  elif (target_dir / bin_name).is_file():
+    native_bin = str(target_dir / bin_name)
   else:
     path_bin = shutil.which("sapphire-native")
     if path_bin:
       native_bin = path_bin
+    elif (install_dir / bin_name).is_file():
+      native_bin = str(install_dir / bin_name)
 
   runtime_lib: str | None = None
   if env_rt and Path(env_rt).is_file():
     runtime_lib = env_rt
   elif (target_dir / "libsapphire_runtime.a").is_file():
     runtime_lib = str(target_dir / "libsapphire_runtime.a")
+  elif native_bin is not None:
+    # Prebuilt release tarballs unpack `sapphire-native` and
+    # `libsapphire_runtime.a` side-by-side so unpacking into PATH or
+    # `~/.local/share/sapphire/native` needs no extra environment variables.
+    sibling_rt = Path(native_bin).resolve().parent / "libsapphire_runtime.a"
+    if sibling_rt.is_file():
+      runtime_lib = str(sibling_rt)
 
   return native_bin, runtime_lib
 
@@ -98,10 +119,14 @@ def resolve_native_toolchain(
     native_bin, runtime_lib = _find_prebuilt_toolchain(profile, root)
 
   if not native_bin:
+    install_dir = _default_native_install_dir()
     raise SapphireTranspileError(
-      "Native compiler binary 'sapphire-native' not found. Build it with "
-      "`cargo build --manifest-path compiler/Cargo.toml -p sapphire-runtime "
-      "-p sapphire-native` or set SAPPHIRE_NATIVE_BIN."
+      "Native compiler binary 'sapphire-native' not found.\n"
+      f"Download the prebuilt native toolchain archive from "
+      f"{_NATIVE_RELEASES_URL} and unpack it into {install_dir} (or onto "
+      "PATH), set SAPPHIRE_NATIVE_BIN, or build from a source checkout with "
+      "`cargo build --release --manifest-path compiler/Cargo.toml "
+      "-p sapphire-runtime -p sapphire-native`."
     )
   return native_bin, runtime_lib
 

@@ -1350,7 +1350,7 @@ func update_actor(actor: Actor): Actor {
 * **Ownership & copyable implementors**: Trait values are non-implicitly-
   copyable (local bindings create NLL scoped borrows; explicit `copy` duplicates
   trait values). Move-only structs (defining `__del__()` or containing `Ref<T>`,
-  `Arena`, or `Coroutine<T>`) cannot implement traits in `v0.1`; use generic
+  `Arena`, or `Coroutine<T>`) cannot currently implement traits; use generic
   `<T>` functions for move-only types.
 * **Partial trait overrides**: A child struct (`struct Child: Parent`) may
   write an `impl Trait for Child { ... }` block containing *only* the methods
@@ -1434,9 +1434,9 @@ func identity<T>(item: T): T {
 }
 ```
 
-Note: In `v0.1`, specialized concrete `impl` blocks (such as
-`impl Stack<int> { ... }`) are not supported; `impl` headers must use the
-generic type parameters of the target struct.
+Note: Specialized concrete `impl` blocks (such as `impl Stack<int> { ... }`)
+are not yet supported; `impl` headers must use the generic type parameters of
+the target struct.
 
 ### Call-site type inference and explicit arguments
 
@@ -1920,7 +1920,7 @@ upon for cross-backend determinism:
 ### Native AOT UB-prevention guarantees
 
 To ensure safe Sapphire code never encounters C/C++-style undefined behavior
-when lowered by the planned Phase 2 native Rust/LLVM backend:
+when lowered by the native Rust/LLVM backend:
 
 * **Infinite pure loops are not UB**: Side-effect-free infinite loops (such as
   `while true {}`) are well-defined non-termination, never undefined behavior;
@@ -2044,8 +2044,8 @@ rejects this dual-entry pattern:
   with constant expressions cannot be exported across modules, preventing
   spooky action-at-a-distance and data races across compilation units.
 
-### Post-0.1 language proposals
+### Future language proposals
 
-This specification documents only implemented `0.1.x` semantics. For evaluated
-post-`0.1` language proposals and unimplemented features, see
+This specification documents only currently implemented semantics. For
+evaluated language proposals and unimplemented features, see
 [Language proposals and design decisions](proposals.md).

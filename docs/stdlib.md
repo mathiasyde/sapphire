@@ -36,8 +36,8 @@ workspace directories, and installed `site-packages` packaging automatically.
 ### Error handling and fail-fast semantics
 
 Sapphire omits throwable exceptions (`try`/`catch`/`throw`) in user code.
-Standard-library APIs follow systems-language conventions (consistent with the
-planned native Rust/LLVM compiler):
+Standard-library APIs follow systems-language conventions (consistent across
+Python, Lua, and the native Rust/LLVM backend):
 
 * **Expected failure returns optionals or booleans**: Fallible operations return
   `T?` (e.g. `fs.read_file`, `math.sqrt`, `math.safe_div`, `math.log`,

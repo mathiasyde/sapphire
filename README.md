@@ -41,15 +41,14 @@ Try Sapphire in your browser right now in the
 read the [core design ideas](https://sapphire-lang.org/docs/design), or browse
 the [documentation site](https://sapphire-lang.org/docs/).
 
-Today's `0.1.x` toolchain compiles `.sp` files to readable **Python** and
-**Lua** (including LuaJIT and host environments such as Love2D), shipping with
-a strict static analyzer, V3 source maps, stack-trace demangling, `--dev` live
-hot-reloading, a native `@test` runner, an LSP server, and a VS Code extension.
-Alongside those transpilers, the Stage 1 **native Rust/LLVM 18 compiler** in
-`compiler/` lowers verified MIR (`.smir.json`) from the same frontend into
-standalone native binaries with unboxed structs, closed-world tagged-union
-traits, bump-allocated arenas, stackless coroutine state machines, and a
-Miri-tested C-ABI runtime.
+Sapphire compiles `.sp` files to readable **Python**, **Lua** (including
+LuaJIT and host environments such as Love2D), and standalone **native
+executables** via its Stage 1 **Rust/LLVM 18 backend** (`-t native` /
+`-t llvm`)—all sharing one strict static analyzer, V3 source maps, stack-trace
+demangling, `--dev` live hot-reloading, a native `@test` runner, an LSP server,
+and a VS Code extension. The native backend lowers verified MIR (`.smir.json`)
+into unboxed structs, closed-world tagged-union traits, bump-allocated arenas,
+stackless coroutine state machines, and a Miri-tested C-ABI runtime.
 
 Sapphire is an **early alpha**—the
 [language spec](https://sapphire-lang.org/docs/spec) may evolve before `1.0`.
@@ -131,6 +130,25 @@ func main() {
   execute_turn(hero = hero, target_opt = target_ref);
 }
 ```
+
+## Native LLVM showcase
+
+Sapphire ships with a zero-dependency, multi-module [3D software ray
+tracer](samples/ray_tracer/README.md) using unboxed stack structs, closed-world
+`[Hittable]` and `[Material]` tagged-union traits, and deterministic RAII—
+producing byte-for-byte identical PPM images across Python, Lua 5.1, LuaJIT,
+and Native LLVM (`-t native --release`):
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/zziccardi/sapphire/main/samples/ray_tracer/showcase.png" alt="Sapphire native software ray tracer render (800x450 @ 24 spp)" width="680" />
+</p>
+
+At `160x90 @ 4 spp`, Native `-O2` renders in **87.75 ms**—**21.2x faster than
+LuaJIT 2.1** and **105.5x faster than CPython 3.12**—and traces the full
+`800x450 @ 24 spp` scene above (28.6M rays) at **2.36 Mrays/s**. See
+[samples/ray_tracer/README.md](samples/ray_tracer/README.md) and
+[measured backend performance](docs/compiler.md#measured-backend-performance)
+for full benchmark tables.
 
 ## Key features of Sapphire
 
@@ -224,6 +242,24 @@ For an isolated system-wide command without managing environments, use `pipx`:
 ```bash
 pipx install sapphire-lang
 ```
+
+### Prebuilt native LLVM toolchain (`-t native` / `-t llvm`)
+
+To compile standalone native binaries without building the Rust workspace from
+source, install `clang` and unpack the prebuilt archive for your platform
+(`linux-x86_64` or `macos-arm64`) from
+[GitHub releases](https://github.com/zziccardi/sapphire/releases):
+
+```bash
+mkdir -p ~/.local/share/sapphire/native
+tar -xzf sapphire-native-v0.2.0-linux-x86_64.tar.gz \
+  -C ~/.local/share/sapphire/native
+```
+
+The `sapphire` CLI automatically discovers `sapphire-native` and
+`libsapphire_runtime.a` in `~/.local/share/sapphire/native` (or
+`$XDG_DATA_HOME/sapphire/native`), on `PATH`, or via `SAPPHIRE_NATIVE_BIN` /
+`SAPPHIRE_RUNTIME_LIB`.
 
 ### VS Code extension
 

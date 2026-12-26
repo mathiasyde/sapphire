@@ -26,8 +26,9 @@ vulnerabilities at compile time:
   and undefined behavior.
 * **Syntactic delegation & zero-vtable polymorphism**: Struct inheritance is
   treated as compile-time composition and forwarding, while heterogeneous
-  trait collections are verified statically (erased in `0.1` transpilers and
-  lowered to closed tagged unions in the planned native AOT backend).
+  trait collections are verified statically (erased in the Python/Lua
+  transpilers and lowered to closed tagged unions in the Stage 1 native LLVM
+  backend).
 * **Deterministic, exception-free resource management**: RAII destructors
   (`__del__()`) and lexical block scopes guarantee deterministic LIFO teardown
   without stack unwinding.
@@ -106,9 +107,9 @@ vulnerabilities at compile time:
      ([docs/SPEC.md (Generics & Parametric Polymorphism)](SPEC.md#generics-and-parametric-polymorphism)).
   3. **Tagged-union heterogeneous collections**: Heterogeneous collections
      typed by traits (e.g. `[Renderable]`) do not use fat pointers or vtables.
-     In `0.1`, transpilers verify traits statically and erase them; the planned
-     native AOT compiler synthesizes internal closed tagged unions with
-     contiguous memory layouts and inlinable branch/jump tables
+     In the Python/Lua transpilers, traits are verified statically and erased;
+     the Stage 1 native LLVM backend synthesizes internal closed tagged unions
+     with contiguous memory layouts and inlinable branch/jump tables
      ([docs/SPEC.md (Traits)](SPEC.md#traits-compile-time-contracts-and-implicit-subtyping)).
   4. **Data-only prototypal inheritance**: Dynamic prototypal delegation
      (`proto` / `clone`) delegates and shadows state only; methods remain
@@ -198,8 +199,8 @@ vulnerabilities at compile time:
 * **Sapphire's solution**:
   1. **By-value returns with RVO**: Returning local stack structs is always
      performed by value, with Return-Value Optimization (RVO) copy elision
-     constructing instances directly in the caller's stack frame on the
-     planned native AOT backend
+     constructing instances directly in the caller's stack frame in the Stage 1
+     native LLVM backend
      ([docs/SPEC.md (Variable Bindings)](SPEC.md#variable-bindings-let-and-var)
      & [Memory Architecture](SPEC.md#memory-architecture-arenas-and-smart-references)).
   2. **Prohibited local reference returns**: Returning borrowed references to
@@ -225,7 +226,7 @@ concessions:
 | **Move semantics & ownership transfers** | Explicit rvalue references (`&&`), move constructors, and `std::move`. | Implicit owning-sink moves for owned non-RAII locals, explicit `move x` for move-only RAII resources, zero-copy NLL scoped local borrows, and explicit `copy x` for independent duplicates. | **Trade-off:** Eliminates C++ value-category complexity (prvalues, xvalues, lvalues) and custom move constructors while still transferring large structs and RAII resources with zero copying and compile-time use-after-move checks. |
 | **Encapsulation granularity** | Fine-grained member access specifiers (`public`, `protected`, `private`, `friend`). | Module-level `export { ... }` manifests plus construction-contract encapsulation via `__init__` (publicly readable, module-write-only fields). | **Trade-off:** Struct fields remain readable externally and writable anywhere inside their defining module. In exchange, syntax remains uncluttered and boilerplate getters disappear. |
 | **Low-level unrestricted manipulation** | Arbitrary pointer arithmetic, reinterpret casts, union punning, inline assembly. | Infallible static casting (`as`), safe optionals, and strong type safety. | **Trade-off:** Low-level bit twiddling and raw memory overlays are constrained. In exchange, undefined behavior and raw pointer corruption are eliminated by the type system. |
-| **Toolchain & native target** | Decades of compiler maturity (GCC, Clang, MSVC) with native optimization passes. | Transpiles to Python and Lua today; native Rust/LLVM compiler planned. | **Trade-off:** Sapphire prioritizes rapid prototyping, live hot-reloading (`--dev`), and language stabilization before finalizing its native compiler layer. |
+| **Toolchain & native target** | Decades of compiler maturity (GCC, Clang, MSVC) with native optimization passes. | Transpiles to Python and Lua and compiles standalone native binaries via its Stage 1 Rust/LLVM 18 backend (`-t native` / `-t llvm`); Stage 2 pure-Rust frontend and DWARF debug info remain on the roadmap. | **Trade-off:** Sapphire's native backend is younger than GCC/Clang/MSVC, trading ecosystem maturity for shared scripting-host and native parity. |
 
 ## 4. Feature-by-feature comparison matrix
 

@@ -1,12 +1,16 @@
-"""Experimental LLVM IR placeholder backend for Sapphire ASTs.
+"""Deprecated exploratory LLVM IR prototype for Sapphire ASTs (reference only).
 
 Status:
-  This module is an experimental proof-of-concept placeholder using `llvmlite`.
-  It is intentionally NOT maintained to track new Sapphire language features;
-  production native compilation will be implemented in the planned Rust-based
-  compiler targeting LLVM IR directly.
+  DEPRECATED / EXPLORATORY ONLY — kept around solely for historical and future
+  reference (for example, evaluating in-process LLVM APIs or JIT ideas).
 
-  Current minimal scope covers top-level declarations, functions, primitive
+  This module is an early proof-of-concept using `llvmlite` and is no longer
+  maintained or exposed via PyPI extras (`sapphire-lang[llvm]` was removed in
+  `v0.2.0`). Production native compilation and LLVM 18 IR emission are
+  implemented by the Stage 1 Rust/LLVM backend under `compiler/` via
+  `sapphire -t native` and `sapphire -t llvm`.
+
+  Frozen minimal scope covers top-level declarations, functions, primitive
   types (`int` -> `i64`, `float` -> `double`, `bool` -> `i1`, `void`),
   stack-allocated local variables (`alloca` / `load` / `store`), integer/float
   arithmetic with implicit type promotion, basic block termination safeguards,
@@ -97,7 +101,7 @@ except Exception:  # pragma: no cover
   default_extension=".ll",
 )
 class LLVMTranspiler(BaseTranspiler):
-  """Transpiles a type-checked Sapphire AST into LLVM IR."""
+  """Deprecated exploratory `llvmlite` prototype kept for reference only."""
 
   def __init__(
     self,
@@ -107,8 +111,10 @@ class LLVMTranspiler(BaseTranspiler):
   ):
     if ir is None:  # pragma: no cover
       raise ImportError(
-        "The experimental LLVM backend requires 'llvmlite'. "
-        "Install it with: pip install 'sapphire-lang[llvm]'"
+        "The deprecated exploratory llvmlite prototype requires 'llvmlite' "
+        "(install manually via `pip install llvmlite`). For production LLVM "
+        "IR and native binaries, use `sapphire -t llvm` or "
+        "`sapphire -t native`."
       )
     super().__init__(semantic_context=semantic_context)
     # 1. Initialize an isolated LLVM context and module per transpiler instance

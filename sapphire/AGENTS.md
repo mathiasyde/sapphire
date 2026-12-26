@@ -102,7 +102,10 @@ For detailed task checklists, load the relevant skill on demand:
   restore emitter state across branches/lambdas, pop newly bound locals from
   `_identifier_map`, and apply `_nested_opt_wraps` / `_SapphireSome(...)` in
   collection literals and struct/proto field defaults as well as
-  assignments/returns.
+  assignments/returns. Preserve explicit `copy` lowering on optional values
+  (`T?`) when the inner type defines `__copy__`, has RAII destructors, or
+  contains `Ref`/`SharedRef` fields so custom copy logic and ref-count
+  increments are never elided.
 * **Source maps & subprocess I/O**: Defer `LuaTranspiler` source-map
   registration to the first non-whitespace `emit()` (ignoring `line <= 0`).
   Exchange `sapphire test` results via structured JSON files (never regex-parse
@@ -133,6 +136,13 @@ For detailed task checklists, load the relevant skill on demand:
   2-space indent and ≤ 80-char lines (`pipenv run lint` covers `sapphire/`,
   `tools/`, and `testing/`; `pipenv run typecheck` checks all non-test modules).
   Avoid wildcard imports and import-time `sys.path` mutations.
+* **Descriptive naming & legacy TODOs**: Avoid needlessly short identifier
+  abbreviations across Python functions, parameters, fields, and locals (e.g.,
+  prefer `type_id` over `tid`, `context` over `ctx`, `return_type` over
+  `ret_ty`; short index names like `i`/`j` are fine). When adding new code
+  beside legacy code that uses abbreviated names, follow the full naming
+  convention in new code and add a brief `# TODO:` to clean up legacy neighbors
+  rather than copying the abbreviation.
 * **Typed mixins & protocols**: Use `if TYPE_CHECKING:` host base classes
   (`_TypeCheckerBase`, `_PythonTranspilerBase`, `_LuaTranspilerBase`) on root
   mixins so subclasses inherit them transitively without MRO conflicts. Type

@@ -84,14 +84,17 @@ load the `sapphire-red-team` skill
   verifier errors, OOB/panic guards) as thoroughly as happy paths, and extract
   compact fixture helpers (e.g., `LocalDecl::temp`/`named`) so test functions
   stay `<= 80` LOC under `--all-targets` without
-  `#[allow(clippy::too_many_lines)]`.
+  `#[allow(clippy::too_many_lines)]`. Isolate drop/lifecycle counters in
+  runtime unit tests (per-test local/thread-local counters or serialized
+  guards, never shared process-wide `static` counters) so parallel `cargo test`
+  runs never race.
 * **Verification commands**:
   ```bash
   cargo fmt --manifest-path compiler/Cargo.toml --check
   cargo clippy --manifest-path compiler/Cargo.toml --all-targets -- -D warnings
   # Build staticlib (`libsapphire_runtime.a`) before `cargo test`, which only
   # compiles `rlib`/test targets and otherwise fails cold-cache `sapphire-native`
-  # link tests.
+  # link tests; rebuild `--release` `sapphire-native` before release runs.
   cargo build --manifest-path compiler/Cargo.toml -p sapphire-runtime
   cargo test --manifest-path compiler/Cargo.toml --workspace
   # Full E2E-merged coverage (>=83% workspace & >=90% pure-Rust runtime floors)

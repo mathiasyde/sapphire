@@ -250,7 +250,9 @@ fn emits_type_descs_composite_thunks_fixed_array_bounds_and_collection_drops() {
 fn emits_fixed_string_array_and_deep_copy_leaf_thunks() {
     let mut program = build_collections_program();
     // TypeId 9: FixedArray<String, 2> exercises retain/release/eq loop thunks.
-    program.types.push(MirType::FixedArray { elem: 1, length: 2 });
+    program
+        .types
+        .push(MirType::FixedArray { elem: 1, length: 2 });
 
     let mut pool = TypeDescPool::new();
     let mut strings = StringPool::new();

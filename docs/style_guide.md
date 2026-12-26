@@ -356,9 +356,18 @@ modules, samples, and Sapphire source files should adhere to these guidelines.
     should clean up before the enclosing function returns.
 * **Optionals & string formatting**:
   * Prefer `guard let x ?= opt else { return ...; }` for preconditions to keep
-    the happy path flat, `??` for default fallbacks, and `;`-chained
-    multi-bindings (`if let p ?= node.parent; let up ?= p.upgrade()`) over
-    nested `if let` blocks or redundant `!= none` checks before `if let ?=`.
+    the happy path flat, `??` for default fallbacks, `?.` over single-statement
+    `if let`/`if var` wrappers (e.g., `engine?.update(dt);`,
+    `grid.get(row)?.get(col) ?? false`), direct optional equality
+    (`opt == expected`, `opt != expected`) instead of unwrapping solely to
+    compare `T?` with `T`, and `;`-chained multi-bindings
+    (`if let p ?= node.parent; let up ?= p.upgrade()`) over nested `if let`
+    blocks or redundant `!= none` checks before `if let ?=`.
+  * Keep `if var v ?= map.get(key) { v.mutate(); }` when calling a mutating
+    `var func` on a temporary `.get(...)` result (mutable `?.` calls require a
+    mutable lvalue receiver such as `self.active?.step()`), and discard
+    non-`void` optional-chaining results explicitly with `let _ = opt?.call();`
+    so the compiler does not emit a discarded-optional warning.
   * Prefer `f"..."` string interpolation over chained `+` concatenations when
     formatting text, relying on built-in primitive and `enum` coercion inside
     `{...}` rather than redundant `String.from(...)` calls:

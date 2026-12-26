@@ -300,6 +300,9 @@ jobs:
       - name: Run Native E2E Matrix (-O0 & -O2) under ASan+UBSan
         run: pipenv run python -m unittest testing/e2e/native_e2e_test.py
 
+      - name: Run Scoped MemorySanitizer Matrix (-O0 & -O2)
+        run: pipenv run python -m unittest testing/e2e/native_msan_test.py
+
       - name: Run Sample Parity Matrix under ASan+UBSan
         run: pipenv run python tools/diff_compiler.py --phase 7 --asan
 

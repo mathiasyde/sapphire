@@ -78,6 +78,7 @@ class CheckMirTest(unittest.TestCase):
 
     with_e2e = check_mir.discover_mir_test_modules(include_e2e=True)
     self.assertIn("testing.e2e.native_e2e_test", with_e2e)
+    self.assertIn("testing.e2e.native_msan_test", with_e2e)
     self.assertIn("testing.e2e.native_opt_ir_test", with_e2e)
     self.assertIn("testing.e2e.panic_parity_test", with_e2e)
     self.assertIn("testing.e2e.fuzz_diff_test", with_e2e)

@@ -88,6 +88,7 @@ def discover_mir_test_modules(
       else:
         modules.append("testing.e2e.native_e2e_test")
     for extra in (
+      "testing.e2e.native_msan_test",
       "testing.e2e.native_opt_ir_test",
       "testing.e2e.panic_parity_test",
       "testing.e2e.fuzz_diff_test",

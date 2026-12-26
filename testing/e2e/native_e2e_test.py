@@ -387,6 +387,7 @@ def build_and_run_mir_json(
         "runtime error:",
         "ERROR: AddressSanitizer",
         "ERROR: LeakSanitizer",
+        "MemorySanitizer",
         "UndefinedBehaviorSanitizer",
       )
     ):

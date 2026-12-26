@@ -6,8 +6,8 @@ use std::ptr;
 
 use crate::array::{
     alloc_buffer, buffer_layout, checked_index, copy_and_retain, elem_ptr_const, elem_ptr_mut,
-    normalize_negative_index, sp_array_ensure_unique, sp_array_from_raw, sp_array_new,
-    sp_array_retain, SpArrayHeader,
+    normalize_negative_index, require_array_ref, require_type_desc, sp_array_ensure_unique,
+    sp_array_from_raw, sp_array_new, sp_array_retain, SpArrayHeader,
 };
 use crate::string::{sp_string_as_str, sp_string_new_from_str, sp_string_release, SpStringHeader};
 use crate::type_desc::{u64_to_usize, usize_to_i64, usize_to_u64, SpTypeDesc, SP_STRING_TYPE_DESC};
@@ -232,12 +232,13 @@ pub unsafe extern "C" fn sp_array_sort_by(
 /// `desc` must be valid; `elems` must hold `count` writable initialized elements.
 #[no_mangle]
 pub unsafe extern "C" fn sp_raw_array_reverse(desc: *const SpTypeDesc, elems: *mut u8, count: u64) {
-    assert!(!desc.is_null(), "sp_raw_array_reverse: null desc");
+    // SAFETY: Caller guarantees `desc` is valid when non-null.
+    let desc_ref = unsafe { require_type_desc(desc, "sp_raw_array_reverse") };
     let len = u64_to_usize(count);
-    // SAFETY: `desc` is valid and `elems` is writable for `len * stride` bytes.
-    unsafe {
-        let stride = (*desc).stride();
-        if stride > 0 {
+    let stride = desc_ref.stride();
+    if stride > 0 {
+        // SAFETY: `elems` is writable for `len * stride` bytes.
+        unsafe {
             for idx in 0..(len / 2) {
                 ptr::swap_nonoverlapping(
                     elems.add(idx * stride),
@@ -260,11 +261,11 @@ pub unsafe extern "C" fn sp_raw_array_contains(
     count: u64,
     elem: *const u8,
 ) -> bool {
-    assert!(!desc.is_null(), "sp_raw_array_contains: null desc");
-    // SAFETY: `desc` and `elems` are valid for `count` elements.
+    // SAFETY: Caller guarantees `desc` is valid when non-null.
+    let desc_ref = unsafe { require_type_desc(desc, "sp_raw_array_contains") };
+    let stride = desc_ref.stride();
+    // SAFETY: `elems` is valid for `count` elements.
     unsafe {
-        let desc_ref = &*desc;
-        let stride = desc_ref.stride();
         for idx in 0..u64_to_usize(count) {
             let cur = if stride == 0 {
                 crate::type_desc::dangling_aligned(desc_ref.align())
@@ -291,7 +292,8 @@ pub unsafe extern "C" fn sp_raw_array_swap(
     i: i64,
     j: i64,
 ) {
-    assert!(!desc.is_null(), "sp_raw_array_swap: null desc");
+    // SAFETY: Caller guarantees `desc` is valid when non-null.
+    let desc_ref = unsafe { require_type_desc(desc, "sp_raw_array_swap") };
     let len = u64_to_usize(count);
     let Some(pos_i) = checked_index(normalize_negative_index(i, len), len) else {
         return;
@@ -302,10 +304,10 @@ pub unsafe extern "C" fn sp_raw_array_swap(
     if pos_i == pos_j {
         return;
     }
-    // SAFETY: `pos_i != pos_j`, both `< len`, and `elems` is writable.
-    unsafe {
-        let stride = (*desc).stride();
-        if stride > 0 {
+    let stride = desc_ref.stride();
+    if stride > 0 {
+        // SAFETY: `pos_i != pos_j`, both `< len`, and `elems` is writable.
+        unsafe {
             ptr::swap_nonoverlapping(elems.add(pos_i * stride), elems.add(pos_j * stride), stride);
         }
     }
@@ -324,7 +326,8 @@ pub unsafe extern "C" fn sp_raw_array_slice(
     has_end: bool,
     end: i64,
 ) -> *mut SpArrayHeader {
-    assert!(!desc.is_null(), "sp_raw_array_slice: null desc");
+    // SAFETY: Caller guarantees `desc` is valid when non-null.
+    let desc_ref = unsafe { require_type_desc(desc, "sp_raw_array_slice") };
     let len = u64_to_usize(count);
     let len_i64 = usize_to_i64(len);
     let start_pos =
@@ -339,11 +342,11 @@ pub unsafe extern "C" fn sp_raw_array_slice(
         return unsafe { sp_array_new(desc, 0) };
     }
     let slice_len = usize_to_u64(end_pos - start_pos);
+    let stride = desc_ref.stride();
     // SAFETY: `start_pos < end_pos <= len`.
     unsafe {
-        let stride = (*desc).stride();
         let start_ptr = if stride == 0 {
-            crate::type_desc::dangling_aligned((*desc).align())
+            crate::type_desc::dangling_aligned(desc_ref.align())
         } else {
             elems.add(start_pos * stride)
         };
@@ -364,15 +367,14 @@ pub unsafe extern "C" fn sp_raw_array_join(
     has_sep: bool,
     sep: *const SpStringHeader,
 ) -> *mut SpStringHeader {
-    assert!(!desc.is_null(), "sp_raw_array_join: null desc");
+    // SAFETY: Caller guarantees `desc` is valid when non-null.
+    let desc_ref = unsafe { require_type_desc(desc, "sp_raw_array_join") };
     let delimiter = if has_sep {
         // SAFETY: `sep` is a valid `SpString` pointer or null.
         unsafe { sp_string_as_str(sep) }
     } else {
         ", "
     };
-    // SAFETY: `desc` is valid.
-    let desc_ref = unsafe { &*desc };
     let stride = desc_ref.stride();
     let len = u64_to_usize(count);
     let mut out = String::new();
@@ -404,9 +406,8 @@ pub unsafe extern "C" fn sp_array_join(
     has_sep: bool,
     sep: *const SpStringHeader,
 ) -> *mut SpStringHeader {
-    assert!(!arr.is_null(), "sp_array_join: null array");
-    // SAFETY: `arr` is a live `SpArrayHeader`.
-    let hdr = unsafe { &*arr };
+    // SAFETY: Caller guarantees `arr` is a live `SpArrayHeader` when non-null.
+    let hdr = unsafe { require_array_ref(arr, "sp_array_join") };
     // SAFETY: `hdr.data` holds `hdr.len` valid elements.
     unsafe { sp_raw_array_join(hdr.desc, hdr.data, hdr.len, has_sep, sep) }
 }
@@ -421,9 +422,8 @@ pub unsafe extern "C" fn sp_raw_array_format(
     elems: *const u8,
     count: u64,
 ) -> *mut SpStringHeader {
-    assert!(!desc.is_null(), "sp_raw_array_format: null desc");
-    // SAFETY: `desc` is valid.
-    let desc_ref = unsafe { &*desc };
+    // SAFETY: Caller guarantees `desc` is valid when non-null.
+    let desc_ref = unsafe { require_type_desc(desc, "sp_raw_array_format") };
     let stride = desc_ref.stride();
     let len = u64_to_usize(count);
     let mut out = String::from("[");
@@ -545,10 +545,10 @@ pub unsafe extern "C" fn sp_array_deep_copy(
     src: *const SpArrayHeader,
     copy_fn: SpCopyElemFn,
 ) -> *mut SpArrayHeader {
-    assert!(!src.is_null(), "sp_array_deep_copy: null array");
-    // SAFETY: `src` is a live `SpArrayHeader` with valid `desc`.
+    // SAFETY: Caller guarantees `src` is a live `SpArrayHeader` when non-null.
+    let src_ref = unsafe { require_array_ref(src, "sp_array_deep_copy") };
+    // SAFETY: `src_ref.desc` is valid and `copy_fn` initializes `dst_el`.
     unsafe {
-        let src_ref = &*src;
         let len = u64_to_usize(src_ref.len);
         let dst = sp_array_new(src_ref.desc, src_ref.len);
         let dst_ref = &mut *dst;

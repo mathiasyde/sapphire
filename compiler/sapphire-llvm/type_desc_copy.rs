@@ -8,7 +8,9 @@ use crate::codegen::drops::type_needs_rc_retain;
 use crate::emitter::{func_symbol, llvm_mem_type, StringPool};
 use crate::error::LlvmCodegenError;
 use crate::layout::lookup_struct_def;
-use crate::type_desc::{type_needs_deep_explicit_copy, TypeDescPool, TYPE_DESC_LLVM_TYPE};
+use crate::type_desc::{
+    type_needs_deep_explicit_copy, TypeDescPool, TYPE_DESC_FIELD_RETAIN, TYPE_DESC_LLVM_TYPE,
+};
 
 impl TypeDescPool {
     /// Interns a `void(ptr %src, ptr %dst)` element deep-copy thunk for
@@ -203,7 +205,7 @@ impl TypeDescPool {
             let td_sym = self.intern(program, type_id, strings)?;
             let _ = writeln!(
                 body,
-                "  %rfpp_{id} = getelementptr inbounds {TYPE_DESC_LLVM_TYPE}, ptr {td_sym}, i32 0, i32 2\n  \
+                "  %rfpp_{id} = getelementptr inbounds {TYPE_DESC_LLVM_TYPE}, ptr {td_sym}, i32 0, i32 {TYPE_DESC_FIELD_RETAIN}\n  \
                  %rfp_{id} = load ptr, ptr %rfpp_{id}\n  \
                  %rok_{id} = icmp ne ptr %rfp_{id}, null\n  \
                  br i1 %rok_{id}, label %rc_{id}, label %rd_{id}\n\

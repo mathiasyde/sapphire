@@ -102,6 +102,13 @@ impl IrEmitter for TextLlvmEmitter {
     }
 }
 
+// LLVM layout constants for immortal static `SpStringHeader` constants, pinned
+// against `sapphire_runtime::string::SpStringHeader` in `abi_layout_test.rs`.
+pub(crate) const STRING_HEADER_LLVM_FIELDS: &str = "i64, i64";
+#[cfg(test)]
+pub(crate) const STRING_HEADER_LLVM_TYPE: &str = "{ i64, i64 }";
+pub(crate) const STRING_HEADER_ALIGN: usize = 8;
+
 /// Deduplicated pool of NUL-terminated C strings and immortal `SpString` literals.
 #[derive(Debug, Default)]
 pub(crate) struct StringPool {
@@ -165,7 +172,7 @@ impl StringPool {
             let escaped = escape_llvm_bytes(bytes);
             let _ = writeln!(
                 out,
-                "{name} = private unnamed_addr constant {{ i64, i64, [{buf_len} x i8] }} {{ i64 0, i64 {byte_len}, [{buf_len} x i8] c\"{escaped}\\00\" }}, align 8"
+                "{name} = private unnamed_addr constant {{ {STRING_HEADER_LLVM_FIELDS}, [{buf_len} x i8] }} {{ i64 0, i64 {byte_len}, [{buf_len} x i8] c\"{escaped}\\00\" }}, align {STRING_HEADER_ALIGN}"
             );
         }
     }

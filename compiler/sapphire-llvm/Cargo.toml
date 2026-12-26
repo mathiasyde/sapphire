@@ -10,5 +10,8 @@ path = "lib.rs"
 [dependencies]
 sapphire-mir = { workspace = true }
 
+[dev-dependencies]
+sapphire-runtime = { workspace = true }
+
 [lints]
 workspace = true

@@ -25,3 +25,7 @@ pub use layout::{compute_type_layout, TypeLayout};
 #[cfg(test)]
 #[path = "lib_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "abi_layout_test.rs"]
+mod abi_layout_tests;

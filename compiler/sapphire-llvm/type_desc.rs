@@ -18,9 +18,17 @@ use crate::layout::{
     compute_proto_payload_layout, compute_type_layout, lookup_proto_def, lookup_struct_def,
 };
 
-pub(super) const TYPE_DESC_LLVM_TYPE: &str = "{ i64, i64, ptr, ptr, ptr, ptr, ptr, ptr, ptr }";
-const PROTO_FIELD_DESC_LLVM_TYPE: &str = "{ i64, ptr }";
-const PROTO_DESC_LLVM_TYPE: &str = "{ i64, i64, i64, ptr, i8, ptr }";
+pub(crate) const TYPE_DESC_LLVM_TYPE: &str = "{ i64, i64, ptr, ptr, ptr, ptr, ptr, ptr, ptr }";
+pub(crate) const PROTO_FIELD_DESC_LLVM_TYPE: &str = "{ i64, ptr }";
+pub(crate) const PROTO_DESC_LLVM_TYPE: &str = "{ i64, i64, i64, ptr, i8, ptr }";
+
+// Field indices into `SpTypeDesc` (`TYPE_DESC_LLVM_TYPE`), pinned against
+// `sapphire_runtime::type_desc::SpTypeDesc` in `abi_layout_test.rs`.
+pub(crate) const TYPE_DESC_FIELD_RETAIN: u32 = 2;
+pub(crate) const TYPE_DESC_FIELD_RELEASE: u32 = 3;
+pub(crate) const TYPE_DESC_FIELD_EQ: u32 = 4;
+pub(crate) const TYPE_DESC_FIELD_FMT_REPR: u32 = 7;
+pub(crate) const TYPE_DESC_FIELD_FMT_STR: u32 = 8;
 
 /// Deduplicated pool of `@sp.td.<type_id>` descriptors and synthesized thunks.
 #[derive(Debug, Default)]
@@ -232,14 +240,14 @@ impl TypeDescPool {
             || type_needs_deep_explicit_copy(program, inner_id)
         {
             let name = format!("@sp.td_retain_{opt_type_id}");
-            self.emit_opt_lifecycle_thunk(&name, &opt_ty, &inner_desc, 2);
+            self.emit_opt_lifecycle_thunk(&name, &opt_ty, &inner_desc, TYPE_DESC_FIELD_RETAIN);
             name
         } else {
             null.clone()
         };
         let release = if type_needs_drop(program, inner_id) {
             let name = format!("@sp.td_release_{opt_type_id}");
-            self.emit_opt_lifecycle_thunk(&name, &opt_ty, &inner_desc, 3);
+            self.emit_opt_lifecycle_thunk(&name, &opt_ty, &inner_desc, TYPE_DESC_FIELD_RELEASE);
             name
         } else {
             null.clone()
@@ -248,9 +256,9 @@ impl TypeDescPool {
         self.emit_opt_eq_thunk(&eq, &opt_ty, &inner_desc);
 
         let fmt_repr = format!("@sp.td_fmt_repr_{opt_type_id}");
-        self.emit_opt_fmt_thunk(&fmt_repr, &opt_ty, &inner_desc, 7);
+        self.emit_opt_fmt_thunk(&fmt_repr, &opt_ty, &inner_desc, TYPE_DESC_FIELD_FMT_REPR);
         let fmt_str = format!("@sp.td_fmt_str_{opt_type_id}");
-        self.emit_opt_fmt_thunk(&fmt_str, &opt_ty, &inner_desc, 8);
+        self.emit_opt_fmt_thunk(&fmt_str, &opt_ty, &inner_desc, TYPE_DESC_FIELD_FMT_STR);
 
         Ok((retain, release, eq, null.clone(), null, fmt_repr, fmt_str))
     }
@@ -307,7 +315,7 @@ impl TypeDescPool {
              tags_eq:\n  %is_none = icmp eq i8 %ta, 0\n  \
              br i1 %is_none, label %ret_true, label %both_some\n\
              both_some:\n  \
-             %fpp = getelementptr inbounds {TYPE_DESC_LLVM_TYPE}, ptr {inner_desc}, i32 0, i32 4\n  \
+             %fpp = getelementptr inbounds {TYPE_DESC_LLVM_TYPE}, ptr {inner_desc}, i32 0, i32 {TYPE_DESC_FIELD_EQ}\n  \
              %fp = load ptr, ptr %fpp\n  \
              %has_fp = icmp ne ptr %fp, null\n  \
              br i1 %has_fp, label %call_eq, label %ret_true\n\
@@ -439,7 +447,7 @@ impl TypeDescPool {
             }
             let _ = writeln!(
                 self.thunks,
-                "  %fpp_{idx} = getelementptr inbounds {TYPE_DESC_LLVM_TYPE}, ptr {desc}, i32 0, i32 2\n  \
+                "  %fpp_{idx} = getelementptr inbounds {TYPE_DESC_LLVM_TYPE}, ptr {desc}, i32 0, i32 {TYPE_DESC_FIELD_RETAIN}\n  \
                  %fp_{idx} = load ptr, ptr %fpp_{idx}\n  \
                  %ok_{idx} = icmp ne ptr %fp_{idx}, null\n  \
                  br i1 %ok_{idx}, label %call_{idx}, label %next_{idx}\n\
@@ -482,7 +490,7 @@ impl TypeDescPool {
             }
             let _ = writeln!(
                 self.thunks,
-                "  %fpp_{idx} = getelementptr inbounds {TYPE_DESC_LLVM_TYPE}, ptr {desc}, i32 0, i32 3\n  \
+                "  %fpp_{idx} = getelementptr inbounds {TYPE_DESC_LLVM_TYPE}, ptr {desc}, i32 0, i32 {TYPE_DESC_FIELD_RELEASE}\n  \
                  %fp_{idx} = load ptr, ptr %fpp_{idx}\n  \
                  %ok_{idx} = icmp ne ptr %fp_{idx}, null\n  \
                  br i1 %ok_{idx}, label %call_{idx}, label %next_{idx}\n\
@@ -506,7 +514,7 @@ impl TypeDescPool {
         for (idx, desc) in field_descs.iter().enumerate() {
             let _ = writeln!(
                 self.thunks,
-                "  %fpp_{idx} = getelementptr inbounds {TYPE_DESC_LLVM_TYPE}, ptr {desc}, i32 0, i32 4\n  \
+                "  %fpp_{idx} = getelementptr inbounds {TYPE_DESC_LLVM_TYPE}, ptr {desc}, i32 0, i32 {TYPE_DESC_FIELD_EQ}\n  \
                  %fp_{idx} = load ptr, ptr %fpp_{idx}\n  \
                  %has_{idx} = icmp ne ptr %fp_{idx}, null\n  \
                  br i1 %has_{idx}, label %cmp_{idx}, label %next_{idx}\n\
@@ -539,14 +547,28 @@ impl TypeDescPool {
             || type_needs_deep_explicit_copy(program, elem_id)
         {
             let name = format!("@sp.td_retain_{arr_type_id}");
-            self.emit_fixed_loop_thunk(&name, &arr_ty, &elem_desc, length, 2, false);
+            self.emit_fixed_loop_thunk(
+                &name,
+                &arr_ty,
+                &elem_desc,
+                length,
+                TYPE_DESC_FIELD_RETAIN,
+                false,
+            );
             name
         } else {
             null.clone()
         };
         let release = if type_needs_drop(program, elem_id) {
             let name = format!("@sp.td_release_{arr_type_id}");
-            self.emit_fixed_loop_thunk(&name, &arr_ty, &elem_desc, length, 3, true);
+            self.emit_fixed_loop_thunk(
+                &name,
+                &arr_ty,
+                &elem_desc,
+                length,
+                TYPE_DESC_FIELD_RELEASE,
+                true,
+            );
             name
         } else {
             null.clone()
@@ -572,7 +594,7 @@ impl TypeDescPool {
             self.thunks,
             "entry:\n  \
              %idx_slot = alloca i64\n  \
-             %fpp = getelementptr inbounds {TYPE_DESC_LLVM_TYPE}, ptr {elem_desc}, i32 0, i32 4\n  \
+             %fpp = getelementptr inbounds {TYPE_DESC_LLVM_TYPE}, ptr {elem_desc}, i32 0, i32 {TYPE_DESC_FIELD_EQ}\n  \
              %fp = load ptr, ptr %fpp\n  %has = icmp ne ptr %fp, null\n  \
              br i1 %has, label %loop_init, label %ret_true\n\
              loop_init:\n  store i64 0, ptr %idx_slot\n  br label %loop_hdr\n\

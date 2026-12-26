@@ -323,6 +323,44 @@ func run(c: Circle): int {
     assert_valid_mir(prog)
     self.assertGreaterEqual(len(_find_rvalues(prog, MakeTraitUnionRvalue)), 2)
 
+  def test_static_trait_method_on_trait_field_and_love2d_binding(self) -> None:
+    """Verifies static trait methods on TraitUnion fields and lib.love2d."""
+    src = """
+import lib.love2d.enums;
+
+trait Renderer {
+  static func scale(factor: int): int;
+}
+struct FastRenderer {}
+impl Renderer for FastRenderer {
+  static func scale(factor: int): int { return factor * 3; }
+}
+struct Engine {
+  var renderer: Renderer;
+}
+@extern
+var eng: Engine;
+
+@test
+func test_static_dispatch(): int {
+  let mode = enums.DrawMode.Fill;
+  eng = Engine { renderer = FastRenderer {} };
+  let extra = mode == enums.DrawMode.Fill ? 1 : 0;
+  return eng.renderer.scale(10) + extra;
+}
+"""
+    prog = lower_source(src)
+    assert_valid_mir(prog)
+    trait_terms = [
+      bb.terminator
+      for fn in prog.functions
+      for bb in fn.blocks
+      if isinstance(bb.terminator, CallTerm)
+      and isinstance(bb.terminator.callee, TraitMethodCallee)
+    ]
+    self.assertEqual(len(trait_terms), 1)
+    self.assertEqual(len(trait_terms[0].args), 2)
+
 
 if __name__ == "__main__":
   unittest.main()

@@ -47,6 +47,7 @@ from .schema import (
   MirSpan,
   MirType,
   NormalFunc,
+  OptionalType,
   StartLocalStmt,
   Statement,
   StringType,
@@ -103,6 +104,22 @@ class _TypeInterner:
 
   def get(self, type_id: TypeId) -> MirType:
     return self.types[type_id]
+
+
+# TODO: Rename abbreviated `tid` identifiers in MIR lowerer to `type_id` per
+# the Sapphire style guide.
+def _unwrap_optional_type_id(
+  interner: _TypeInterner, type_id: TypeId | None
+) -> TypeId | None:
+  """Peels outer `OptionalType` wrappers from an expected target `TypeId`."""
+  current_type_id = type_id
+  while current_type_id is not None:
+    mir_type = interner.get(current_type_id)
+    if isinstance(mir_type, OptionalType):
+      current_type_id = mir_type.inner
+    else:
+      break
+  return current_type_id
 
 
 @dataclass(slots=True)

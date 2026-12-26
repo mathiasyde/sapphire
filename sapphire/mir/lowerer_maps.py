@@ -23,7 +23,12 @@ from sapphire.parser.ast import (
 from sapphire.semantics.types import Type as SemaType
 
 from .lowerer_collections import _bind_collection_args
-from .lowerer_state import MirLoweringError, _FunctionBuilder, _TypeInterner
+from .lowerer_state import (
+  MirLoweringError,
+  _FunctionBuilder,
+  _TypeInterner,
+  _unwrap_optional_type_id,
+)
 from .schema import (
   AggregateRvalue,
   ArrayType,
@@ -140,16 +145,19 @@ class _MirMapsLoweringMixin:
   ) -> tuple[Operand, TypeId]:
     """Lowers `{k: v, ...}` into `Map.init` with alternating key/value args."""
     span = self._span(expr)
-    target_tid = (
-      expected_tid
-      if expected_tid is not None
-      and isinstance(self._interner.get(expected_tid), MapType)
+    unwrapped_expected_type_id = _unwrap_optional_type_id(
+      self._interner, expected_tid
+    )
+    target_type_id = (
+      unwrapped_expected_type_id
+      if unwrapped_expected_type_id is not None
+      and isinstance(self._interner.get(unwrapped_expected_type_id), MapType)
       else self._intern_sema_type(self._ctx.get_type(expr), expr)
     )
-    mir_t = self._interner.get(target_tid)
+    mir_t = self._interner.get(target_type_id)
     if not isinstance(mir_t, MapType):
       raise self._error("Expected map type for map literal", expr)
-    map_tid = target_tid
+    map_tid = target_type_id
 
     kv_args: list[Operand] = []
     for entry in expr.entries:

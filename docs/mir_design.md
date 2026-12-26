@@ -751,9 +751,11 @@ passes:
   of trait type) lowers to a closed-world tagged union
   `{ u16 tag, [max_size x u8] payload }` using the `Trait.implementors` list
   recorded on each `MirTypeDef`.
-* `Callee::TraitMethod` on a tagged union lowers to a `Switch` jump table
-  dispatching directly to each concrete method (and similarly for tagged-union
-  `Drop` dispatch when mixing move-only, arena-owning, and plain structs).
+* `Callee::TraitMethod` on a tagged union always passes the `TraitUnion`
+  receiver as `args[0]`—even for `static func` (`ReceiverKind::Static`)
+  methods—so `trait_lowering` can switch on `__tag` before lowering to a direct
+  call (omitting `self` for static targets) and emitting tagged-union `Drop`
+  dispatch when mixing move-only, arena-owning, and plain structs.
 * `Dynamic<Trait>` (reserved for future open-boundary plugins) lowers to a
   2-word fat pointer `{ ptr data, ptr vtable }` pointing to an immutable static
   vtable.

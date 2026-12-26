@@ -95,11 +95,16 @@ from .schema import (
 if TYPE_CHECKING:
   from sapphire.semantics.semantic_context import SemanticContext
 
-_STDLIB_ROOT = (Path(__file__).resolve().parent.parent / "lib").resolve()
+# Only `sapphire/lib/std/` modules lower via hardcoded native intrinsics in
+# `lowerer_stdlib.py`. Host-binding packages like `sapphire/lib/love2d/` define
+# real Sapphire structs, enums, and traits and must lower as normal modules.
+_STDLIB_ROOT = (
+  Path(__file__).resolve().parent.parent / "lib" / "std"
+).resolve()
 
 
 def _is_stdlib_file(file_path: str) -> bool:
-  """Returns True when *file_path* lives inside Sapphire's `sapphire/lib/`."""
+  """Returns True when *file_path* lives inside `sapphire/lib/std/`."""
   try:
     resolved = Path(file_path).resolve()
     resolved.relative_to(_STDLIB_ROOT)

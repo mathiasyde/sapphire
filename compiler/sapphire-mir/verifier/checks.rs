@@ -3,7 +3,7 @@
 
 use super::MirVerifier;
 use crate::ir::{AggregateKind, BinOp, Callee, FuncKind, UnOp};
-use crate::types::{ConstValue, FuncId, MirType, ReceiverKind, TypeDefId, TypeDefKind, TypeId};
+use crate::types::{ConstValue, FuncId, MirType, TypeDefId, TypeDefKind, TypeId};
 
 /// Resolved type of an operand (preserving borrow mutability for `Borrow`/`BorrowVar`).
 #[derive(Debug, Clone)]
@@ -852,10 +852,10 @@ impl MirVerifier<'_> {
         let Some(sig) = methods.get(method_index as usize) else {
             return;
         };
-        let exp_n = match sig.receiver_kind {
-            ReceiverKind::Static => sig.params.len(),
-            ReceiverKind::Immutable | ReceiverKind::Mutable => sig.params.len() + 1,
-        };
+        // Every `TraitMethod` call passes the `TraitUnion` receiver as `args[0]`
+        // so `trait_lowering` can switch on `__tag`, even for `static func`
+        // methods where the concrete target omits `self`.
+        let exp_n = sig.params.len() + 1;
         if arg_types.len() != exp_n {
             self.record_error(format!(
                 "{context}: TraitMethod {}.{} expects {exp_n} args, got {}",

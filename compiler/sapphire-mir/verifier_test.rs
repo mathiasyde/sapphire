@@ -826,3 +826,141 @@ fn rejects_strict_map_keys_params_types_and_dataflow() {
         );
     }
 }
+
+fn build_static_trait_method_defs() -> (Vec<MirType>, Vec<MirTypeDef>) {
+    let types = vec![
+        MirType::Int,
+        MirType::Struct { def_id: 0 },
+        MirType::TraitUnion { def_id: 1 },
+        MirType::Borrow {
+            inner: 2,
+            mutable: false,
+        },
+    ];
+    let type_defs = vec![
+        MirTypeDef {
+            id: 0,
+            name: "Impl".to_string(),
+            kind: TypeDefKind::Struct {
+                fields: vec![],
+                destructor: None,
+                copy_hook: None,
+                has_diamond_destructor: false,
+                parent_destructors: vec![],
+                traits: vec![TraitImplEntry {
+                    trait_def: 1,
+                    methods: vec![0],
+                }],
+            },
+        },
+        MirTypeDef {
+            id: 1,
+            name: "Api".to_string(),
+            kind: TypeDefKind::Trait {
+                is_arena_safe: false,
+                methods: vec![TraitMethodSig {
+                    name: "scale".to_string(),
+                    receiver_kind: ReceiverKind::Static,
+                    params: vec![0],
+                    return_type: 0,
+                }],
+                implementors: vec![0],
+            },
+        },
+    ];
+    (types, type_defs)
+}
+
+fn build_static_trait_method_program(call_args: Vec<Operand>) -> MirProgram {
+    let (types, type_defs) = build_static_trait_method_defs();
+    let impl_fn = MirFunction {
+        id: 0,
+        name: "Impl.scale".to_string(),
+        kind: FuncKind::Normal,
+        params: vec![1],
+        return_type: 0,
+        locals: vec![LocalDecl::temp(0, 0), LocalDecl::named(1, "x", 0, false)],
+        blocks: vec![BasicBlock {
+            id: 0,
+            statements: vec![Statement::Assign {
+                lvalue: Lvalue::local(0),
+                rvalue: Rvalue::Use {
+                    operand: Operand::Copy {
+                        lvalue: Lvalue::local(1),
+                    },
+                },
+                span: MirSpan::default(),
+            }],
+            terminator: Terminator::Return,
+        }],
+        span: MirSpan::default(),
+    };
+    let caller_fn = MirFunction {
+        id: 1,
+        name: "caller".to_string(),
+        kind: FuncKind::Normal,
+        params: vec![1],
+        return_type: 0,
+        locals: vec![LocalDecl::temp(0, 0), LocalDecl::named(1, "api", 3, false)],
+        blocks: vec![
+            BasicBlock {
+                id: 0,
+                statements: vec![],
+                terminator: Terminator::Call {
+                    callee: Callee::TraitMethod {
+                        trait_def: 1,
+                        method_index: 0,
+                    },
+                    args: call_args,
+                    dest: Lvalue::local(0),
+                    next_block: 1,
+                    span: MirSpan::default(),
+                },
+            },
+            BasicBlock {
+                id: 1,
+                statements: vec![],
+                terminator: Terminator::Return,
+            },
+        ],
+        span: MirSpan::default(),
+    };
+    MirProgram {
+        schema_version: MIR_SCHEMA_VERSION.to_string(),
+        types,
+        type_defs,
+        globals: vec![],
+        init_globals: None,
+        functions: vec![impl_fn, caller_fn],
+        entry_point: None,
+    }
+}
+
+#[test]
+fn verifies_static_trait_method_receiver_arg_count() {
+    let ok_program = build_static_trait_method_program(vec![
+        Operand::Borrow {
+            lvalue: Lvalue::local(1),
+        },
+        Operand::Const {
+            value: ConstValue::Int { value: 7 },
+            type_id: 0,
+        },
+    ]);
+    assert_eq!(
+        verify_mir(&ok_program, VerifyOptions::default()),
+        Vec::<String>::new()
+    );
+
+    let bad_program = build_static_trait_method_program(vec![Operand::Const {
+        value: ConstValue::Int { value: 7 },
+        type_id: 0,
+    }]);
+    let errors = verify_mir(&bad_program, VerifyOptions::default());
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("TraitMethod Api.scale expects 2 args, got 1")),
+        "unexpected errors: {errors:?}"
+    );
+}

@@ -6,4 +6,5 @@
 !fuzz_diff.py
 !fuzz_diff_test.py
 !native_e2e_test.py
+!native_opt_ir_test.py
 !panic_parity_test.py

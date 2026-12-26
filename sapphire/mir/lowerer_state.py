@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from sapphire.parser.ast import (
@@ -22,12 +22,22 @@ from sapphire.parser.ast import (
   StructDeclNode,
   StructInitializerNode,
   TraitMemberNode,
+  VarDeclNode,
 )
 from sapphire.semantics.semantic_context import SemanticContext
+from sapphire.semantics.types import ArrayType as SemaArrayType
+from sapphire.semantics.types import CoroutineType as SemaCoroutineType
+from sapphire.semantics.types import EnumType as SemaEnumType
 from sapphire.semantics.types import FunctionType as SemaFunctionType
+from sapphire.semantics.types import MapType as SemaMapType
+from sapphire.semantics.types import MultiReturnType as SemaMultiReturnType
+from sapphire.semantics.types import OptionalType as SemaOptionalType
+from sapphire.semantics.types import RefType as SemaRefType
+from sapphire.semantics.types import SharedRefType as SemaSharedRefType
 from sapphire.semantics.types import StructType as SemaStructType
 from sapphire.semantics.types import TraitType as SemaTraitType
 from sapphire.semantics.types import Type as SemaType
+from sapphire.semantics.types import WeakRefType as SemaWeakRefType
 
 from .schema import (
   BasicBlock,
@@ -39,11 +49,13 @@ from .schema import (
   EndLocalStmt,
   FloatType,
   FuncId,
+  GlobalId,
   IntType,
   LocalDecl,
   LocalId,
   Lvalue,
   MirFunction,
+  MirGlobal,
   MirSpan,
   MirType,
   NormalFunc,
@@ -417,3 +429,103 @@ def _collect_ast_names(node: Any, out: set[str]) -> None:
   elif isinstance(node, (list, tuple)):
     for item in node:
       _collect_ast_names(item, out)
+
+
+def _collect_sema_type_names(sema_type: SemaType | None, out: set[str]) -> None:
+  """Collects struct, enum, and trait names reachable from *sema_type*."""
+  if isinstance(sema_type, (SemaStructType, SemaEnumType)):
+    out.add(sema_type.name)
+    if isinstance(sema_type, SemaStructType):
+      for parent in sema_type.parent_types:
+        _collect_sema_type_names(parent, out)
+  elif isinstance(sema_type, SemaTraitType):
+    out.add(sema_type.name)
+    for impl_st in sema_type.implementors:
+      _collect_sema_type_names(impl_st, out)
+  elif isinstance(sema_type, SemaCoroutineType):
+    _collect_sema_type_names(sema_type.yield_type, out)
+  elif isinstance(sema_type, SemaOptionalType):
+    _collect_sema_type_names(sema_type.base_type, out)
+  elif isinstance(sema_type, (SemaRefType, SemaSharedRefType, SemaWeakRefType)):
+    _collect_sema_type_names(sema_type.inner_type, out)
+  elif isinstance(sema_type, SemaArrayType):
+    _collect_sema_type_names(sema_type.element_type, out)
+  elif isinstance(sema_type, SemaMapType):
+    _collect_sema_type_names(sema_type.key_type, out)
+    _collect_sema_type_names(sema_type.value_type, out)
+  elif isinstance(sema_type, SemaMultiReturnType):
+    for sub in sema_type.types:
+      _collect_sema_type_names(sub, out)
+  elif isinstance(sema_type, SemaFunctionType):
+    for param in sema_type.param_types:
+      _collect_sema_type_names(param, out)
+    _collect_sema_type_names(sema_type.return_type, out)
+
+
+def _collect_ctx_type_names(
+  node: Any, ctx: SemanticContext, out: set[str]
+) -> None:
+  """Collects semantic type names recorded on AST nodes under *node*."""
+  if isinstance(node, ASTNode):
+    _collect_sema_type_names(ctx.get_type(node), out)
+    for _fname, val in node.iter_fields():
+      _collect_ctx_type_names(val, ctx, out)
+  elif isinstance(node, (list, tuple)):
+    for item in node:
+      _collect_ctx_type_names(item, ctx, out)
+
+
+def _register_extern_global(
+  globals_table: list[MirGlobal],
+  global_by_key: dict[tuple[str, str], tuple[GlobalId, TypeId, bool]],
+  extern_globals: dict[str, tuple[GlobalId, TypeId, bool]],
+  *,
+  global_name: str,
+  extern_name: str,
+  type_id: TypeId,
+  decl: VarDeclNode,
+  module_key: str,
+  span: MirSpan,
+) -> None:
+  """Deduplicates `@extern` globals across modules onto one `MirGlobal`."""
+  existing = extern_globals.get(extern_name)
+  if existing is not None:
+    existing_gid, existing_type_id, existing_mutable = existing
+    if existing_type_id != type_id:
+      loc = (
+        f"{span.file}:{span.start_line}:{span.start_column}: "
+        if span.start_line
+        else ""
+      )
+      raise MirLoweringError(
+        f"{loc}Conflicting '@extern' global '{extern_name}' types "
+        "across modules"
+      )
+    merged_mutable = existing_mutable or decl.is_mutable
+    if merged_mutable and not existing_mutable:
+      globals_table[existing_gid] = replace(
+        globals_table[existing_gid], mutable=True
+      )
+      extern_globals[extern_name] = (existing_gid, existing_type_id, True)
+    global_by_key[(module_key, global_name)] = (
+      existing_gid,
+      existing_type_id,
+      merged_mutable,
+    )
+    return
+
+  gid = len(globals_table)
+  # `@extern` globals have no Sapphire initializer and map to a single shared
+  # process-wide symbol (e.g. `love` in Love2D test suites).
+  globals_table.append(
+    MirGlobal(
+      id=gid,
+      name=extern_name,
+      type_id=type_id,
+      mutable=decl.is_mutable,
+      initializer=None,
+      span=span,
+    )
+  )
+  extern_globals[extern_name] = (gid, type_id, decl.is_mutable)
+  global_by_key[(module_key, global_name)] = (gid, type_id, decl.is_mutable)

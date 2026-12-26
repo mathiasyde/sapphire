@@ -31,3 +31,20 @@ func test_cross_module_inheritance_trait_and_ancestor_dispatch(): int {
   // base_lib.read_render_score(hero) == 20 + 7 = 27; w == 100 -> 127
   return base_lib.read_render_score(hero) + w;
 }
+
+@extern
+var shared_host: base_lib.HostEngine;
+
+struct QuadService {}
+
+impl base_lib.HostService for QuadService {
+  static func scale(value: int): int {
+    return value * 4;
+  }
+}
+
+@test
+func test_cross_module_extern_global_and_static_trait_dispatch(): int {
+  shared_host = base_lib.HostEngine { service = QuadService {} };
+  return base_lib.call_shared_host_service(9);
+}

@@ -50,11 +50,79 @@ class ImportLoaderMixin:
   # Cache of clean, cycle-free parsed and typechecked modules on disk:
   # abs_file_path -> (mtime, file_size, exports_dict, dep_stats)
   _module_cache: ClassVar[dict[str, Any]] = {}
+  # Companion cache preserving the exact `(ast, source, sub_checker)` session
+  # referenced by exported `StructType`/`TraitType` AST nodes so repeated MIR
+  # lowerings never re-parse a mismatched AST copy with divergent node `id()`s.
+  _session_cache: ClassVar[dict[str, tuple[ProgramNode, str, Any]]] = {}
 
   @classmethod
   def clear_cache(cls) -> None:
-    """Clears the cached imported module declarations."""
+    """Clears the cached imported module declarations and sessions."""
     cls._module_cache.clear()
+    cls._session_cache.clear()
+
+  @classmethod
+  def _restore_cached_sessions(
+    cls, checker: Any, mod_file_path: str, dep_stats: dict[str, Any]
+  ) -> None:
+    """Populates `checker._imported_module_sessions` from `_session_cache`."""
+    cached = cls._session_cache.get(mod_file_path)
+    if cached is not None:
+      checker._imported_module_sessions.setdefault(mod_file_path, cached)
+    for dep_path in dep_stats:
+      dep_session = cls._session_cache.get(dep_path)
+      if dep_session is not None:
+        checker._imported_module_sessions.setdefault(dep_path, dep_session)
+
+  @classmethod
+  def _store_cached_sessions(
+    cls, checker: Any, mod_file_path: str, dep_stats: dict[str, Any]
+  ) -> None:
+    """Records checked sessions alongside `_module_cache` entries."""
+    sessions = checker._imported_module_sessions
+    if mod_file_path in sessions:
+      cls._session_cache[mod_file_path] = sessions[mod_file_path]
+    for dep_path in dep_stats:
+      if dep_path in sessions:
+        cls._session_cache[dep_path] = sessions[dep_path]
+
+  @classmethod
+  def _maybe_cache_imported_module(
+    cls,
+    checker: Any,
+    mod_file_path: str,
+    mtime: int,
+    fsize: int,
+    computed_exports: dict[str, Any],
+    mod_errors: list[str],
+    sub_deps: dict[str, Any],
+    sub_hit_cycle: bool,
+    source_overrides: dict[str, str] | None,
+  ) -> None:
+    """Caches clean, cycle-free non-generic on-disk modules and sessions."""
+    used_override = bool(
+      source_overrides
+      and (
+        cls._has_source_override(source_overrides, mod_file_path)
+        or any(
+          cls._has_source_override(source_overrides, dep_path)
+          for dep_path in sub_deps
+        )
+      )
+    )
+    if (
+      not used_override
+      and not mod_errors
+      and not sub_hit_cycle
+      and not cls._exports_have_generic_struct(computed_exports)
+    ):
+      cls._module_cache[mod_file_path] = (
+        mtime,
+        fsize,
+        dict(computed_exports),
+        dict(sub_deps),
+      )
+      cls._store_cached_sessions(checker, mod_file_path, sub_deps)
 
   @staticmethod
   def _is_cache_entry_valid(
@@ -375,7 +443,7 @@ class ImportLoaderMixin:
     )
 
   @staticmethod
-  def _check_imported_file(  # noqa: C901
+  def _check_imported_file(
     checker: Any,
     imp: Any,
     target_file: str,
@@ -464,13 +532,17 @@ class ImportLoaderMixin:
     ):
       mod_sym.exports.update(cached_entry[2])
       resolved_dep_stats[mod_file_path] = (mtime, fsize)
-      if len(cached_entry) > 3:
-        resolved_dep_stats.update(cached_entry[3])
+      dep_stats = cached_entry[3] if len(cached_entry) > 3 else {}
+      resolved_dep_stats.update(dep_stats)
+      ImportLoaderMixin._restore_cached_sessions(
+        checker, mod_file_path, dep_stats
+      )
       if is_std_testing:
         mod_sym.exports["TestCase"] = checker.symbol_table.testcase_trait
       return
     if cached_entry is not None and not cache_blocked_by_override:
       ImportLoaderMixin._module_cache.pop(mod_file_path, None)
+      ImportLoaderMixin._session_cache.pop(mod_file_path, None)
 
     # 3. Reuse per-compilation result if already checked in this session.
     if mod_file_path in checked_results:
@@ -540,31 +612,17 @@ class ImportLoaderMixin:
     if mtime is not None and fsize is not None:
       resolved_dep_stats[mod_file_path] = (mtime, fsize)
       resolved_dep_stats.update(sub_deps)
-      used_override = bool(
-        source_overrides
-        and (
-          ImportLoaderMixin._has_source_override(
-            source_overrides, mod_file_path
-          )
-          or any(
-            ImportLoaderMixin._has_source_override(source_overrides, dep_path)
-            for dep_path in sub_deps
-          )
-        )
+      ImportLoaderMixin._maybe_cache_imported_module(
+        checker,
+        mod_file_path,
+        mtime,
+        fsize,
+        computed_exports,
+        mod_errors,
+        sub_deps,
+        sub_hit_cycle,
+        source_overrides,
       )
-      # Only cache clean, cycle-free non-generic on-disk modules.
-      if (
-        not used_override
-        and not mod_errors
-        and not sub_hit_cycle
-        and not ImportLoaderMixin._exports_have_generic_struct(computed_exports)
-      ):
-        ImportLoaderMixin._module_cache[mod_file_path] = (
-          mtime,
-          fsize,
-          dict(computed_exports),
-          dict(sub_deps),
-        )
 
     mod_sym.exports.update(computed_exports)
     if not computed_exports and any(

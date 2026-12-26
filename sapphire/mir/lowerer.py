@@ -74,10 +74,12 @@ from .lowerer_refs import _MirRefsLoweringMixin
 from .lowerer_state import (
   MirLoweringError,
   _collect_ast_names,
+  _collect_ctx_type_names,
   _FuncEntry,
   _FunctionBuilder,
   _make_span,
   _ModuleSession,
+  _register_extern_global,
   _StructInfo,
   _TraitInfo,
   _TypeInterner,
@@ -146,50 +148,6 @@ from .schema import (
 )
 
 
-def _collect_sema_type_names(sema_type: SemaType | None, out: set[str]) -> None:
-  """Collects struct, enum, and trait names reachable from *sema_type*."""
-  if isinstance(sema_type, (SemaStructType, SemaEnumType)):
-    out.add(sema_type.name)
-    if isinstance(sema_type, SemaStructType):
-      for parent in sema_type.parent_types:
-        _collect_sema_type_names(parent, out)
-  elif isinstance(sema_type, SemaTraitType):
-    out.add(sema_type.name)
-    for impl_st in sema_type.implementors:
-      _collect_sema_type_names(impl_st, out)
-  elif isinstance(sema_type, SemaCoroutineType):
-    _collect_sema_type_names(sema_type.yield_type, out)
-  elif isinstance(sema_type, SemaOptionalType):
-    _collect_sema_type_names(sema_type.base_type, out)
-  elif isinstance(sema_type, (SemaRefType, SemaSharedRefType, SemaWeakRefType)):
-    _collect_sema_type_names(sema_type.inner_type, out)
-  elif isinstance(sema_type, SemaArrayType):
-    _collect_sema_type_names(sema_type.element_type, out)
-  elif isinstance(sema_type, SemaMapType):
-    _collect_sema_type_names(sema_type.key_type, out)
-    _collect_sema_type_names(sema_type.value_type, out)
-  elif isinstance(sema_type, SemaMultiReturnType):
-    for sub in sema_type.types:
-      _collect_sema_type_names(sub, out)
-  elif isinstance(sema_type, SemaFunctionType):
-    for param in sema_type.param_types:
-      _collect_sema_type_names(param, out)
-    _collect_sema_type_names(sema_type.return_type, out)
-
-
-def _collect_ctx_type_names(
-  node: Any, ctx: SemanticContext, out: set[str]
-) -> None:
-  """Collects semantic type names recorded on AST nodes under *node*."""
-  if isinstance(node, ASTNode):
-    _collect_sema_type_names(ctx.get_type(node), out)
-    for _fname, val in node.iter_fields():
-      _collect_ctx_type_names(val, ctx, out)
-  elif isinstance(node, (list, tuple)):
-    for item in node:
-      _collect_ctx_type_names(item, ctx, out)
-
-
 class _MirLowerer(
   _MirStructsLoweringMixin,
   _MirCallsLoweringMixin,
@@ -245,6 +203,7 @@ class _MirLowerer(
     self._global_by_key: dict[
       tuple[str, str], tuple[GlobalId, TypeId, bool]
     ] = {}
+    self._extern_globals: dict[str, tuple[GlobalId, TypeId, bool]] = {}
     self._const_global_values: dict[tuple[str, str], ConstValue] = {}
     self._type_aliases: set[tuple[str, str]] = set()
     self._runtime_global_inits: list[tuple[GlobalId, TypeId, ASTNode, str]] = []
@@ -510,6 +469,9 @@ class _MirLowerer(
     module_key: str,
     reachable: set[str] | None,
   ) -> None:
+    extern_ann = next(
+      (a for a in decl.annotations if a.name == "extern"), None
+    )
     for idx, gname in enumerate(decl.names):
       if module_key == "" and reachable is not None and gname not in reachable:
         continue
@@ -518,27 +480,40 @@ class _MirLowerer(
         self._type_aliases.add((module_key, gname))
         continue
       sema_t = sym.symbol_type if sym is not None else None
-      tid = self._intern_sema_type(sema_t, decl)
+      type_id = self._intern_sema_type(sema_t, decl)
+      if extern_ann is not None:
+        _register_extern_global(
+          self._globals,
+          self._global_by_key,
+          self._extern_globals,
+          global_name=gname,
+          extern_name=extern_ann.arg or gname,
+          type_id=type_id,
+          decl=decl,
+          module_key=module_key,
+          span=self._span(decl),
+        )
+        continue
       init_expr = decl.exprs[idx] if idx < len(decl.exprs) else None
       init_const: ConstValue | None = None
       if init_expr is not None:
-        init_const = self._try_eval_const_expr(init_expr, tid)
+        init_const = self._try_eval_const_expr(init_expr, type_id)
       gid = len(self._globals)
       self._globals.append(
         MirGlobal(
           id=gid,
           name=_qualify(module_key, gname),
-          type_id=tid,
+          type_id=type_id,
           mutable=decl.is_mutable,
           initializer=init_const,
           span=self._span(decl),
         )
       )
-      self._global_by_key[(module_key, gname)] = (gid, tid, decl.is_mutable)
+      self._global_by_key[(module_key, gname)] = (gid, type_id, decl.is_mutable)
       if init_const is not None and not decl.is_mutable:
         self._const_global_values[(module_key, gname)] = init_const
       elif init_expr is not None and init_const is None:
-        self._runtime_global_inits.append((gid, tid, init_expr, module_key))
+        self._runtime_global_inits.append((gid, type_id, init_expr, module_key))
 
   def _register_func_decl(
     self,

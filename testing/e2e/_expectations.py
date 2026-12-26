@@ -290,6 +290,7 @@ EXPECTATIONS: dict[str, dict[str, object]] = {
     },
     "cross_module_test.sp": {
         "test_cross_module_inheritance_trait_and_ancestor_dispatch": 127,
+        "test_cross_module_extern_global_and_static_trait_dispatch": 36,
     },
     "cross_module_generics_test.sp": {
         "test_cross_module_generic_impl_and_static_let": 39,

@@ -13,7 +13,7 @@ use sapphire_runtime::string::SpStringHeader;
 use sapphire_runtime::type_desc::SpTypeDesc;
 
 use crate::codegen::closures::{CLOSURE_FIELD_ENV, CLOSURE_FIELD_FN, CLOSURE_VALUE_LLVM_TYPE};
-use crate::emitter::{STRING_HEADER_ALIGN, STRING_HEADER_LLVM_TYPE};
+use crate::emitter::{STRING_HEADER_ALIGN, STRING_HEADER_LLVM_FIELDS};
 use crate::type_desc::{
     PROTO_DESC_LLVM_TYPE, PROTO_FIELD_DESC_LLVM_TYPE, TYPE_DESC_FIELD_EQ, TYPE_DESC_FIELD_FMT_REPR,
     TYPE_DESC_FIELD_FMT_STR, TYPE_DESC_FIELD_RELEASE, TYPE_DESC_FIELD_RETAIN, TYPE_DESC_LLVM_TYPE,
@@ -146,8 +146,8 @@ fn sp_proto_descriptors_match_llvm_layouts() {
 
 #[test]
 fn sp_string_header_and_closure_value_match_llvm_layouts() {
-    let str_layout =
-        parse_llvm_struct_layout(STRING_HEADER_LLVM_TYPE).expect("parse SpStringHeader");
+    let str_llvm_type = format!("{{ {STRING_HEADER_LLVM_FIELDS} }}");
+    let str_layout = parse_llvm_struct_layout(&str_llvm_type).expect("parse SpStringHeader");
     assert_eq!(str_layout.size, size_of::<SpStringHeader>());
     assert_eq!(str_layout.align, align_of::<SpStringHeader>());
     assert_eq!(STRING_HEADER_ALIGN, align_of::<SpStringHeader>());

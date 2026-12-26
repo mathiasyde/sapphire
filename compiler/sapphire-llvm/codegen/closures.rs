@@ -7,15 +7,15 @@
 use sapphire_mir::{BlockId, FuncId, Lvalue, MirType, Operand, TypeId};
 
 use super::FunctionCodegen;
+use crate::emitter::{func_symbol, llvm_ssa_type};
+use crate::error::LlvmCodegenError;
+use crate::layout::compute_type_layout;
 
 // LLVM layout constants for fat closure values `{ fn_ptr, env_ptr }`, pinned
 // against `sapphire_runtime::closure::SpClosureValue` in `abi_layout_test.rs`.
 pub(crate) const CLOSURE_VALUE_LLVM_TYPE: &str = "{ ptr, ptr }";
 pub(crate) const CLOSURE_FIELD_FN: u32 = 0;
 pub(crate) const CLOSURE_FIELD_ENV: u32 = 1;
-use crate::emitter::{func_symbol, llvm_ssa_type};
-use crate::error::LlvmCodegenError;
-use crate::layout::compute_type_layout;
 
 impl FunctionCodegen<'_> {
     /// Emits `Rvalue::MakeClosure { func_id, env }` into `dest_ptr` (`{ ptr, ptr }`).

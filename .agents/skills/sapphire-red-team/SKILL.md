@@ -18,7 +18,7 @@ Start by inspecting the target diff (`git diff origin/main...HEAD`) or crate
 and grepping for high-risk tokens:
 
 ```bash
-git diff origin/main...HEAD -- compiler/ sapphire/ testing/ | grep -E \
+git diff origin/main...HEAD -- compiler/ sapphire/ testing/ tools/ | grep -E \
   "unsafe|allow\(|mem::forget|ManuallyDrop|transmute|from_raw_parts|\
 noalias|readonly|noundef|inbounds|only_functions|expect_llvm_emit"
 ```
@@ -44,8 +44,8 @@ minimal `.sp` programs or Rust unit tests trying to trigger each failure mode.
 
 * **Stacked/Tree Borrows aliasing:** Two live `&mut` references or a `&mut`
   coexisting with a raw pointer into the same allocation (verify with
-  `MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test -p
-  sapphire-runtime`).
+  `MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test
+  --manifest-path compiler/Cargo.toml -p sapphire-runtime`).
 * **Self-aliasing & re-entrancy:** Mutating a container with an element read
   from itself (`arr.push(arr[0])`, `arr.insert(0, arr[len - 1])`,
   `map[k] = map.get(k)`), or invoking a user callback (`sort` comparator,
@@ -84,10 +84,10 @@ minimal `.sp` programs or Rust unit tests trying to trigger each failure mode.
   `@global` ID `0` vs. return local `_0` confusion, and pre-/post-pass
   `mir_verify` invariants.
 
-### D. Stage 2 Rust frontend (`sapphire-parser`, `sapphire-semantics`, `sapphire-frontend-mir`)
+### D. Planned Stage 2 Rust frontend (`sapphire-parser`, `sapphire-semantics`, `sapphire-frontend-mir`)
 
-When auditing Stage 2 Rust frontend crates, treat the Python frontend as the
-executable specification oracle:
+Once Stage 2 pure-Rust frontend crates exist under `compiler/`, treat the
+Python frontend as the executable specification oracle:
 
 * **Parser differential attacks:** Probe `<` generic args vs. less-than
   comparisons, `?` optional types vs. ternary expressions, `...` match
@@ -126,7 +126,7 @@ pipenv run python testing/e2e/fuzz_diff.py --cases 50 --seed <seed> \
 MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test \
   --manifest-path compiler/Cargo.toml -p sapphire-runtime
 
-# Frontend diagnostic JSON comparison (Python oracle)
+# Frontend diagnostic JSON comparison (Python oracle; diff against Rust FE in Stage 2)
 pipenv run sapphire check <repro.sp> -t native --json
 ```
 

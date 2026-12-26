@@ -287,3 +287,61 @@ fn native_test_binary_exits_nonzero_on_unmatched_filter() {
         "expected non-zero exit when argv[1] matches zero tests"
     );
 }
+
+#[test]
+fn cli_verify_ir_subcommand_and_build_verify_ir_flag() {
+    let mir_file = temp_file("verify_ir", "smir.json");
+    let bin_file = temp_file("verify_ir", "bin");
+    fs::write(
+        mir_file.path(),
+        serde_json::to_string_pretty(&sample_test_program()).expect("serialize"),
+    )
+    .expect("write mir");
+
+    let verify_out = run_cli(&[
+        "sapphire-native".to_string(),
+        "verify-ir".to_string(),
+        "--test".to_string(),
+        path_str(&mir_file),
+    ])
+    .expect("verify-ir --test");
+    assert_eq!(verify_out, "");
+
+    run_cli(&[
+        "sapphire-native".to_string(),
+        "build".to_string(),
+        path_str(&mir_file),
+        "-o".to_string(),
+        path_str(&bin_file),
+        "--test".to_string(),
+        "--verify-ir".to_string(),
+        "--opt".to_string(),
+        "3".to_string(),
+    ])
+    .expect("build with --verify-ir --opt 3");
+    assert!(bin_file.path().is_file());
+}
+
+#[test]
+fn ir_verifier_rejects_broken_dominance_and_type_mismatch() {
+    let broken_dom = "\
+define i32 @bad_dom(i1 %cond) {
+entry:
+  br i1 %cond, label %then, label %merge
+then:
+  %x = add i32 1, 2
+  br label %merge
+merge:
+  ret i32 %x
+}
+";
+    let err = ir_verify::verify_llvm_ir(broken_dom)
+        .expect_err("expected verifier to reject broken dominance");
+    assert!(matches!(err, CliError::ClangFailed { .. }));
+    assert!(err.to_string().contains("dominate"));
+
+    let bad_type = "define i32 @bad_ret() {\nentry:\n  ret i64 0\n}\n";
+    let type_err =
+        ir_verify::verify_llvm_ir(bad_type).expect_err("expected verifier to reject type mismatch");
+    assert!(matches!(type_err, CliError::ClangFailed { .. }));
+}

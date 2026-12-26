@@ -157,3 +157,83 @@ fn rejects_cyclic_struct_and_fixed_array_size_overflow() {
         Err(LlvmCodegenError::InvalidMirRef(_))
     ));
 }
+
+#[test]
+fn target_data_layout_distinguishes_lp64_and_wasm32_pointers() {
+    use sapphire_mir::EnumVariantDef;
+
+    let program = MirProgram {
+        schema_version: MIR_SCHEMA_VERSION.to_string(),
+        types: vec![
+            MirType::Int,
+            MirType::String,
+            MirType::Function {
+                params: vec![0],
+                return_type: 0,
+            },
+            MirType::Optional { inner: 1 },
+            MirType::Enum { def_id: 0 },
+            MirType::Enum { def_id: 1 },
+        ],
+        type_defs: vec![
+            MirTypeDef {
+                id: 0,
+                name: "IntKind".to_string(),
+                kind: TypeDefKind::Enum {
+                    is_string_backed: false,
+                    variants: vec![EnumVariantDef {
+                        name: "A".to_string(),
+                        value: sapphire_mir::ConstValue::Int { value: 1 },
+                    }],
+                },
+            },
+            MirTypeDef {
+                id: 1,
+                name: "StrKind".to_string(),
+                kind: TypeDefKind::Enum {
+                    is_string_backed: true,
+                    variants: vec![EnumVariantDef {
+                        name: "A".to_string(),
+                        value: sapphire_mir::ConstValue::String {
+                            value: "a".to_string(),
+                        },
+                    }],
+                },
+            },
+        ],
+        ..Default::default()
+    };
+
+    let lp64 = TargetDataLayout::from_triple(Some("aarch64-unknown-linux-gnu"));
+    assert_eq!(lp64, TargetDataLayout::lp64());
+    assert_eq!(
+        compute_type_layout_with_target(&program, 2, lp64).expect("fn lp64"),
+        TypeLayout { size: 16, align: 8 }
+    );
+    assert_eq!(
+        compute_type_layout_with_target(&program, 3, lp64).expect("opt str lp64"),
+        TypeLayout { size: 16, align: 8 }
+    );
+
+    let wasm32 = TargetDataLayout::from_triple(Some("wasm32-unknown-unknown"));
+    assert_eq!(
+        compute_type_layout_with_target(&program, 1, wasm32).expect("str wasm32"),
+        TypeLayout { size: 4, align: 4 }
+    );
+    assert_eq!(
+        compute_type_layout_with_target(&program, 2, wasm32).expect("fn wasm32"),
+        TypeLayout { size: 8, align: 4 }
+    );
+    assert_eq!(
+        compute_type_layout_with_target(&program, 3, wasm32).expect("opt str wasm32"),
+        TypeLayout { size: 8, align: 4 }
+    );
+    assert_eq!(
+        compute_type_layout_with_target(&program, 4, wasm32).expect("int enum wasm32"),
+        TypeLayout { size: 8, align: 8 }
+    );
+    assert_eq!(
+        compute_type_layout_with_target(&program, 5, wasm32).expect("str enum wasm32"),
+        TypeLayout { size: 4, align: 4 }
+    );
+}

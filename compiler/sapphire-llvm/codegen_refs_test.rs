@@ -182,4 +182,5 @@ fn emits_ref_shared_weak_intrinsics_deref_copy_and_drops() {
     assert!(ir.contains("call void @sp_ref_drop("));
     assert!(ir.contains("call void @sp_shared_release("));
     assert!(ir.contains("call void @sp_weak_release("));
+    crate::verify_test_util::assert_valid_llvm_ir(&ir);
 }

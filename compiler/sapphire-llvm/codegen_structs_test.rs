@@ -170,6 +170,7 @@ fn emits_struct_typedef_gep_borrow_deref_and_flat_copy() {
     ] {
         assert!(ir.contains(expected), "missing `{expected}` in:\n{ir}");
     }
+    crate::verify_test_util::assert_valid_llvm_ir(&ir);
 }
 
 #[test]

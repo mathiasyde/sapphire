@@ -104,6 +104,8 @@ fn emits_json_test_harness_for_all_scalar_types_and_entry_main() {
     assert!(app_ir.contains("call void @sp_os_set_args(i32 %argc, ptr %argv)"));
     assert!(app_ir.contains("%ret64 = call i64 @sp_f_4_main()"));
     assert!(app_ir.contains("%ret32 = trunc i64 %ret64 to i32"));
+    crate::verify_test_util::assert_valid_llvm_ir(&test_ir);
+    crate::verify_test_util::assert_valid_llvm_ir(&app_ir);
 }
 
 #[test]

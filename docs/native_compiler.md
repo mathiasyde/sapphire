@@ -79,11 +79,11 @@ or optimizer bugs often pass unoptimized `-O0` tests and silently miscompile at
 
 | Layer | Mechanism | What it catches |
 | :--- | :--- | :--- |
-| **1. MIR contract parity** | Dual Python and Rust MIR verifiers, canonical printer round-trips ([diff_compiler.py](../tools/diff_compiler.py)), and pre-/post-pass `mir_verify` | Malformed CFGs, type mismatches, missing drops, schema drift between Python and Rust, and broken MIR transforms |
-| **2. Safe compiler and Miri runtime** | `#![forbid(unsafe_code)]` in all compiler crates; `unsafe` isolated to `sapphire-runtime` and tested with `cargo miri test` | Compiler memory corruption, raw-pointer aliasing UB, unaligned reads, and leaks inside CoW arrays, maps, strings, arenas, protos, and smart refs |
-| **3. Four-way execution oracle** | Shared E2E expectations ([native_e2e_test.py](../testing/e2e/native_e2e_test.py)), all 353 `@test` cases (`sapphire test -t native -j 0`), all 30 portable samples ([diff_compiler.py](../tools/diff_compiler.py) `--phase 7 --asan`), and fail-fast [panic_parity_test.py](../testing/e2e/panic_parity_test.py) across Python, Lua, Native `-O0`, and Native `-O2` | Semantic drift, wrong evaluation order, drop-order bugs, and fail-fast panic mismatches (`div/0`, `NaN as int`, OOB indexing, `range` step 0) |
-| **4. Sanitizer matrix** | Compiling and executing E2E binaries at both `-O0` and `-O2` under AddressSanitizer and UndefinedBehaviorSanitizer (`ASan` + `UBSan`) | Use-after-free, buffer overflows, stack-use-after-scope, signed-overflow UB, and IR bugs exposed by `mem2reg`, SROA, or `@llvm.lifetime.*` |
-| **5. Grammar-guided differential fuzzing** | Deterministic generator ([fuzz_diff.py](../testing/e2e/fuzz_diff.py)) combining nested `match`, RAII `__del__`, CoW collections, closures, closed-world traits, and coroutines | Cross-feature interaction bugs that hand-written unit fixtures rarely combine, verified for exact parity between Python and Native (plus optional ASan/UBSan) |
+| **1. MIR and LLVM IR verification** | Dual Python and Rust MIR verifiers, canonical printer round-trips ([diff_compiler.py](../tools/diff_compiler.py)), pre-/post-pass `mir_verify`, and direct LLVM IR verification via `sapphire-native verify-ir` / `SAPPHIRE_VERIFY_LLVM_IR=1` (`opt -passes=verify` or `clang -Xclang -llvm-verify-each`) across all `sapphire-llvm` test suites and CI | Malformed CFGs, SSA dominance bugs skipped by release `clang`, type mismatches, missing drops, schema drift between Python and Rust, and broken MIR transforms |
+| **2. Safe compiler, C-ABI locks, and Miri runtime** | `#![forbid(unsafe_code)]` in all compiler crates; `unsafe` isolated to `sapphire-runtime` and tested with `cargo miri test`; `offset_of!`/`size_of` C-ABI header locks verified on both `x86_64` and `arm64` | Compiler memory corruption, raw-pointer aliasing UB, struct-header ABI drift, unaligned reads, and leaks inside CoW arrays, maps, strings, arenas, protos, and smart refs |
+| **3. Cross-arch execution oracle** | Shared E2E expectations ([native_e2e_test.py](../testing/e2e/native_e2e_test.py)), all `@test` suites (`sapphire test -t native -j 0`), all 31 portable samples ([diff_compiler.py](../tools/diff_compiler.py) `--phase 7 --asan`), and fail-fast [panic_parity_test.py](../testing/e2e/panic_parity_test.py) across Python, Lua, Native `-O0`/`-O2`/`-O3`, and both Linux `x86_64` and `arm64` (`ubuntu-24.04-arm`) | Semantic drift, wrong evaluation order, drop-order bugs, AArch64 calling-convention mismatches, and fail-fast panic mismatches (`div/0`, `NaN as int`, OOB indexing, `range` step 0) |
+| **4. Sanitizer matrix and `-O2` IR checks** | E2E binaries at `-O0` and `-O2` under `ASan` + `UBSan`, scoped `MSan` ([native_msan_test.py](../testing/e2e/native_msan_test.py)) on runtime-free aggregates/unions/coroutines, and `FileCheck`-style `-O2` IR regression tests ([native_opt_ir_test.py](../testing/e2e/native_opt_ir_test.py)) | Use-after-free, buffer overflows, uninitialized stack/padding reads, signed-overflow UB, and silent regressions in `mem2reg`, struct scalarization, or closed-world trait devirtualization |
+| **5. Grammar-guided differential fuzzing** | Deterministic 3-way generator ([fuzz_diff.py](../testing/e2e/fuzz_diff.py)) combining nested `match`, RAII `__del__`, CoW collections, closures, closed-world traits, and coroutines (30 PR cases + 200 scheduled nightly cases in [nightly-fuzz.yml](../.github/workflows/nightly-fuzz.yml) at `-O0`/`-O2`/`-O3` + `ASan`/`UBSan`) | Cross-feature interaction bugs that hand-written unit fixtures rarely combine, verified for exact parity across Python, Lua, and Native |
 
 ### Parity testing works in both directions
 
@@ -151,28 +151,44 @@ current Stage 1 limits keeps future work focused on real risks:
   (the standard native debug-information format used by debuggers such as
   `lldb` and `gdb` to map compiled machine code back to `.sp` source lines and
   local variables).
-* **Hardcoded LP64 layout assumptions and ABI matrix:** Struct sizes and field
-  alignments in [layout.rs](../compiler/sapphire-llvm/layout.rs) and manual
-  `declare` prototypes for `sapphire-runtime` currently assume an **LP64**
-  data model—the 64-bit Unix convention (used by Linux x86\_64 and macOS ARM64)
-  where `long` integers and pointers are 64 bits wide. Supporting Windows x64,
-  32-bit platforms, or stricter cross-platform C-ABI struct-by-value calling
-  conventions requires querying target data layouts directly and expanding CI
-  to test multiple architectures and operating systems.
-* **Latent LLVM-level UB beyond ASan and UBSan:** Running `-O0` and `-O2`
-  under ASan/UBSan catches memory errors and C-level undefined behavior, but
-  neither tool reliably detects subtle LLVM-level `poison`, `undef`, or
-  over-eager `noalias`/`inbounds` violations that LLVM 18 happens not to
-  exploit yet (and that a newer LLVM release could miscompile). Adding
-  MemorySanitizer (`MSan`, for uninitialized reads), explicit
-  `opt -passes=verify` checks, and targeted formal verification (such as
-  Alive2 on tricky lowering patterns) is the next step for IR hardening.
-* **Codegen performance regressions:** Functional parity tests prove *correct*
-  outputs, not that LLVM optimizes every abstraction as intended. Adding
-  `FileCheck`-style assertions over `-O2` `.ll` output (verifying that `Range`
-  loops scalarize, entry-block `alloca`s promote via `mem2reg`, and
-  closed-world trait `switch` dispatch inlines) will guard against silent
-  performance regressions.
+* **Cross-OS ABI matrix beyond Linux LP64:** [layout.rs](../compiler/sapphire-llvm/layout.rs)
+  exposes `TargetDataLayout` (defaulting to LP64, with 32-bit `wasm32`
+  support), `sapphire-runtime` locks C-ABI header layouts with `offset_of!`
+  unit tests, and CI validates both Linux `x86_64` and Linux `arm64`
+  (`ubuntu-24.04-arm`). Supporting Windows x64 (LLP64) and macOS release
+  binaries still requires OS-specific linker/ABI testing in CI.
+* **Scoped MSan and formal LLVM UB checks:** Scoped MemorySanitizer tests
+  ([native_msan_test.py](../testing/e2e/native_msan_test.py)) cover
+  runtime-free optionals, padded structs, tagged trait unions, coroutines, and
+  drop flags. Extending MSan across `libsapphire_runtime.a` requires building
+  the Rust runtime with nightly `-Zsanitizer=memory -Zbuild-std`, and catching
+  subtle LLVM-level `poison`/`undef` that LLVM 18 does not exploit yet requires
+  targeted formal verification (such as Alive2) when modifying sensitive
+  lowering idioms.
+
+### LLVM UB and Alive2 spot-check checklist
+
+When modifying `compiler/sapphire-llvm/` lowering for UB-sensitive constructs,
+audit the emitted `.ll` (`sapphire-native emit-ll` + `clang -O2 -S -emit-llvm`)
+and spot-check equivalence with Alive2 (`alive-tv`) where applicable:
+
+* **Checked integer division and modulo (`codegen/ops.rs`):** Confirm `rhs == 0`
+  and `INT64_MIN / -1` both branch to `@sp_panic` before `sdiv`/`srem`, and
+  avoid adding `nsw`/`nuw` flags unless overflow is statically impossible.
+* **Checked `float as int` casts (`codegen/ops.rs`):** Confirm `fcmp uno`,
+  `>= +2^63` (`0x43E0000000000000`), and `< -2^63` (`0xC3E0000000000000`)
+  guard every `fptosi` instruction against LLVM poison.
+* **Borrow parameter attributes (`codegen/drops.rs`):** Never emit `noalias` or
+  `readonly` on RC-shared closure environments or types where
+  `has_interior_mutability` is true, and omit `nonnull`/`dereferenceable` for
+  zero-sized types (`layout.size == 0`).
+* **Aggregates, `Optional<T>`, and `TraitUnion` (`codegen/mod.rs`):** Zero-init
+  tagged storage (`store ... zeroinitializer`) before writing the discriminant
+  so copying `none` or smaller union variants never propagates uninitialized
+  payload bytes.
+* **Entry-block `alloca`s:** Allocate every stack temporary via
+  `emit_entry_alloca` so loops cannot grow dynamic stack frames under `-O0`
+  or ASan.
 
 ## Related documentation
 

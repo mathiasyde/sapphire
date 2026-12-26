@@ -5,7 +5,7 @@ use std::fmt::Write;
 
 use sapphire_mir::{MirProgram, MirType, MirTypeDef, TypeDefId, TypeDefKind, TypeId};
 
-use crate::emitter::{llvm_mem_type, sanitize_symbol};
+use crate::emitter::{is_string_backed_enum, llvm_mem_type, sanitize_symbol};
 use crate::error::LlvmCodegenError;
 
 /// Size and alignment (in bytes) of an in-memory LLVM representation.
@@ -13,6 +13,42 @@ use crate::error::LlvmCodegenError;
 pub struct TypeLayout {
     pub size: u64,
     pub align: u64,
+}
+
+/// Target pointer and scalar ABI layout parameters used by LLVM codegen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TargetDataLayout {
+    pub pointer_size: u64,
+    pub pointer_align: u64,
+    pub i64_align: u64,
+    pub f64_align: u64,
+}
+
+impl TargetDataLayout {
+    /// Standard 64-bit Unix LP64 layout (Linux x86\_64/ARM64, macOS ARM64).
+    #[must_use]
+    pub const fn lp64() -> Self {
+        Self {
+            pointer_size: 8,
+            pointer_align: 8,
+            i64_align: 8,
+            f64_align: 8,
+        }
+    }
+
+    /// Resolves ABI layout parameters from an optional LLVM target triple.
+    #[must_use]
+    pub fn from_triple(triple: Option<&str>) -> Self {
+        match triple {
+            Some(t) if t.starts_with("wasm32") => Self {
+                pointer_size: 4,
+                pointer_align: 4,
+                i64_align: 8,
+                f64_align: 8,
+            },
+            _ => Self::lp64(),
+        }
+    }
 }
 
 /// Rounds `offset` up to the next multiple of `align` (a non-zero power of two).
@@ -126,7 +162,7 @@ pub(crate) fn compute_proto_payload_layout(
     ))
 }
 
-/// Computes the C-ABI size and alignment of `type_id` in memory.
+/// Computes the C-ABI size and alignment of `type_id` in memory for LP64 targets.
 ///
 /// # Errors
 /// Returns [`LlvmCodegenError::InvalidMirRef`] on unknown/cyclic/overflowing
@@ -136,13 +172,28 @@ pub fn compute_type_layout(
     program: &MirProgram,
     type_id: TypeId,
 ) -> Result<TypeLayout, LlvmCodegenError> {
+    compute_type_layout_with_target(program, type_id, TargetDataLayout::lp64())
+}
+
+/// Computes the C-ABI size and alignment of `type_id` in memory for `target`.
+///
+/// # Errors
+/// Returns [`LlvmCodegenError::InvalidMirRef`] on unknown/cyclic/overflowing
+/// type or struct IDs, or [`LlvmCodegenError::UnsupportedConstruct`] on types
+/// not yet supported by the native backend.
+pub fn compute_type_layout_with_target(
+    program: &MirProgram,
+    type_id: TypeId,
+    target: TargetDataLayout,
+) -> Result<TypeLayout, LlvmCodegenError> {
     let mut visiting = HashSet::new();
-    compute_type_layout_inner(program, type_id, &mut visiting)
+    compute_type_layout_inner(program, type_id, target, &mut visiting)
 }
 
 fn compute_type_layout_inner(
     program: &MirProgram,
     type_id: TypeId,
+    target: TargetDataLayout,
     visiting: &mut HashSet<TypeId>,
 ) -> Result<TypeLayout, LlvmCodegenError> {
     if !visiting.insert(type_id) {
@@ -150,52 +201,111 @@ fn compute_type_layout_inner(
             "cyclic layout involving TypeId {type_id}"
         )));
     }
-    let result = compute_type_layout_body(program, type_id, visiting);
+    let result = compute_type_layout_body(program, type_id, target, visiting);
     visiting.remove(&type_id);
     result
+}
+
+fn compute_fixed_array_layout(
+    program: &MirProgram,
+    elem: TypeId,
+    length: i64,
+    target: TargetDataLayout,
+    visiting: &mut HashSet<TypeId>,
+) -> Result<TypeLayout, LlvmCodegenError> {
+    let elem_layout = compute_type_layout_inner(program, elem, target, visiting)?;
+    let count = u64::try_from(length).map_err(|_| {
+        LlvmCodegenError::InvalidMirRef(format!("negative FixedArray length {length}"))
+    })?;
+    let size = elem_layout.size.checked_mul(count).ok_or_else(|| {
+        LlvmCodegenError::InvalidMirRef(format!(
+            "FixedArray size overflow ({} * {count})",
+            elem_layout.size
+        ))
+    })?;
+    Ok(TypeLayout {
+        size,
+        align: elem_layout.align.max(1),
+    })
+}
+
+fn compute_optional_layout(
+    program: &MirProgram,
+    type_id: TypeId,
+    inner: TypeId,
+    target: TargetDataLayout,
+    visiting: &mut HashSet<TypeId>,
+) -> Result<TypeLayout, LlvmCodegenError> {
+    // Optional<T> lays out as `{ i8, T }`: a 1-byte presence tag followed
+    // by the aligned payload so nested `T??` composes naturally.
+    let payload_layout = compute_type_layout_inner(program, inner, target, visiting)?;
+    let align = payload_layout.align.max(1);
+    let payload_offset = checked_align_up(1, align)?;
+    let end = payload_offset
+        .checked_add(payload_layout.size)
+        .ok_or_else(|| {
+            LlvmCodegenError::InvalidMirRef(format!(
+                "Optional layout size overflow for TypeId {type_id}"
+            ))
+        })?;
+    Ok(TypeLayout {
+        size: checked_align_up(end, align)?,
+        align,
+    })
 }
 
 fn compute_type_layout_body(
     program: &MirProgram,
     type_id: TypeId,
+    target: TargetDataLayout,
     visiting: &mut HashSet<TypeId>,
 ) -> Result<TypeLayout, LlvmCodegenError> {
     let mir_type = program
         .types
         .get(type_id as usize)
         .ok_or_else(|| LlvmCodegenError::InvalidMirRef(format!("invalid TypeId {type_id}")))?;
+    let ptr_layout = TypeLayout {
+        size: target.pointer_size,
+        align: target.pointer_align,
+    };
+    let i64_layout = TypeLayout {
+        size: 8,
+        align: target.i64_align,
+    };
     match mir_type {
-        MirType::Int
-        | MirType::Float
-        | MirType::String
+        MirType::Int => Ok(i64_layout),
+        MirType::Float => Ok(TypeLayout {
+            size: 8,
+            align: target.f64_align,
+        }),
+        MirType::Enum { def_id } => {
+            if is_string_backed_enum(program, *def_id)? {
+                Ok(ptr_layout)
+            } else {
+                Ok(i64_layout)
+            }
+        }
+        MirType::String
         | MirType::Array { .. }
         | MirType::Map { .. }
-        | MirType::Enum { .. }
         | MirType::Arena
         | MirType::Proto { .. }
         | MirType::Ref { .. }
         | MirType::SharedRef { .. }
         | MirType::WeakRef { .. }
-        | MirType::Borrow { .. } => Ok(TypeLayout { size: 8, align: 8 }),
+        | MirType::Borrow { .. } => Ok(ptr_layout),
         MirType::Bool => Ok(TypeLayout { size: 1, align: 1 }),
         MirType::Void => Ok(TypeLayout { size: 0, align: 1 }),
-        MirType::Range => Ok(TypeLayout { size: 24, align: 8 }),
-        MirType::Function { .. } => Ok(TypeLayout { size: 16, align: 8 }),
+        MirType::Range => Ok(TypeLayout {
+            size: 24,
+            align: target.i64_align,
+        }),
+        MirType::Function { .. } => Ok(TypeLayout {
+            size: target.pointer_size.saturating_mul(2),
+            align: target.pointer_align,
+        }),
         MirType::FixedArray { elem, length } => {
-            let elem_layout = compute_type_layout_inner(program, *elem, visiting)?;
-            let count = u64::try_from(*length).map_err(|_| {
-                LlvmCodegenError::InvalidMirRef(format!("negative FixedArray length {length}"))
-            })?;
-            let size = elem_layout.size.checked_mul(count).ok_or_else(|| {
-                LlvmCodegenError::InvalidMirRef(format!(
-                    "FixedArray size overflow ({} * {count})",
-                    elem_layout.size
-                ))
-            })?;
-            Ok(TypeLayout {
-                size,
-                align: elem_layout.align.max(1),
-            })
+            compute_fixed_array_layout(program, *elem, *length, target, visiting)
         }
         MirType::Struct { def_id } => {
             let type_def = lookup_struct_def(program, *def_id)?;
@@ -203,25 +313,14 @@ fn compute_type_layout_body(
                 unreachable!();
             };
             let field_ids: Vec<TypeId> = fields.iter().map(|field| field.type_id).collect();
-            compute_sequential_layout_inner(program, &field_ids, visiting)
+            compute_sequential_layout_inner(program, &field_ids, target, visiting)
         }
         MirType::Optional { inner } => {
-            // Optional<T> lays out as `{ i8, T }`: a 1-byte presence tag followed
-            // by the aligned payload so nested `T??` composes naturally.
-            let payload_layout = compute_type_layout_inner(program, *inner, visiting)?;
-            let align = payload_layout.align.max(1);
-            let payload_offset = checked_align_up(1, align)?;
-            let end = payload_offset
-                .checked_add(payload_layout.size)
-                .ok_or_else(|| {
-                    LlvmCodegenError::InvalidMirRef(format!(
-                        "Optional layout size overflow for TypeId {type_id}"
-                    ))
-                })?;
-            let size = checked_align_up(end, align)?;
-            Ok(TypeLayout { size, align })
+            compute_optional_layout(program, type_id, *inner, target, visiting)
         }
-        MirType::MultiReturn { types } => compute_sequential_layout_inner(program, types, visiting),
+        MirType::MultiReturn { types } => {
+            compute_sequential_layout_inner(program, types, target, visiting)
+        }
         other => Err(LlvmCodegenError::UnsupportedConstruct(format!(
             "Layout for MIR type {other:?} is not supported in Phase 5C"
         ))),
@@ -233,18 +332,24 @@ fn compute_sequential_layout(
     member_type_ids: &[TypeId],
 ) -> Result<TypeLayout, LlvmCodegenError> {
     let mut visiting = HashSet::new();
-    compute_sequential_layout_inner(program, member_type_ids, &mut visiting)
+    compute_sequential_layout_inner(
+        program,
+        member_type_ids,
+        TargetDataLayout::lp64(),
+        &mut visiting,
+    )
 }
 
 fn compute_sequential_layout_inner(
     program: &MirProgram,
     member_type_ids: &[TypeId],
+    target: TargetDataLayout,
     visiting: &mut HashSet<TypeId>,
 ) -> Result<TypeLayout, LlvmCodegenError> {
     let mut offset = 0_u64;
     let mut max_align = 1_u64;
     for &member_id in member_type_ids {
-        let member_layout = compute_type_layout_inner(program, member_id, visiting)?;
+        let member_layout = compute_type_layout_inner(program, member_id, target, visiting)?;
         let member_align = member_layout.align.max(1);
         let aligned = checked_align_up(offset, member_align)?;
         offset = aligned.checked_add(member_layout.size).ok_or_else(|| {

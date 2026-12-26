@@ -242,6 +242,42 @@ class DiffCompilerPhase0Test(unittest.TestCase):
       self.assertEqual(prepared[0][1], ["test_add"])
       self.assertEqual(prepared[0][2], {"test_add": 5})
 
+  def test_verify_ir_failure_and_opt_all_expansion(self) -> None:
+    from unittest.mock import patch
+
+    self.assertEqual(diff_compiler._expand_opt_levels("both"), ("0", "2"))
+    self.assertEqual(diff_compiler._expand_opt_levels("all"), ("0", "2", "3"))
+    self.assertEqual(diff_compiler._expand_opt_levels("3"), ("3",))
+
+    fixture = diff_compiler.ParityFixture(
+      name="bad_ll",
+      program=MirProgram(),
+      expect_valid=True,
+    )
+
+    def fake_run_native(native_bin: str, command: str, smir_path: str):
+      if command == "emit-ll":
+        return diff_compiler.subprocess.CompletedProcess(
+          [native_bin, command, smir_path],
+          0,
+          '; sapphire_mir_version = "0.1.0"\n',
+          "",
+        )
+      return diff_compiler.subprocess.CompletedProcess(
+        [native_bin, command, smir_path],
+        1,
+        "",
+        "Instruction does not dominate all uses!",
+      )
+
+    with patch.object(diff_compiler, "_run_native", side_effect=fake_run_native):
+      failures = diff_compiler._check_emit_ll_parity(
+        fixture, "fake-bin", "demo.smir.json"
+      )
+    self.assertEqual(len(failures), 1)
+    self.assertIn("verify-ir failed", failures[0])
+    self.assertIn("dominate", failures[0])
+
 
 if __name__ == "__main__":
   unittest.main()

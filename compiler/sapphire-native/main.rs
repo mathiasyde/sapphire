@@ -5,10 +5,13 @@
 //! - `sapphire-native print <file.smir.json>`: verifies and prints canonical MIR.
 //! - `sapphire-native roundtrip <file.smir.json>`: verifies and re-emits JSON.
 //! - `sapphire-native emit-ll [--test] <file.smir.json>`: lowers MIR to LLVM 18 IR.
-//! - `sapphire-native build <file.smir.json> -o <out> [--test] [--opt 0|2] [--emit-ll <path>]`:
+//! - `sapphire-native verify-ir [--test] <file.smir.json>`: lowers MIR to LLVM 18 IR and runs LLVM's IR verifier.
+//! - `sapphire-native build <file.smir.json> -o <out> [--test] [--opt 0|2|3] [--verify-ir] [--emit-ll <path>]`:
 //!   lowers MIR to LLVM 18 IR and compiles a native executable via `clang`.
 
 #![forbid(unsafe_code)]
+
+mod ir_verify;
 
 use std::env;
 use std::fmt;
@@ -253,7 +256,19 @@ struct BuildArgs {
     output_path: String,
     emit_ll_path: Option<String>,
     emit_test: bool,
+    verify_ir: bool,
     opt_level: String,
+}
+
+fn next_flag_value<'a>(
+    args: &'a [String],
+    index: &mut usize,
+    flag: &str,
+) -> Result<&'a str, CliError> {
+    *index += 1;
+    args.get(*index)
+        .map(String::as_str)
+        .ok_or_else(|| CliError::Usage(format!("missing value after {flag}")))
 }
 
 impl BuildArgs {
@@ -262,56 +277,42 @@ impl BuildArgs {
         let mut output_path: Option<String> = None;
         let mut emit_ll_path: Option<String> = None;
         let mut emit_test = false;
+        let mut verify_ir = false;
         let mut opt_level = "0".to_string();
 
         let mut index = 0;
         while index < args.len() {
             match args[index].as_str() {
                 "-o" | "--output" => {
-                    index += 1;
-                    let value = args
-                        .get(index)
-                        .ok_or_else(|| CliError::Usage("missing value after -o/--output".into()))?;
+                    let value = next_flag_value(args, &mut index, "-o/--output")?;
                     validate_clang_path_value("-o/--output", value)?;
-                    output_path = Some(value.clone());
+                    output_path = Some(value.to_string());
                 }
                 "--emit-ll" => {
-                    index += 1;
-                    let value = args
-                        .get(index)
-                        .ok_or_else(|| CliError::Usage("missing value after --emit-ll".into()))?;
+                    let value = next_flag_value(args, &mut index, "--emit-ll")?;
                     validate_clang_path_value("--emit-ll", value)?;
-                    emit_ll_path = Some(value.clone());
+                    emit_ll_path = Some(value.to_string());
                 }
                 "--opt" => {
-                    index += 1;
-                    let value = args
-                        .get(index)
-                        .ok_or_else(|| CliError::Usage("missing value after --opt".into()))?;
-                    if !matches!(value.as_str(), "0" | "1" | "2" | "3") {
+                    let value = next_flag_value(args, &mut index, "--opt")?;
+                    if !matches!(value, "0" | "1" | "2" | "3") {
                         return Err(CliError::Usage(format!(
                             "invalid --opt level '{value}' (expected 0..3)"
                         )));
                     }
-                    opt_level.clone_from(value);
+                    opt_level = value.to_string();
                 }
-                "--release" => {
-                    opt_level = "2".to_string();
-                }
-                "--test" => {
-                    emit_test = true;
-                }
+                "--release" => opt_level = "2".to_string(),
+                "--test" => emit_test = true,
+                "--verify-ir" => verify_ir = true,
                 other if other.starts_with('-') => {
                     return Err(CliError::Usage(format!("unknown build option '{other}'")));
                 }
+                other if input_path.is_none() => input_path = Some(other.to_string()),
                 other => {
-                    if input_path.is_none() {
-                        input_path = Some(other.to_string());
-                    } else {
-                        return Err(CliError::Usage(format!(
-                            "unexpected build argument '{other}'"
-                        )));
-                    }
+                    return Err(CliError::Usage(format!(
+                        "unexpected build argument '{other}'"
+                    )));
                 }
             }
             index += 1;
@@ -319,7 +320,7 @@ impl BuildArgs {
 
         let input_path = input_path.ok_or_else(|| {
             CliError::Usage(
-                "usage: sapphire-native build <file.smir.json> -o <out> [--test] [--opt 0|2]"
+                "usage: sapphire-native build <file.smir.json> -o <out> [--test] [--opt 0|2|3] [--verify-ir]"
                     .into(),
             )
         })?;
@@ -331,6 +332,7 @@ impl BuildArgs {
             output_path,
             emit_ll_path,
             emit_test,
+            verify_ir,
             opt_level,
         })
     }
@@ -376,14 +378,14 @@ fn load_and_elaborate(path: &str) -> Result<MirProgram, CliError> {
     Ok(program)
 }
 
-fn run_emit_ll(args: &[String]) -> Result<String, CliError> {
+fn emit_ll_for_args(command: &str, args: &[String]) -> Result<String, CliError> {
     let mut emit_test = false;
     let mut input_path: Option<String> = None;
     for arg in args {
         if arg == "--test" {
             emit_test = true;
         } else if arg.starts_with('-') {
-            return Err(CliError::Usage(format!("unknown emit-ll option '{arg}'")));
+            return Err(CliError::Usage(format!("unknown {command} option '{arg}'")));
         } else if input_path.is_none() {
             input_path = Some(arg.clone());
         } else {
@@ -391,7 +393,9 @@ fn run_emit_ll(args: &[String]) -> Result<String, CliError> {
         }
     }
     let path = input_path.ok_or_else(|| {
-        CliError::Usage("usage: sapphire-native emit-ll [--test] <file.smir.json>".into())
+        CliError::Usage(format!(
+            "usage: sapphire-native {command} [--test] <file.smir.json>"
+        ))
     })?;
     let program = load_and_elaborate(&path)?;
     let emitter = TextLlvmEmitter {
@@ -399,6 +403,16 @@ fn run_emit_ll(args: &[String]) -> Result<String, CliError> {
         emit_test_harness: emit_test,
     };
     Ok(emitter.emit_module(&program, &path)?)
+}
+
+fn run_emit_ll(args: &[String]) -> Result<String, CliError> {
+    emit_ll_for_args("emit-ll", args)
+}
+
+fn run_verify_ir(args: &[String]) -> Result<String, CliError> {
+    let ir = emit_ll_for_args("verify-ir", args)?;
+    ir_verify::verify_llvm_ir(&ir)?;
+    Ok(String::new())
 }
 
 fn resolve_runtime_staticlib() -> Result<PathBuf, CliError> {
@@ -476,6 +490,9 @@ fn run_build(args: &[String]) -> Result<String, CliError> {
         emit_test_harness: build_args.emit_test,
     };
     let ir = emitter.emit_module(&program, &build_args.input_path)?;
+    if build_args.verify_ir || ir_verify::verify_env_enabled() {
+        ir_verify::verify_llvm_ir(&ir)?;
+    }
 
     if let Some(explicit_path) = &build_args.emit_ll_path {
         let ll_path = PathBuf::from(explicit_path);
@@ -499,13 +516,14 @@ fn run_build(args: &[String]) -> Result<String, CliError> {
 fn run_cli(args: &[String]) -> Result<String, CliError> {
     if args.len() < 3 {
         return Err(CliError::Usage(
-            "usage: sapphire-native <verify|print|roundtrip|emit-ll|build> <file.smir.json> [opts]"
+            "usage: sapphire-native <verify|print|roundtrip|emit-ll|verify-ir|build> <file.smir.json> [opts]"
                 .into(),
         ));
     }
     let command = args[1].as_str();
     match command {
         "emit-ll" => run_emit_ll(&args[2..]),
+        "verify-ir" => run_verify_ir(&args[2..]),
         "build" => run_build(&args[2..]),
         "verify" | "print" | "roundtrip" => {
             if args.len() != 3 {

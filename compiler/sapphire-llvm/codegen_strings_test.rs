@@ -124,4 +124,5 @@ fn emits_static_sp_string_literals_concat_enum_cast_release_and_json_harness() {
     assert!(ir.contains("call ptr @sp_string_concat(ptr"));
     assert!(ir.contains("call void @sp_string_release(ptr"));
     assert!(ir.contains("call void @sp_test_print_json_string(ptr"));
+    crate::verify_test_util::assert_valid_llvm_ir(&ir);
 }

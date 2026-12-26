@@ -589,9 +589,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   )
   parser.add_argument(
     "--opt",
-    choices=("0", "2", "both"),
+    choices=("0", "2", "3", "both", "all"),
     default="2",
-    help="Native optimization level(s) to verify.",
+    help="Native optimization level(s) to verify ('both'=0,2; 'all'=0,2,3).",
   )
   parser.add_argument(
     "--asan",
@@ -612,10 +612,19 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   return parser.parse_args(argv)
 
 
+def _expand_opt_levels(opt: str) -> tuple[str, ...]:
+  """Expands CLI `--opt` value into concrete Clang optimization levels."""
+  if opt == "both":
+    return ("0", "2")
+  if opt == "all":
+    return ("0", "2", "3")
+  return (opt,)
+
+
 def main(argv: list[str] | None = None) -> int:
   """CLI entry point for `testing/e2e/fuzz_diff.py`."""
   args = _parse_args(argv)
-  opt_levels = ("0", "2") if args.opt == "both" else (args.opt,)
+  opt_levels = _expand_opt_levels(args.opt)
   jobs = resolve_native_jobs(args.jobs)
   results = run_fuzz_batch(
     cases=args.cases,

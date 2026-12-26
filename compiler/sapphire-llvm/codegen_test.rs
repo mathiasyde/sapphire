@@ -184,6 +184,7 @@ fn emits_checked_div_checked_fptosi_and_multi_return() {
     ] {
         assert!(ir.contains(expected), "missing `{expected}` in:\n{ir}");
     }
+    crate::verify_test_util::assert_valid_llvm_ir(&ir);
 }
 
 fn build_scalar_ops_statements() -> Vec<Statement> {

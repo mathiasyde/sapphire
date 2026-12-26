@@ -433,6 +433,12 @@ def _check_emit_ll_parity(
     return [
       f"{fixture.name}: emit-ll output missing sapphire_mir_version header"
     ]
+  verify_proc = _run_native(native_bin, "verify-ir", smir_path)
+  if verify_proc.returncode != 0:
+    return [
+      f"{fixture.name}: sapphire-native verify-ir failed: "
+      f"{verify_proc.stderr.strip()}"
+    ]
   return []
 
 
@@ -499,7 +505,11 @@ def run_phase_0_parity(
 
 def _expand_opt_levels(opt: str) -> tuple[str, ...]:
   """Expands `--opt` CLI value into concrete Clang optimization levels."""
-  return ("0", "2") if opt == "both" else (opt,)
+  if opt == "both":
+    return ("0", "2")
+  if opt == "all":
+    return ("0", "2", "3")
+  return (opt,)
 
 
 def _check_fixture_result(
@@ -951,11 +961,11 @@ def _build_arg_parser() -> argparse.ArgumentParser:
   )
   parser.add_argument(
     "--opt",
-    choices=["0", "2", "both"],
+    choices=["0", "2", "3", "both", "all"],
     default=None,
     help=(
-      "Clang optimization level(s) (default: 'both' for --fixture, "
-      "'2' for --phase)."
+      "Clang optimization level(s) ('both'=0,2; 'all'=0,2,3; default: "
+      "'both' for --fixture, '2' for --phase)."
     ),
   )
   parser.add_argument(

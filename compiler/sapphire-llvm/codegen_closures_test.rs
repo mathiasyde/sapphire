@@ -311,4 +311,5 @@ fn emits_captureless_and_capturing_closures_indirect_calls_and_sort_by() {
     // Captureless closure `__Env_0` (size 0) must not mark `%arg_0` `nonnull`,
     // and RC-shared closure environments must not be marked `noalias`.
     assert!(ir.contains("define internal i64 @sp_f_0___closure_0(ptr noundef %arg_0,"));
+    crate::verify_test_util::assert_valid_llvm_ir(&ir);
 }

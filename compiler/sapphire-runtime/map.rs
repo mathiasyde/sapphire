@@ -282,29 +282,40 @@ pub(crate) unsafe fn copy_and_retain(desc: &SpTypeDesc, src: *const u8, dst: *mu
     unsafe { desc.retain_elem(dst) };
 }
 
-/// Allocates an empty insertion-ordered `SpMap`.
-///
-/// # Safety
-/// `key_desc` and `val_desc` must be non-null pointers to static `SpTypeDesc`s.
-#[no_mangle]
-pub unsafe extern "C" fn sp_map_new(
+/// Validates a non-null `SpMapHeader` pointer at an FFI boundary.
+pub(crate) unsafe fn require_map_ref<'a>(
+    map: *const SpMapHeader,
+    context: &str,
+) -> &'a SpMapHeader {
+    // SAFETY: Caller guarantees `map` points to a live `SpMapHeader` when non-null.
+    unsafe { map.as_ref() }.unwrap_or_else(|| panic!("{context}: null map"))
+}
+
+/// Formats the canonical Sapphire `KeyError` panic message for a missing map key.
+pub(crate) unsafe fn format_key_error(hdr: &SpMapHeader, key: *const u8) -> String {
+    // SAFETY: Caller guarantees `hdr.key_desc` is valid and `key` matches it.
+    unsafe {
+        let key_str = (*hdr.key_desc).fmt_str_elem(key);
+        let key_text = sp_string_as_str(key_str).to_string();
+        sp_string_release(key_str);
+        format!("KeyError: key '{key_text}' not found in map")
+    }
+}
+
+pub(crate) unsafe fn map_new_checked(
     key_desc: *const SpTypeDesc,
     val_desc: *const SpTypeDesc,
     initial_cap: u64,
 ) -> *mut SpMapHeader {
-    assert!(
-        !key_desc.is_null() && !val_desc.is_null(),
-        "sp_map_new: null descriptor"
+    // SAFETY: Caller guarantees both descriptors are valid when non-null.
+    let key_ref = unsafe { crate::array::require_type_desc(key_desc, "sp_map_new") };
+    let val_ref = unsafe { crate::array::require_type_desc(val_desc, "sp_map_new") };
+    let (k_size, k_align, v_size, v_align) = (
+        key_ref.stride(),
+        key_ref.align(),
+        val_ref.stride(),
+        val_ref.align(),
     );
-    // SAFETY: both descriptors are valid static `SpTypeDesc`s.
-    let (k_size, k_align, v_size, v_align) = unsafe {
-        (
-            (*key_desc).stride(),
-            (*key_desc).align(),
-            (*val_desc).stride(),
-            (*val_desc).align(),
-        )
-    };
     let entry_align = k_align.max(v_align).max(1);
     let val_offset = align_up(k_size, v_align);
     let raw_end = val_offset
@@ -343,6 +354,20 @@ pub unsafe extern "C" fn sp_map_new(
         }
     }
     hdr_ptr
+}
+
+/// Allocates an empty insertion-ordered `SpMap`.
+///
+/// # Safety
+/// `key_desc` and `val_desc` must be non-null pointers to static `SpTypeDesc`s.
+#[no_mangle]
+pub unsafe extern "C" fn sp_map_new(
+    key_desc: *const SpTypeDesc,
+    val_desc: *const SpTypeDesc,
+    initial_cap: u64,
+) -> *mut SpMapHeader {
+    // SAFETY: Delegated to `map_new_checked` with identical preconditions.
+    unsafe { map_new_checked(key_desc, val_desc, initial_cap) }
 }
 
 /// Increments the reference count of `map` and returns `map`.
@@ -408,18 +433,13 @@ pub unsafe extern "C" fn sp_map_release(map: *mut SpMapHeader) {
     }
 }
 
-/// Ensures `*map_slot` has `refcount == 1`, deep-cloning live entries if shared.
-///
-/// # Safety
-/// `map_slot` must point to a valid writable `*mut SpMapHeader` holding a live map.
-#[no_mangle]
-pub unsafe extern "C" fn sp_map_ensure_unique(map_slot: *mut *mut SpMapHeader) {
-    assert!(!map_slot.is_null(), "sp_map_ensure_unique: null slot");
-    // SAFETY: `map_slot` points to a valid `*mut SpMapHeader`.
-    let old = unsafe { *map_slot };
-    assert!(!old.is_null(), "sp_map_ensure_unique: null map");
-    // SAFETY: `old` is a live `SpMapHeader`.
-    let old_hdr = unsafe { &*old };
+pub(crate) unsafe fn map_ensure_unique_checked(map_slot: *mut *mut SpMapHeader) {
+    // SAFETY: Caller guarantees `map_slot` points to a valid `*mut SpMapHeader` when non-null.
+    let slot =
+        unsafe { map_slot.as_mut() }.unwrap_or_else(|| panic!("sp_map_ensure_unique: null slot"));
+    let old = *slot;
+    // SAFETY: Caller guarantees `*map_slot` points to a live `SpMapHeader` when non-null.
+    let old_hdr = unsafe { require_map_ref(old, "sp_map_ensure_unique") };
     if old_hdr.refcount.get() <= 1 {
         return;
     }
@@ -449,18 +469,28 @@ pub unsafe extern "C" fn sp_map_ensure_unique(map_slot: *mut *mut SpMapHeader) {
                 entry_val_const(old_hdr, old_idx),
                 entry_val_mut(dst, next_idx),
             );
-            let mut slot = bucket_index(hash, mask);
-            while *dst.buckets.add(slot) != BUCKET_EMPTY {
-                slot = (slot + 1) & mask;
+            let mut bslot = bucket_index(hash, mask);
+            while *dst.buckets.add(bslot) != BUCKET_EMPTY {
+                bslot = (bslot + 1) & mask;
             }
-            *dst.buckets.add(slot) = usize_to_i64(next_idx);
+            *dst.buckets.add(bslot) = usize_to_i64(next_idx);
             next_idx += 1;
         }
         dst.entries_used = usize_to_u64(next_idx);
         dst.live_len = usize_to_u64(next_idx);
-        *map_slot = cloned;
+        *slot = cloned;
         sp_map_release(old);
     }
+}
+
+/// Ensures `*map_slot` has `refcount == 1`, deep-cloning live entries if shared.
+///
+/// # Safety
+/// `map_slot` must point to a valid writable `*mut SpMapHeader` holding a live map.
+#[no_mangle]
+pub unsafe extern "C" fn sp_map_ensure_unique(map_slot: *mut *mut SpMapHeader) {
+    // SAFETY: Delegated to `map_ensure_unique_checked` with identical preconditions.
+    unsafe { map_ensure_unique_checked(map_slot) };
 }
 
 /// Returns the number of live entries in `map`.
@@ -542,14 +572,13 @@ pub unsafe extern "C" fn sp_map_get_checked(
     key: *const u8,
     out_val: *mut u8,
 ) {
-    assert!(!map.is_null(), "sp_map_get_checked: null map");
+    // SAFETY: Caller guarantees `map` is a live `SpMapHeader` when non-null.
+    let hdr = unsafe { require_map_ref(map, "sp_map_get_checked") };
     // SAFETY: caller guarantees `map`, `key`, and `out_val` validity.
     if !unsafe { sp_map_get_opt(map, key, out_val) } {
-        // SAFETY: `map` is a live `SpMapHeader`.
-        let key_str = unsafe { (*(*map).key_desc).fmt_str_elem(key) };
-        let key_text = unsafe { sp_string_as_str(key_str) }.to_string();
-        unsafe { sp_string_release(key_str) };
-        panic_with_str(&format!("KeyError: key '{key_text}' not found in map"));
+        // SAFETY: `hdr` and `key` are valid.
+        let message = unsafe { format_key_error(hdr, key) };
+        panic_with_str(&message);
     }
 }
 
@@ -589,12 +618,9 @@ pub unsafe extern "C" fn sp_map_elem_ptr_mut(
     // SAFETY: caller guarantees `map_slot` and `key` validity.
     let ptr_val = unsafe { sp_map_get_ptr_mut(map_slot, key) };
     if ptr_val.is_null() {
-        // SAFETY: `*map_slot` is valid.
-        let hdr = unsafe { &**map_slot };
-        let key_str = unsafe { (*hdr.key_desc).fmt_str_elem(key) };
-        let key_text = unsafe { sp_string_as_str(key_str) }.to_string();
-        unsafe { sp_string_release(key_str) };
-        panic_with_str(&format!("KeyError: key '{key_text}' not found in map"));
+        // SAFETY: `*map_slot` is valid and `key` matches `hdr.key_desc`.
+        let message = unsafe { format_key_error(&**map_slot, key) };
+        panic_with_str(&message);
     }
     ptr_val
 }

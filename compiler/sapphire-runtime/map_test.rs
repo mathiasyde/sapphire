@@ -192,3 +192,318 @@ fn map_eq_nan_values_are_not_equal_even_for_identical_handle() {
         sp_map_release(m);
     }
 }
+
+unsafe extern "C" fn zst_val_eq(_lhs: *const u8, _rhs: *const u8) -> bool {
+    true
+}
+
+static ZST_VAL_DESC: SpTypeDesc = SpTypeDesc {
+    elem_size: 0,
+    elem_align: 1,
+    retain_fn: None,
+    release_fn: None,
+    eq_fn: Some(zst_val_eq),
+    hash_fn: None,
+    cmp_fn: None,
+    fmt_repr_fn: None,
+    fmt_str_fn: None,
+};
+
+#[test]
+#[allow(clippy::cast_ptr_alignment)]
+fn map_ensure_unique_get_checked_and_mut_ptrs_isolate_cow() {
+    // SAFETY: all handles and stack buffers are valid for the test's lifetime.
+    unsafe {
+        let mut orig = sp_map_new(&raw const SP_STRING_TYPE_DESC, &raw const INT_DESC, 0);
+        for (key, val) in [("x", 1_i64), ("y", 2), ("z", 3)] {
+            let mut kh = sp_string_new_from_str(key);
+            sp_map_insert(
+                &raw mut orig,
+                (&raw mut kh).cast(),
+                (&raw const val).cast(),
+                ptr::null_mut(),
+            );
+        }
+        // Remove middle entry to leave a tombstone before CoW cloning.
+        let probe_y = sp_string_new_from_str("y");
+        assert!(sp_map_remove(
+            &raw mut orig,
+            (&raw const probe_y).cast(),
+            ptr::null_mut()
+        ));
+
+        let orig_ptr = orig;
+        sp_map_ensure_unique(&raw mut orig);
+        assert!(ptr::eq(orig, orig_ptr));
+
+        let mut shared = sp_map_retain(orig);
+        sp_map_ensure_unique(&raw mut shared);
+        assert!(!ptr::eq(orig, shared));
+        assert!(sp_map_eq(orig, shared));
+
+        let probe_x = sp_string_new_from_str("x");
+        let mut checked_val = 0_i64;
+        sp_map_get_checked(
+            orig,
+            (&raw const probe_x).cast(),
+            (&raw mut checked_val).cast(),
+        );
+        assert_eq!(checked_val, 1);
+
+        assert!(sp_map_get_ptr_mut(&raw mut shared, (&raw const probe_y).cast()).is_null());
+        let ptr_x = sp_map_get_ptr_mut(&raw mut shared, (&raw const probe_x).cast());
+        assert!(!ptr_x.is_null());
+        ptr_x.cast::<i64>().write(42);
+
+        let probe_z = sp_string_new_from_str("z");
+        let elem_z = sp_map_elem_ptr_mut(&raw mut shared, (&raw const probe_z).cast());
+        elem_z.cast::<i64>().write(99);
+
+        let first_idx = sp_map_iter_next_index(shared, 0);
+        let iter_mut = sp_map_entry_val_ptr_mut(&raw mut shared, first_idx);
+        iter_mut.cast::<i64>().write(77);
+
+        sp_map_get_checked(
+            shared,
+            (&raw const probe_x).cast(),
+            (&raw mut checked_val).cast(),
+        );
+        assert_eq!(checked_val, 77);
+        sp_map_get_checked(
+            orig,
+            (&raw const probe_x).cast(),
+            (&raw mut checked_val).cast(),
+        );
+        assert_eq!(checked_val, 1);
+
+        sp_string_release(probe_x);
+        sp_string_release(probe_y);
+        sp_string_release(probe_z);
+        sp_map_release(orig);
+        sp_map_release(shared);
+    }
+}
+
+#[test]
+fn map_rc_overwrites_tombstones_rehash_and_compaction() {
+    // SAFETY: all handles and stack slots are valid for the test's lifetime.
+    unsafe {
+        let mut map = sp_map_new(&raw const INT_DESC, &raw const SP_STRING_TYPE_DESC, 0);
+        sp_map_clear(&raw mut map);
+
+        // Insert enough entries to trigger multiple rehash growths.
+        for idx in 0_i64..20 {
+            let mut key = idx;
+            let val = sp_string_new_from_str(&format!("v{idx}"));
+            let mut returned: *mut SpStringHeader = ptr::null_mut();
+            sp_map_insert(
+                &raw mut map,
+                (&raw mut key).cast(),
+                (&raw const val).cast(),
+                (&raw mut returned).cast(),
+            );
+            assert_eq!(take_str(returned), format!("v{idx}"));
+        }
+        assert_eq!(sp_map_size(map), 20);
+
+        // Overwrite an existing RC string value and test self-overwrite.
+        let mut key_zero = 0_i64;
+        let replacement = sp_string_new_from_str("updated");
+        let mut out_rep: *mut SpStringHeader = ptr::null_mut();
+        sp_map_insert(
+            &raw mut map,
+            (&raw mut key_zero).cast(),
+            (&raw const replacement).cast(),
+            (&raw mut out_rep).cast(),
+        );
+        assert_eq!(take_str(out_rep), "updated");
+
+        // Remove most entries to create tombstones, then reinsert to trigger compaction.
+        for idx in 1_i64..18 {
+            assert!(sp_map_remove(
+                &raw mut map,
+                (&raw const idx).cast(),
+                ptr::null_mut()
+            ));
+        }
+        let missing = 999_i64;
+        assert!(!sp_map_remove(
+            &raw mut map,
+            (&raw const missing).cast(),
+            ptr::null_mut()
+        ));
+        for idx in 100_i64..112 {
+            let mut key = idx;
+            let val = sp_string_new_from_str("reborn");
+            sp_map_insert(
+                &raw mut map,
+                (&raw mut key).cast(),
+                (&raw const val).cast(),
+                ptr::null_mut(),
+            );
+        }
+        assert_eq!(sp_map_size(map), 15);
+        sp_map_clear(&raw mut map);
+        assert!(sp_map_empty(map));
+        sp_map_release(map);
+    }
+}
+
+#[test]
+#[allow(clippy::cast_ptr_alignment)]
+fn map_deep_copy_handles_rc_keys_custom_val_thunk_tombstones_and_zst() {
+    unsafe extern "C" fn triple_i64(src: *const u8, dst: *mut u8) {
+        // SAFETY: aligned `i64` source and destination slots.
+        unsafe { dst.cast::<i64>().write(src.cast::<i64>().read() * 3) };
+    }
+
+    unsafe extern "C" fn noop_zst(_src: *const u8, _dst: *mut u8) {}
+
+    // SAFETY: all handles and thunks match their descriptors.
+    unsafe {
+        let mut src = sp_map_new(&raw const SP_STRING_TYPE_DESC, &raw const INT_DESC, 4);
+        for (k, v) in [("k1", 2_i64), ("drop_me", 99), ("k2", 5)] {
+            let mut kh = sp_string_new_from_str(k);
+            sp_map_insert(
+                &raw mut src,
+                (&raw mut kh).cast(),
+                (&raw const v).cast(),
+                ptr::null_mut(),
+            );
+        }
+        let drop_k = sp_string_new_from_str("drop_me");
+        assert!(sp_map_remove(
+            &raw mut src,
+            (&raw const drop_k).cast(),
+            ptr::null_mut()
+        ));
+
+        let copied = crate::map_ops::sp_map_deep_copy(src, triple_i64);
+        assert_eq!(take_str(sp_map_format(copied)), "{'k1': 6, 'k2': 15}");
+        assert_eq!(take_str(sp_map_format(src)), "{'k1': 2, 'k2': 5}");
+
+        let mut zst_map = sp_map_new(&raw const INT_DESC, &raw const ZST_VAL_DESC, 2);
+        let mut zk = 7_i64;
+        let zv = 0_u8;
+        sp_map_insert(
+            &raw mut zst_map,
+            (&raw mut zk).cast(),
+            &raw const zv,
+            ptr::null_mut(),
+        );
+        let zst_copy = crate::map_ops::sp_map_deep_copy(zst_map, noop_zst);
+        assert_eq!(sp_map_size(zst_copy), 1);
+
+        sp_string_release(drop_k);
+        sp_map_release(src);
+        sp_map_release(copied);
+        sp_map_release(zst_map);
+        sp_map_release(zst_copy);
+    }
+}
+
+#[test]
+fn map_null_handles_eq_branches_and_validation_helpers() {
+    let key_one = 1_i64;
+    let key_two = 2_i64;
+    let val_ten = 10_i64;
+    // SAFETY: null checks and valid handles are exercised cleanly.
+    unsafe {
+        assert!(sp_map_retain(ptr::null_mut()).is_null());
+        sp_map_release(ptr::null_mut());
+        assert_eq!(sp_map_size(ptr::null()), 0);
+        assert!(sp_map_empty(ptr::null()));
+        assert!(!sp_map_contains(ptr::null(), (&raw const key_one).cast()));
+        assert!(!sp_map_get_opt(
+            ptr::null(),
+            (&raw const key_one).cast(),
+            ptr::null_mut()
+        ));
+        assert_eq!(sp_map_iter_next_index(ptr::null(), 0), -1);
+        assert_eq!(take_str(sp_map_format(ptr::null())), "{}");
+        assert!(sp_map_eq(ptr::null(), ptr::null()));
+
+        let mut map_a = sp_map_new(&raw const INT_DESC, &raw const INT_DESC, 2);
+        let mut map_b = sp_map_new(&raw const INT_DESC, &raw const INT_DESC, 2);
+        let mut k1 = key_one;
+        let mut k2 = key_two;
+        sp_map_insert(
+            &raw mut map_a,
+            (&raw mut k1).cast(),
+            (&raw const val_ten).cast(),
+            ptr::null_mut(),
+        );
+        sp_map_insert(
+            &raw mut map_b,
+            (&raw mut k2).cast(),
+            (&raw const val_ten).cast(),
+            ptr::null_mut(),
+        );
+        assert!(!sp_map_eq(map_a, ptr::null()));
+        assert!(!sp_map_eq(ptr::null(), map_a));
+        assert!(!sp_map_eq(map_a, map_b));
+
+        assert_eq!(
+            format_key_error(&*map_a, (&raw const key_two).cast()),
+            "KeyError: key '2' not found in map"
+        );
+        assert_eq!(
+            crate::map_ops::validate_live_entry_or_err(&*map_a, -1),
+            Err("invalid map entry index")
+        );
+        assert_eq!(
+            crate::map_ops::validate_live_entry_or_err(&*map_a, 99),
+            Err("stale or out-of-bounds map iterator index")
+        );
+        assert!(sp_map_remove(
+            &raw mut map_a,
+            (&raw const key_one).cast(),
+            ptr::null_mut()
+        ));
+        assert_eq!(
+            crate::map_ops::validate_live_entry_or_err(&*map_a, 0),
+            Err("stale or out-of-bounds map iterator index")
+        );
+        assert!(!sp_map_eq(map_a, map_b));
+
+        sp_map_release(map_a);
+        sp_map_release(map_b);
+    }
+}
+
+#[test]
+#[should_panic(expected = "sp_map_new: null desc")]
+fn map_new_checked_rejects_null_desc() {
+    // SAFETY: verifying defensive null panic in `map_new_checked`.
+    unsafe {
+        let _ = map_new_checked(ptr::null(), &raw const INT_DESC, 0);
+    }
+}
+
+#[test]
+#[should_panic(expected = "sp_map_ensure_unique: null slot")]
+fn map_ensure_unique_checked_rejects_null_slot() {
+    // SAFETY: verifying defensive null panic in `map_ensure_unique_checked`.
+    unsafe {
+        map_ensure_unique_checked(ptr::null_mut());
+    }
+}
+
+#[test]
+#[should_panic(expected = "sp_map_ensure_unique: null map")]
+fn map_ensure_unique_checked_rejects_null_map() {
+    let mut null_map: *mut SpMapHeader = ptr::null_mut();
+    // SAFETY: verifying defensive null panic in `map_ensure_unique_checked`.
+    unsafe {
+        map_ensure_unique_checked(&raw mut null_map);
+    }
+}
+
+#[test]
+#[should_panic(expected = "sp_map_get_checked: null map")]
+fn require_map_ref_rejects_null_pointer() {
+    // SAFETY: verifying defensive null panic in `require_map_ref`.
+    unsafe {
+        let _ = require_map_ref(ptr::null(), "sp_map_get_checked");
+    }
+}

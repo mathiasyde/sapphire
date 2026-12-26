@@ -94,6 +94,54 @@ pub fn dangling_aligned(align: usize) -> *mut u8 {
     ptr::without_provenance_mut(align.max(1))
 }
 
+/// Properly aligned heap staging slot for dynamically typed FFI elements.
+///
+/// Using `Vec<u8>` only guarantees 1-byte alignment, which triggers alignment
+/// UB when compiler-generated `retain_fn` / `release_fn` / `copy_fn` thunks
+/// perform aligned loads/stores on `i64`, pointers, or over-aligned structs.
+pub(crate) struct AlignedStagingBuf {
+    ptr: *mut u8,
+    layout: Option<std::alloc::Layout>,
+}
+
+impl AlignedStagingBuf {
+    #[must_use]
+    pub(crate) fn new(size: usize, align: usize) -> Self {
+        let effective_align = align.max(1);
+        if size == 0 {
+            return Self {
+                ptr: dangling_aligned(effective_align),
+                layout: None,
+            };
+        }
+        let layout = std::alloc::Layout::from_size_align(size, effective_align)
+            .unwrap_or_else(|_| panic_with_str("Staging buffer layout overflow"));
+        // SAFETY: `size > 0` and `effective_align` is a valid non-zero power of two.
+        let ptr = unsafe { std::alloc::alloc(layout) };
+        if ptr.is_null() {
+            std::alloc::handle_alloc_error(layout);
+        }
+        Self {
+            ptr,
+            layout: Some(layout),
+        }
+    }
+
+    #[must_use]
+    pub(crate) const fn as_mut_ptr(&self) -> *mut u8 {
+        self.ptr
+    }
+}
+
+impl Drop for AlignedStagingBuf {
+    fn drop(&mut self) {
+        if let Some(layout) = self.layout {
+            // SAFETY: `self.ptr` was allocated with `layout` in `AlignedStagingBuf::new`.
+            unsafe { std::alloc::dealloc(self.ptr, layout) };
+        }
+    }
+}
+
 static PROCESS_HASH_STATE: OnceLock<RandomState> = OnceLock::new();
 
 /// Computes a per-process randomly seeded 64-bit SipHash-1-3 hash over `bytes`.
@@ -330,6 +378,18 @@ pub unsafe extern "C" fn sp_td_float_eq(lhs: *const u8, rhs: *const u8) -> bool 
     a == b
 }
 
+pub(crate) fn float_hash_or_err(val: f64) -> Result<u64, &'static str> {
+    if val.is_nan() {
+        return Err("Map key cannot be NaN");
+    }
+    let bits = if val == 0.0 {
+        0.0_f64.to_bits()
+    } else {
+        val.to_bits()
+    };
+    Ok(fnv1a_hash(&bits.to_ne_bytes()))
+}
+
 /// `SpTypeDesc` hash callback for `float` (`f64`), normalizing `-0.0` to `+0.0`.
 ///
 /// # Safety
@@ -338,15 +398,7 @@ pub unsafe extern "C" fn sp_td_float_eq(lhs: *const u8, rhs: *const u8) -> bool 
 pub unsafe extern "C" fn sp_td_float_hash(elem: *const u8) -> u64 {
     // SAFETY: pointer refers to an `f64` value.
     let val = unsafe { ptr::read_unaligned(elem.cast::<f64>()) };
-    if val.is_nan() {
-        panic_with_str("Map key cannot be NaN");
-    }
-    let bits = if val == 0.0 {
-        0.0_f64.to_bits()
-    } else {
-        val.to_bits()
-    };
-    fnv1a_hash(&bits.to_ne_bytes())
+    float_hash_or_err(val).unwrap_or_else(|msg| panic_with_str(msg))
 }
 
 /// `SpTypeDesc` compare callback for `float` (`f64`) with canonical `NaN`-last order.
@@ -596,3 +648,7 @@ pub unsafe extern "C" fn sp_td_map_fmt(elem: *const u8) -> *mut SpStringHeader {
     let handle = unsafe { ptr::read_unaligned(elem.cast::<*const SpMapHeader>()) };
     unsafe { sp_map_format(handle) }
 }
+
+#[cfg(test)]
+#[path = "type_desc_test.rs"]
+mod tests;

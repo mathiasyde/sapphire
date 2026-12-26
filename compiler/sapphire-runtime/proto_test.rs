@@ -162,6 +162,29 @@ fn proto_supports_more_than_64_fields_shadowing_and_drop() {
     }
 }
 
+static PLAIN_FIELD_TD: SpTypeDesc = SpTypeDesc {
+    elem_size: 8,
+    elem_align: 8,
+    retain_fn: None,
+    release_fn: None,
+    eq_fn: None,
+    hash_fn: None,
+    cmp_fn: None,
+    fmt_repr_fn: Some(sp_td_int_fmt),
+    fmt_str_fn: Some(sp_td_int_fmt),
+};
+
+static DTOR_TWO_FIELDS: [SpProtoFieldDesc; 2] = [
+    SpProtoFieldDesc {
+        offset: 0,
+        type_desc: &raw const PLAIN_FIELD_TD,
+    },
+    SpProtoFieldDesc {
+        offset: 8,
+        type_desc: &raw const PLAIN_FIELD_TD,
+    },
+];
+
 #[test]
 fn proto_td_eq_fmt_and_user_dtor_behave_correctly() {
     use crate::array::{sp_array_eq, sp_array_format, sp_array_from_raw, sp_array_release};
@@ -177,7 +200,7 @@ fn proto_td_eq_fmt_and_user_dtor_behave_correctly() {
         payload_size: 16,
         payload_align: 8,
         field_count: 2,
-        fields: TWO_FIELDS.as_ptr(),
+        fields: DTOR_TWO_FIELDS.as_ptr(),
         has_any_drop: true,
         user_dtor: Some(custom_dtor),
     };

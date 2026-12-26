@@ -6,19 +6,50 @@ use super::*;
 use crate::string::{sp_string_as_str, sp_string_release};
 use crate::type_desc::sp_td_int_fmt;
 
-static REF_DROPS: AtomicI64 = AtomicI64::new(0);
+static UNIQUE_REF_DROPS: AtomicI64 = AtomicI64::new(0);
+static SHARED_REF_DROPS: AtomicI64 = AtomicI64::new(0);
 
-unsafe extern "C" fn track_i64_drop(ptr: *mut u8) {
+unsafe extern "C" fn track_unique_i64_drop(ptr: *mut u8) {
     // SAFETY: test passes an initialized `i64` payload.
     let val = unsafe { ptr.cast::<i64>().read_unaligned() };
-    REF_DROPS.fetch_add(val, Ordering::SeqCst);
+    UNIQUE_REF_DROPS.fetch_add(val, Ordering::SeqCst);
 }
 
-static TRACKED_I64_DESC: SpTypeDesc = SpTypeDesc {
+unsafe extern "C" fn track_shared_i64_drop(ptr: *mut u8) {
+    // SAFETY: test passes an initialized `i64` payload.
+    let val = unsafe { ptr.cast::<i64>().read_unaligned() };
+    SHARED_REF_DROPS.fetch_add(val, Ordering::SeqCst);
+}
+
+static UNIQUE_I64_DESC: SpTypeDesc = SpTypeDesc {
     elem_size: 8,
     elem_align: 8,
     retain_fn: None,
-    release_fn: Some(track_i64_drop),
+    release_fn: Some(track_unique_i64_drop),
+    eq_fn: None,
+    hash_fn: None,
+    cmp_fn: None,
+    fmt_repr_fn: Some(sp_td_int_fmt),
+    fmt_str_fn: Some(sp_td_int_fmt),
+};
+
+static SHARED_I64_DESC: SpTypeDesc = SpTypeDesc {
+    elem_size: 8,
+    elem_align: 8,
+    retain_fn: None,
+    release_fn: Some(track_shared_i64_drop),
+    eq_fn: None,
+    hash_fn: None,
+    cmp_fn: None,
+    fmt_repr_fn: Some(sp_td_int_fmt),
+    fmt_str_fn: Some(sp_td_int_fmt),
+};
+
+static PLAIN_I64_DESC: SpTypeDesc = SpTypeDesc {
+    elem_size: 8,
+    elem_align: 8,
+    retain_fn: None,
+    release_fn: None,
     eq_fn: None,
     hash_fn: None,
     cmp_fn: None,
@@ -28,11 +59,11 @@ static TRACKED_I64_DESC: SpTypeDesc = SpTypeDesc {
 
 #[test]
 fn unique_ref_init_copy_format_and_drop() {
-    REF_DROPS.store(0, Ordering::SeqCst);
+    UNIQUE_REF_DROPS.store(0, Ordering::SeqCst);
     let val: i64 = 21;
-    // SAFETY: `val` matches `TRACKED_I64_DESC`.
+    // SAFETY: `val` matches `UNIQUE_I64_DESC`.
     unsafe {
-        let r1 = sp_ref_init(&raw const TRACKED_I64_DESC, (&raw const val).cast::<u8>());
+        let r1 = sp_ref_init(&raw const UNIQUE_I64_DESC, (&raw const val).cast::<u8>());
         let r2 = sp_ref_copy(r1);
         sp_ref_data(r2).cast::<i64>().write_unaligned(55);
         assert_eq!(sp_ref_data(r1).cast::<i64>().read_unaligned(), 21);
@@ -43,22 +74,22 @@ fn unique_ref_init_copy_format_and_drop() {
         sp_string_release(fmt);
 
         sp_ref_drop(r1);
-        assert_eq!(REF_DROPS.load(Ordering::SeqCst), 21);
+        assert_eq!(UNIQUE_REF_DROPS.load(Ordering::SeqCst), 21);
         sp_ref_drop(r2);
-        assert_eq!(REF_DROPS.load(Ordering::SeqCst), 76);
+        assert_eq!(UNIQUE_REF_DROPS.load(Ordering::SeqCst), 76);
     }
 }
 
 #[test]
 fn shared_and_weak_ref_lifecycle_promotion_and_expiry() {
-    REF_DROPS.store(0, Ordering::SeqCst);
+    SHARED_REF_DROPS.store(0, Ordering::SeqCst);
     let val: i64 = 42;
-    // SAFETY: `val` matches `TRACKED_I64_DESC`.
+    // SAFETY: `val` matches `SHARED_I64_DESC`.
     unsafe {
-        let unique = sp_ref_init(&raw const TRACKED_I64_DESC, (&raw const val).cast::<u8>());
+        let unique = sp_ref_init(&raw const SHARED_I64_DESC, (&raw const val).cast::<u8>());
         let s1 = sp_shared_from_ref(unique);
         // Promoting `Ref` -> `SharedRef` must NOT run payload destructor.
-        assert_eq!(REF_DROPS.load(Ordering::SeqCst), 0);
+        assert_eq!(SHARED_REF_DROPS.load(Ordering::SeqCst), 0);
         assert_eq!(sp_shared_data(s1).cast::<i64>().read_unaligned(), 42);
 
         let Some(s2_nn) = ptr::NonNull::new(sp_shared_retain(s1)) else {
@@ -71,7 +102,7 @@ fn shared_and_weak_ref_lifecycle_promotion_and_expiry() {
         sp_shared_release(up);
 
         sp_shared_release(s1);
-        assert_eq!(REF_DROPS.load(Ordering::SeqCst), 0);
+        assert_eq!(SHARED_REF_DROPS.load(Ordering::SeqCst), 0);
 
         let fmt = sp_shared_format(s2);
         assert_eq!(sp_string_as_str(fmt), "42");
@@ -80,7 +111,7 @@ fn shared_and_weak_ref_lifecycle_promotion_and_expiry() {
         // Dropping final strong ref runs payload destructor immediately even
         // while `w1` keeps the control block alive.
         sp_shared_release(s2);
-        assert_eq!(REF_DROPS.load(Ordering::SeqCst), 42);
+        assert_eq!(SHARED_REF_DROPS.load(Ordering::SeqCst), 42);
         assert!(sp_weak_upgrade(w1).is_null());
 
         let wfmt = sp_weak_format(w1);
@@ -114,7 +145,7 @@ fn shared_format_rejects_expired_control_block() {
     // SAFETY: `weak` keeps the control block allocated while `strong == 0`;
     // leak is avoided via an RAII guard on unwind.
     unsafe {
-        let shared = sp_shared_init(&raw const TRACKED_I64_DESC, (&raw const val).cast::<u8>());
+        let shared = sp_shared_init(&raw const PLAIN_I64_DESC, (&raw const val).cast::<u8>());
         let weak = sp_shared_downgrade(shared);
         let _guard = WeakGuard(weak);
         sp_shared_release(shared);
@@ -153,7 +184,7 @@ fn ref_deep_copy_invokes_custom_copy_thunk() {
     let init_val: i64 = 41;
     // SAFETY: valid descriptor and initialized `i64` payload.
     unsafe {
-        let orig = sp_ref_init(&raw const TRACKED_I64_DESC, (&raw const init_val).cast());
+        let orig = sp_ref_init(&raw const PLAIN_I64_DESC, (&raw const init_val).cast());
         let cloned = sp_ref_deep_copy(orig, Some(add_one_copy));
         assert_eq!(sp_ref_data(cloned).cast::<i64>().read(), 42);
         let shallow = sp_ref_deep_copy(orig, None);
@@ -223,7 +254,7 @@ fn smart_refs_stored_in_arrays_run_td_retain_release_and_fmt_cleanly() {
     // SAFETY: array descriptors match the smart-ref element handles pushed into each array.
     unsafe {
         let mut ref_arr = sp_array_new(&raw const REF_ELEM_DESC, 1);
-        let r1 = sp_ref_init(&raw const TRACKED_I64_DESC, (&raw const v1).cast());
+        let r1 = sp_ref_init(&raw const PLAIN_I64_DESC, (&raw const v1).cast());
         sp_array_push(&raw mut ref_arr, (&raw const r1).cast(), ptr::null_mut());
         let fmt_r = sp_array_format(ref_arr);
         assert_eq!(sp_string_as_str(fmt_r), "[11]");
@@ -231,8 +262,8 @@ fn smart_refs_stored_in_arrays_run_td_retain_release_and_fmt_cleanly() {
         sp_array_release(ref_arr);
 
         let mut shared_arr = sp_array_new(&raw const SHARED_ELEM_DESC, 1);
-        let s1 = sp_shared_init(&raw const TRACKED_I64_DESC, (&raw const v1).cast());
-        let s2 = sp_shared_init(&raw const TRACKED_I64_DESC, (&raw const v2).cast());
+        let s1 = sp_shared_init(&raw const PLAIN_I64_DESC, (&raw const v1).cast());
+        let s2 = sp_shared_init(&raw const PLAIN_I64_DESC, (&raw const v2).cast());
         sp_array_push(&raw mut shared_arr, (&raw const s1).cast(), ptr::null_mut());
         let mut shared_cow = sp_array_retain(shared_arr);
         sp_array_push(&raw mut shared_cow, (&raw const s2).cast(), ptr::null_mut());

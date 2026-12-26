@@ -154,9 +154,10 @@ current Stage 1 limits keeps future work focused on real risks:
 * **Cross-OS ABI matrix beyond Linux LP64:** [layout.rs](../compiler/sapphire-llvm/layout.rs)
   exposes `TargetDataLayout` (defaulting to LP64, with 32-bit `wasm32`
   support), `sapphire-runtime` locks C-ABI header layouts with `offset_of!`
-  unit tests, and CI validates both Linux `x86_64` and Linux `arm64`
-  (`ubuntu-24.04-arm`). Supporting Windows x64 (LLP64) and macOS release
-  binaries still requires OS-specific linker/ABI testing in CI.
+  unit tests, CI validates both Linux `x86_64` and Linux `arm64`
+  (`ubuntu-24.04-arm`), and the release workflow builds and smoke-tests prebuilt
+  `macos-arm64` toolchains. Supporting Windows x64 (LLP64) and broader per-PR
+  macOS CI coverage still requires OS-specific linker/ABI testing in CI.
 * **Scoped MSan and formal LLVM UB checks:** Scoped MemorySanitizer tests
   ([native_msan_test.py](../testing/e2e/native_msan_test.py)) cover
   runtime-free optionals, padded structs, tagged trait unions, coroutines, and

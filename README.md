@@ -133,11 +133,12 @@ func main() {
 
 ## Native LLVM showcase
 
-Sapphire ships with a zero-dependency, multi-module [3D software ray
-tracer](samples/ray_tracer/README.md) using unboxed stack structs, closed-world
-`[Hittable]` and `[Material]` tagged-union traits, and deterministic RAII—
-producing byte-for-byte identical PPM images across Python, Lua 5.1, LuaJIT,
-and Native LLVM (`-t native --release`):
+Sapphire ships with a zero-dependency, multi-module
+[3D software ray tracer](https://github.com/zziccardi/sapphire/blob/main/samples/ray_tracer/README.md)
+using unboxed stack structs, closed-world `[Hittable]` and `[Material]`
+tagged-union traits, and deterministic RAII—producing byte-for-byte identical
+PPM images across Python, Lua 5.1, LuaJIT, and Native LLVM
+(`-t native --release`):
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/zziccardi/sapphire/main/samples/ray_tracer/showcase.png" alt="Sapphire native software ray tracer render (800x450 @ 24 spp)" width="680" />
@@ -146,8 +147,9 @@ and Native LLVM (`-t native --release`):
 At `160x90 @ 4 spp`, Native `-O2` renders in **87.75 ms**—**21.2x faster than
 LuaJIT 2.1** and **105.5x faster than CPython 3.12**—and traces the full
 `800x450 @ 24 spp` scene above (28.6M rays) at **2.36 Mrays/s**. See
-[samples/ray_tracer/README.md](samples/ray_tracer/README.md) and
-[measured backend performance](docs/compiler.md#measured-backend-performance)
+[samples/ray_tracer/README.md](https://github.com/zziccardi/sapphire/blob/main/samples/ray_tracer/README.md)
+and
+[measured backend performance](https://sapphire-lang.org/docs/compiler/#measured-backend-performance)
 for full benchmark tables.
 
 ## Key features of Sapphire
@@ -324,9 +326,10 @@ sapphire lsp
   `sapphire-mir-passes`, `sapphire-llvm`, `sapphire-native`, and the
   Miri-tested `sapphire-runtime` C-ABI staticlib).
 * `docs/`: Language specification, design docs (including
-  [compiler architecture](docs/compiler.md),
-  [native compiler verification](docs/native_compiler.md), and
-  [MIR design](docs/mir_design.md)), language comparisons, roadmap, and guides.
+  [compiler architecture](https://sapphire-lang.org/docs/compiler/),
+  [native compiler verification](https://sapphire-lang.org/docs/native-compiler/),
+  and [MIR design](https://sapphire-lang.org/docs/mir-design/)), language
+  comparisons, roadmap, and guides.
 * `grammar/`: ANTLR4 grammar specification.
 * `samples/`: Example Sapphire programs demonstrating core language features.
 * `sapphire/`: Python frontend, transpilers, standard library, and tooling:

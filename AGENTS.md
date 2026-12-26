@@ -9,9 +9,9 @@ This document is the primary operating guide for AI coding agents working in the
 2. Rapid prototyping ergonomics (opt-in prototypal state delegation, live hot-reloading).
 3. Modern expressiveness (Swift-style optionals and `guard` clauses, Python-style f-strings and initializers).
 
-* **Transpiler Toolchain**: Compiles `.sp` files to **Python** (default) or **Lua 5.1** (e.g. Love2D), with an experimental **LLVM IR** generator.
-* **Tooling**: Built-in test runner (`sapphire test`), LSP server (`sapphire/lsp`), and VS Code extension (`tools/vscode-extension`).
-* **Roadmap**: A native Rust/LLVM compiler is planned once the language specification stabilizes.
+* **Compiler Toolchain**: Compiles `.sp` files to **Python** (default), **Lua 5.1 / LuaJIT** (e.g. Love2D), and standalone **native executables / LLVM 18 IR** (`-t native`, `-t llvm`) via the Stage 1 Rust/LLVM backend (`compiler/`).
+* **Tooling**: Built-in test runner (`sapphire test` across Python, Lua, and Native), LSP server (`sapphire/lsp`), and VS Code extension (`tools/vscode-extension`).
+* **Roadmap**: Stage 2 ports the parser, semantic analyzer, and MIR lowerer to Rust (`compiler/`) while expanding multi-platform native ABI, DWARF debugging, and isolate concurrency (see [`docs/roadmap.md`](docs/roadmap.md)).
 
 ## 2. Core Philosophy & Language Non-Negotiables
 
@@ -21,7 +21,7 @@ When authoring Sapphire code or extending the compiler, always uphold these inva
 * **No struct up-casting**: `Child as Parent` is prohibited to prevent object slicing.
 * **Scope-bound exclusivity**: Non-primitives pass by constant reference by default; mutable parameters require `var`. Call-site aliasing checks and scoped local borrows prevent data corruption without lifetime annotations.
 * **Deterministic resource management**: Structs support LIFO RAII via `__del__()` (making them move-only, with RVO). Dynamic prototypes (`proto` / `clone`) reside in lexically scoped `Arena`s with escape checking and copy-on-write on nested reference mutations.
-* **No throwable exceptions**: No `try`/`catch`/`throw` in user code; use optionals (`T?`), multiple return values, `guard`, and `match`. Unrecoverable runtime invariant violations and invalid inputs to non-optional stdlib functions (`math.ceil`/`floor` on `NaN`/`Inf`, `os.set_env` invalid keys, `time.sleep` non-finite durations) intentionally panic / fail-fast across both backends, aligned with the planned native Rust/LLVM compiler.
+* **No throwable exceptions**: No `try`/`catch`/`throw` in user code; use optionals (`T?`), multiple return values, `guard`, and `match`. Unrecoverable runtime invariant violations and invalid inputs to non-optional stdlib functions (`math.ceil`/`floor` on `NaN`/`Inf`, `os.set_env` invalid keys, `time.sleep` non-finite durations) intentionally panic / fail-fast across Python, Lua, and Native LLVM backends.
 * **Idiomatic Sapphire & minimal annotations**: Avoid copying Rust naming or patterns (such as `_mut` suffixes) for their own sake—prefer Sapphire's own conventions (`var` bindings, `in_place = true` named arguments, zero lifetime syntax). Avoid introducing new `@` annotations unless an annotation-free default or reusing an existing annotation (such as `@extern`) is not cleaner. Before proposing stricter ownership or exclusivity checks, audit existing `.sp` codebases (`sapphire/`, `samples/`, `testing/`) and verify native LLVM AOT safety invariants.
 * **Formatting & module rules**: Max 80 chars per line, 2-space indent, explicit semicolons (`;`) on all statements (except `export { ... }` manifest blocks, which belong near the top of the file right after grouped imports), no redundant module aliases, avoid single-character identifiers (except obvious index loop variables like `i`/`j` or `x`/`y` on position structs when `col`/`row` are not clearer), short focused functions, descriptive comments on types/traits/functions (plus "why" comments on nontrivial logic), and no executable procedural statements at module scope.
 

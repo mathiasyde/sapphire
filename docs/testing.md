@@ -243,8 +243,10 @@ sapphire test testing/e2e/ samples/sample_test.sp
 # Filter tests by substring matching test name
 sapphire test --filter user_retrieval
 
-# Select target backend (`python`, `lua`, `lua5.1`, `love2d`, `love`)
+# Select target backend (`python`, `lua`, `lua5.1`, `love2d`, `love`, `native`)
 sapphire test -t lua
+sapphire test -t native
+sapphire test -t native --release
 
 # Disable Lua source maps and runtime demangler
 sapphire test -t lua --no-sourcemap
@@ -273,6 +275,7 @@ Test Result: 2 passed, 1 failed in 0.03s
 ### 7.3 Native E2E parity suite
 
 Compiler and standard-library runtime tests live in `testing/e2e/*_test.sp`
-and are registered in `testing/e2e/_expectations.py`. Running `sapphire test`
-and `sapphire test -t lua` executes the entire suite natively on both Python
-and Lua 5.1 to verify end-to-end behavioral parity across backends.
+and are registered in `testing/e2e/_expectations.py`. Running `sapphire test`,
+`sapphire test -t lua`, and `sapphire test -t native [--release]` executes the
+entire suite across Python, Lua 5.1, and Native LLVM AOT to verify end-to-end
+behavioral parity across backends.

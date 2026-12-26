@@ -8,6 +8,79 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-26
+
+See [docs/releases/v0.2.0.md](docs/releases/v0.2.0.md) for full release notes.
+
+### Added
+
+* **Stage 1 Rust/LLVM 18 native AOT backend (`-t native`, `-t llvm`)**:
+  * Versioned Sapphire MIR (`sapphire/mir/`, `compiler/sapphire-mir`) with dual
+    Python/Rust verifiers, canonical printer round-trips, and
+    `sapphire dump-mir [--json]`.
+  * `#![forbid(unsafe_code)]` Rust MIR passes (`drop_elaboration`,
+    `trait_lowering`, `coroutine_transform`, `mir_simplify`), textual LLVM 18 IR
+    emitter (`sapphire-llvm`), and `sapphire-native` CLI linking via `clang`
+    (`-O0` default, `-O2` with `--release`).
+  * Miri-verified C-ABI runtime static library (`libsapphire_runtime.a`) backing
+    `SpString`, CoW `SpArray`/`SpMap`, closures, `Ref<T>`/`SharedRef<T>`/
+    `WeakRef<T>`, bump-allocated `SpArena` + CoW `SpProto`, fail-fast panics,
+    and cross-backend `std.*` (`math`, `fs`, `os`, `time`, `utf8`, `testing`).
+  * Unified CLI integration (`sapphire run/build -t native [--release]`,
+    `sapphire build -t llvm`, `sapphire test -t native [--release]`, and
+    native `--dev` watch/rebuild) plus prebuilt release toolchains for
+    `linux-x86_64` and `macos-arm64`.
+* **3D software ray tracer showcase (`samples/ray_tracer/`)**: Zero-dependency
+  5-module ray tracer exercising unboxed structs, closed-world `[Hittable]`/
+  `[Material]` traits, and RAII with byte-for-byte identical PPM output across
+  Python, Lua 5.1, LuaJIT, and Native `-O2` (21.2x faster than LuaJIT at
+  `160x90 @ 4 spp`).
+* **Verification, coverage, and release hardening**: Direct LLVM IR
+  verification (`sapphire-native verify-ir` / `SAPPHIRE_VERIFY_LLVM_IR=1`),
+  `-O2` IR optimization regression checks, `TargetDataLayout` + `offset_of!`
+  C-ABI layout locks, Linux ARM64 CI/release verification, blocking Miri and
+  ASan+UBSan+MSan gates, 19-feature-family differential fuzzer (+ 200-case
+  nightly workflow), E2E-merged Rust coverage floors (`>=83%` workspace /
+  `>=90%` runtime), SHA-pinned GitHub Actions, SHA-256 ANTLR verification,
+  SRI-pinned web playground assets, and `workflow_dispatch` `dry_run` release
+  rehearsals.
+
+### Changed
+
+* **`float` map keys disallowed**: Static type checking and generics now
+  enforce `String | int | enum` map keys across all backends to avoid IEEE-754
+  `NaN`/`-0.0` hash/equality inconsistencies.
+* **Static module-global vs. `var` parameter exclusivity**: Passing a
+  module-level `var` global to a function that reads or mutates the same global
+  is now rejected statically across all backends.
+* **Legacy `sapphire-lang[llvm]` PyPI extra removed**: Dropped the optional
+  `llvmlite` extra from `pyproject.toml` now that the Rust/LLVM 18 backend
+  ships via `-t native` and `-t llvm`.
+
+### Fixed
+
+* **Deterministic container-element RAII teardown**: Owned collections holding
+  RAII structs now invoke element `__del__` destructors deterministically on
+  scope exit, reassignment, `clear()`, and element replacement across Python,
+  Lua, and Native.
+* **Structural value equality on plain structs and traits**: Value structs,
+  optionals, nested containers, IEEE-754 `NaN`, and closed-world trait unions
+  now compare structurally across all three backends instead of falling back to
+  host object identity.
+* **Explicit `copy` on optional RAII/custom-copy and `Ref<T>` values**: Fixed
+  Python and Lua transpilers to preserve deep `copy` semantics for optional
+  RAII/custom-copy structs and `Ref<T>` values, matching Native parity.
+* **Cross-backend `std.testing` & Lua range parity**: Native `expect_*`
+  assertions now accumulate failures per test case like Python and Lua, and Lua
+  `range(..., step = 0)` now panics consistently with Python and Native.
+* **7-phase audit remediation & MIR/runtime hardening**: Hardened
+  `sapphire-native` CLI/header sanitization, fixed runtime overflow/UTF-8/map
+  deep-copy alignment/re-entrancy/sort-by RAII edge cases, hoisted non-entry
+  allocas and removed unsound `noalias` attributes in `sapphire-llvm`, fixed
+  MIR pass edge cases and added verifier/printer DoS guards, and fixed
+  `lib.love2d` MIR validation (`@extern` deduplication, static `TraitMethod`
+  arity, optional empty literals).
+
 ## [0.1.1] - 2026-12-17
 
 See [docs/releases/v0.1.1.md](docs/releases/v0.1.1.md) for full release notes.

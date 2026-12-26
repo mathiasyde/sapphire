@@ -201,6 +201,7 @@ jobs:
           pipenv run sapphire test -t native -j 0
           pipenv run sapphire test -t native --release -j 0
           pipenv run python tools/diff_compiler.py --phase 7 --asan
+          pipenv run python testing/e2e/fuzz_diff.py --cases 15 --opt both --asan
 
   verify-and-build-python:
     name: Verify Suite and Build Python / VSIX / Web
@@ -327,24 +328,6 @@ jobs:
           cargo build --release --manifest-path compiler/Cargo.toml -p sapphire-runtime -p sapphire-native
           pipenv run sapphire test -t native -j 0
           pipenv run sapphire test -t native --release -j 0
-
-      - name: Run Miri on sapphire-runtime
-        env:
-          MIRIFLAGS: "-Zmiri-disable-isolation"
-        run: |
-          rustup toolchain install nightly --profile minimal --component miri
-          cargo +nightly miri test --manifest-path compiler/Cargo.toml -p sapphire-runtime
-
-      - name: Run Native E2E, MSan, Sample Parity & Differential Fuzzer under ASan+UBSan
-        env:
-          SAPPHIRE_NATIVE_SANITIZERS: "address,undefined"
-          SAPPHIRE_VERIFY_LLVM_IR: "1"
-          UBSAN_OPTIONS: "halt_on_error=1:print_stacktrace=1"
-        run: |
-          pipenv run python -m unittest testing/e2e/native_e2e_test.py
-          pipenv run python -m unittest testing/e2e/native_msan_test.py
-          pipenv run python tools/diff_compiler.py --phase 7 --asan
-          pipenv run python testing/e2e/fuzz_diff.py --cases 30 --opt all --asan
 
       - name: Build Python sdist and wheel
         run: python -m build

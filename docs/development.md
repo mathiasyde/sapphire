@@ -244,6 +244,15 @@ built-in `debug.sethook`, no external tools required):
 pipenv run coverage-lua
 ```
 
+To measure Rust compiler line coverage across `compiler/sapphire-*` (excluding
+`*_test.rs`) and check PR diff coverage (`>=90%` on added/modified Rust lines;
+requires `rustup component add llvm-tools-preview` and `cargo-llvm-cov`):
+
+```bash
+pipenv run coverage-rust
+pipenv run coverage-rust-diff
+```
+
 Note that Python coverage requires each source directory to include an
 `__init__.py` file.
 

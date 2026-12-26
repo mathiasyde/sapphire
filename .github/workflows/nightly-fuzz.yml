@@ -84,6 +84,12 @@ jobs:
         run: |
           CASES="${INPUT_CASES:-200}"
           SEED="${INPUT_SEED:-$(date -u +%Y%m%d)}"
+          case "$CASES" in
+            ''|*[!0-9]*) echo "Invalid cases value: $CASES" >&2; exit 2 ;;
+          esac
+          case "$SEED" in
+            ''|*[!0-9]*) echo "Invalid seed value: $SEED" >&2; exit 2 ;;
+          esac
           echo "Running differential fuzzer: cases=${CASES} seed=${SEED}"
           pipenv run python testing/e2e/fuzz_diff.py --cases "${CASES}" --seed "${SEED}" --opt all --asan
 

@@ -37,6 +37,7 @@ name = "sapphire-llvm"
 version = "0.2.0"
 dependencies = [
  "sapphire-mir",
+ "sapphire-runtime",
 ]
 
 [[package]]

@@ -69,7 +69,9 @@ fn proto_and_ref_header_layouts_match_llvm_assumptions() {
     );
 
     // Opaque runtime headers stay naturally 8-byte aligned across x86_64 and ARM64.
+    assert_eq!(size_of::<SpProtoHeader>(), 48);
     assert_eq!(align_of::<SpProtoHeader>(), 8);
+    assert_eq!(size_of::<SpArrayHeader>(), 40);
     assert_eq!(align_of::<SpArrayHeader>(), 8);
     assert_eq!(size_of::<SpRefHeader>(), 8);
     assert_eq!(size_of::<SpSharedBlock>(), 24);
@@ -80,5 +82,46 @@ fn proto_and_ref_header_layouts_match_llvm_assumptions() {
             offset_of!(SpSharedBlock, desc),
         ],
         [0, 8, 16]
+    );
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn collection_and_closure_headers_preserve_expected_c_abi_layouts() {
+    use crate::array::SpArrayHeader;
+    use crate::closure::SpClosureEnvHeader;
+    use crate::map::SpMapHeader;
+
+    assert_eq!(
+        [
+            offset_of!(SpArrayHeader, refcount),
+            offset_of!(SpArrayHeader, len),
+            offset_of!(SpArrayHeader, cap),
+            offset_of!(SpArrayHeader, data),
+            offset_of!(SpArrayHeader, desc),
+        ],
+        [0, 8, 16, 24, 32]
+    );
+
+    assert_eq!(size_of::<SpMapHeader>(), 112);
+    assert_eq!(align_of::<SpMapHeader>(), 8);
+    assert_eq!(
+        [
+            offset_of!(SpMapHeader, live_len),
+            offset_of!(SpMapHeader, entries_used),
+            offset_of!(SpMapHeader, key_desc),
+            offset_of!(SpMapHeader, val_desc),
+        ],
+        [8, 16, 72, 80]
+    );
+
+    assert_eq!(size_of::<SpClosureEnvHeader>(), 16);
+    assert_eq!(align_of::<SpClosureEnvHeader>(), 8);
+    assert_eq!(
+        [
+            offset_of!(SpClosureEnvHeader, refcount),
+            offset_of!(SpClosureEnvHeader, desc),
+        ],
+        [0, 8]
     );
 }

@@ -30,3 +30,7 @@ mod verify_test_util;
 #[cfg(test)]
 #[path = "lib_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "abi_layout_test.rs"]
+mod abi_layout_tests;

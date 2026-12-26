@@ -11,6 +11,12 @@ use crate::emitter::{func_symbol, llvm_ssa_type};
 use crate::error::LlvmCodegenError;
 use crate::layout::compute_type_layout;
 
+// LLVM layout constants for fat closure values `{ fn_ptr, env_ptr }`, pinned
+// against `sapphire_runtime::closure::SpClosureValue` in `abi_layout_test.rs`.
+pub(crate) const CLOSURE_VALUE_LLVM_TYPE: &str = "{ ptr, ptr }";
+pub(crate) const CLOSURE_FIELD_FN: u32 = 0;
+pub(crate) const CLOSURE_FIELD_ENV: u32 = 1;
+
 impl FunctionCodegen<'_> {
     /// Emits `Rvalue::MakeClosure { func_id, env }` into `dest_ptr` (`{ ptr, ptr }`).
     pub(super) fn emit_make_closure(
@@ -58,11 +64,11 @@ impl FunctionCodegen<'_> {
         let fn_slot = self.next_temp("cl_fnp");
         let env_slot = self.next_temp("cl_envp");
         self.emit_line(format_args!(
-            "  {fn_slot} = getelementptr inbounds {{ ptr, ptr }}, ptr {dest_ptr}, i32 0, i32 0"
+            "  {fn_slot} = getelementptr inbounds {CLOSURE_VALUE_LLVM_TYPE}, ptr {dest_ptr}, i32 0, i32 {CLOSURE_FIELD_FN}"
         ));
         self.emit_line(format_args!("  store ptr {fn_symbol}, ptr {fn_slot}"));
         self.emit_line(format_args!(
-            "  {env_slot} = getelementptr inbounds {{ ptr, ptr }}, ptr {dest_ptr}, i32 0, i32 1"
+            "  {env_slot} = getelementptr inbounds {CLOSURE_VALUE_LLVM_TYPE}, ptr {dest_ptr}, i32 0, i32 {CLOSURE_FIELD_ENV}"
         ));
         self.emit_line(format_args!("  store ptr {env_hdr}, ptr {env_slot}"));
         Ok(())
@@ -94,11 +100,11 @@ impl FunctionCodegen<'_> {
         let env_hdr = self.next_temp("ic_hdr");
         let env_data = self.next_temp("ic_data");
         self.emit_line(format_args!(
-            "  {fn_slot} = getelementptr inbounds {{ ptr, ptr }}, ptr {closure_ptr}, i32 0, i32 0"
+            "  {fn_slot} = getelementptr inbounds {CLOSURE_VALUE_LLVM_TYPE}, ptr {closure_ptr}, i32 0, i32 {CLOSURE_FIELD_FN}"
         ));
         self.emit_line(format_args!("  {fn_ptr} = load ptr, ptr {fn_slot}"));
         self.emit_line(format_args!(
-            "  {env_slot} = getelementptr inbounds {{ ptr, ptr }}, ptr {closure_ptr}, i32 0, i32 1"
+            "  {env_slot} = getelementptr inbounds {CLOSURE_VALUE_LLVM_TYPE}, ptr {closure_ptr}, i32 0, i32 {CLOSURE_FIELD_ENV}"
         ));
         self.emit_line(format_args!("  {env_hdr} = load ptr, ptr {env_slot}"));
         self.emit_line(format_args!(

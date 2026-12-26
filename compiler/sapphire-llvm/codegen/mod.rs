@@ -4,7 +4,7 @@
 //! `mem2reg` vs. manual `phi` nodes, opaque `ptr`, `getelementptr`, and SROA).
 
 mod arenas;
-mod closures;
+pub(crate) mod closures;
 mod collections;
 pub(crate) mod drops;
 mod maps;

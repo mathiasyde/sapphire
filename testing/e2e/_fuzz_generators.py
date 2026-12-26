@@ -27,6 +27,60 @@ struct RefBox {
   let tag: String;
 }
 
+struct EmptyUnit {}
+
+impl Evaluator for EmptyUnit {
+  func eval(x: int): int {
+    return x + 1;
+  }
+
+  func tag(): int {
+    return 5;
+  }
+}
+
+var eval_seq: int = 0;
+
+func step_eval(tag: int): int {
+  eval_seq = eval_seq * 7 + tag;
+  return eval_seq;
+}
+
+func combine_order(a: int, b: int, c: int): int {
+  return a * 100 + b * 10 + c;
+}
+
+func make_fallback_token(id: int, weight: int): int {
+  let tok = Token { id = id, weight = weight };
+  return tok.id * 3 + tok.weight;
+}
+
+func nested_raii_loop(limit: int, stop_at: int, weight: int): int {
+  var total = 0;
+  var outer = 0;
+  while outer < limit {
+    let outer_tok = Token { id = outer + 1, weight = weight };
+    var inner = 0;
+    while inner < limit {
+      let inner_tok = Token { id = inner + 10, weight = weight };
+      if inner == 0 {
+        inner = inner + 1;
+        continue;
+      }
+      total = total + outer_tok.id + inner_tok.id;
+      if outer == stop_at && inner == stop_at {
+        return total + outer_tok.weight;
+      }
+      if inner == limit - 1 {
+        break;
+      }
+      inner = inner + 1;
+    }
+    outer = outer + 1;
+  }
+  return total;
+}
+
 proto BaseUnit {
   var hp: int = 10;
   var bonus: int = 2;
@@ -238,6 +292,83 @@ def _gen_coro_enum_opt_block(rng: random.Random, idx: int) -> tuple[str, str]:
   return code, out_var
 
 
+def _gen_self_alias_collections_block(
+  rng: random.Random, idx: int
+) -> tuple[str, str]:
+  """Emits self-referential CoW array/map mutations and shared-copy checks."""
+  out_var = f"res_salias_{idx}"
+  v1 = rng.randint(2, 9)
+  v2 = rng.randint(10, 20)
+  code = (
+    f'  var sa_{idx} = ["a_{v1}", "b_{v2}"];\n'
+    f"  var sb_{idx} = copy sa_{idx};\n"
+    f"  let head_{idx} = sa_{idx}[0];\n"
+    f"  sa_{idx}.push(head_{idx});\n"
+    f"  let tail_{idx} = sa_{idx}[sa_{idx}.size() - 1];\n"
+    f"  sa_{idx}.insert(0, tail_{idx});\n"
+    f'  var sm_{idx}: [String: int] = {{"k": {v1}, "m": {v2}}};\n'
+    f"  var sm2_{idx} = copy sm_{idx};\n"
+    f'  sm_{idx}["k"] = (sm_{idx}.get("k") ?? 0) + (sm2_{idx}.get("m") ?? 0);\n'
+    f'  sm2_{idx}["m"] = (sm2_{idx}.get("m") ?? 0) + 1;\n'
+    f"  let {out_var} = sa_{idx}.size() * 100 + sb_{idx}.size() * 10\n"
+    f"    + sa_{idx}[0].size() + (sm_{idx}.get(\"k\") ?? 0)\n"
+    f'    + (sm2_{idx}.get("k") ?? 0) + (sm2_{idx}.get("m") ?? 0);'
+  )
+  return code, out_var
+
+
+def _gen_eval_order_block(rng: random.Random, idx: int) -> tuple[str, str]:
+  """Emits side-effecting arg order, named arg order, and `??` short-circuit."""
+  out_var = f"res_eval_{idx}"
+  t1, t2, t3 = rng.randint(1, 3), rng.randint(4, 6), rng.randint(2, 5)
+  use_some = rng.random() < 0.5
+  opt_lit = str(rng.randint(10, 30)) if use_some else "none"
+  code = (
+    "  eval_seq = 0;\n"
+    f"  let ord1_{idx} = combine_order(\n"
+    f"    step_eval({t1}), step_eval({t2}), step_eval({t3})\n"
+    "  );\n"
+    f"  let ord2_{idx} = combine_order(\n"
+    f"    c = step_eval({t3}), a = step_eval({t1}), b = step_eval({t2})\n"
+    "  );\n"
+    f"  let maybe_{idx}: int? = {opt_lit};\n"
+    f"  let coal_{idx} = maybe_{idx} ?? make_fallback_token({t1}, {t2});\n"
+    f"  let {out_var} = ord1_{idx} + ord2_{idx} + coal_{idx} + eval_seq;"
+  )
+  return code, out_var
+
+
+def _gen_zst_composites_block(rng: random.Random, idx: int) -> tuple[str, str]:
+  """Emits zero-sized structs in arrays, maps, optionals, and traits."""
+  out_var = f"res_zst_{idx}"
+  x_val = rng.randint(2, 12)
+  opt_init = "EmptyUnit {}" if rng.random() < 0.5 else "none"
+  code = (
+    f"  var za_{idx}: [EmptyUnit] = [EmptyUnit {{}}, EmptyUnit {{}}];\n"
+    f"  var zb_{idx} = copy za_{idx};\n"
+    f"  zb_{idx}.push(EmptyUnit {{}});\n"
+    f"  var zm_{idx}: [int: EmptyUnit] = {{1: EmptyUnit {{}}}};\n"
+    f"  zm_{idx}[2] = EmptyUnit {{}};\n"
+    f"  let zo_{idx}: EmptyUnit? = {opt_init};\n"
+    f"  let ze_{idx}: Evaluator = EmptyUnit {{}};\n"
+    f"  var {out_var} = za_{idx}.size() * 10 + zb_{idx}.size()\n"
+    f"    + zm_{idx}.size() + eval_trait(ze_{idx}, {x_val});\n"
+    f"  if za_{idx} == copy za_{idx} {{ {out_var} += 41; }}\n"
+    f"  if let _ ?= zo_{idx} {{ {out_var} += 43; }}"
+  )
+  return code, out_var
+
+
+def _gen_nested_raii_cf_block(rng: random.Random, idx: int) -> tuple[str, str]:
+  """Emits nested loops with RAII locals across continue/break/early return."""
+  out_var = f"res_rcf_{idx}"
+  limit = rng.randint(3, 4)
+  stop_at = rng.randint(1, limit - 1)
+  weight = rng.randint(2, 5)
+  code = f"  let {out_var} = nested_raii_loop({limit}, {stop_at}, {weight});"
+  return code, out_var
+
+
 EXTENDED_FEATURE_GENERATORS: tuple[
   tuple[str, Callable[[random.Random, int], tuple[str, str]]], ...
 ] = (
@@ -249,4 +380,8 @@ EXTENDED_FEATURE_GENERATORS: tuple[
   ("raii_collections", _gen_raii_collections_block),
   ("non_int_closures", _gen_non_int_closure_block),
   ("coro_enum_opt", _gen_coro_enum_opt_block),
+  ("self_alias_collections", _gen_self_alias_collections_block),
+  ("eval_order_side_effects", _gen_eval_order_block),
+  ("zst_composites", _gen_zst_composites_block),
+  ("nested_raii_control_flow", _gen_nested_raii_cf_block),
 )

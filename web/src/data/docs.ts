@@ -29,7 +29,7 @@ export const DOC_PAGES: DocPageMeta[] = [
     file: 'ownership.md',
     title: 'Ownership, borrowing & arenas',
     group: 'Getting started',
-    summary: 'Progressive guide to mutability, the four ownership tiers, scope-bound exclusivity, deterministic cleanup, and lexical arenas.',
+    summary: 'Progressive guide to mutability, the four ownership tiers, local borrow checking, deterministic cleanup, and lexical arenas.',
   },
   {
     slug: 'host-interop',

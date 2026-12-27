@@ -27,9 +27,13 @@
   identically on both GitHub (which turns punctuation gaps into `--`) and Astro
   (which collapses `-+` to `-`). Always verify with `npm test` in `web/` (or
   check `web/src/data/docs.test.ts`) when editing docs.
-- **Terminology**: Refer to Sapphire's memory-safety model as **scope-bound
-  exclusivity** (sentence case, not title-cased like a proper noun, and not
-  "borrow-checking", which conflates it with Rust), and say
+- **Terminology**: Refer to Sapphire's memory-safety model as a
+  **lifetime-annotation-free borrow checker** (or **local borrow checker** for
+  short, sentence case, not title-cased like a proper noun), with **call-site
+  exclusivity** (or **access exclusivity**) naming the overlapping-access rule
+  inside it. Clearly distinguish Sapphire's **second-class** local borrows (no
+  first-class `&'a T` / `T&` reference types in structs or return values) from
+  Rust's first-class, lifetime-polymorphic borrow checker, and say
   **lifetime-annotation-free** rather than "lifetime-free" (resources still have
   lifetimes; they just do not require explicit annotations).
 - **Release notes (`docs/releases/*.md`)**: Exempt from the 80-character line

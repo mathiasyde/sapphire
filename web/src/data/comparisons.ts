@@ -39,7 +39,7 @@ export const COMPARISON_PAGES: ComparisonPageMeta[] = [
       'Uniform compile-time null safety, explicit immutability, and automatic RAII vs. GC and `IDisposable`.',
     highlights: [
       'Uniform optionals (`T?`) and `guard` clauses instead of split value/reference nullability and `!` bypasses',
-      'Const-reference defaults and scope-bound exclusivity instead of shared mutable class references',
+      'Const-reference defaults and a local borrow checker instead of shared mutable class references',
       'Automatic block-scoped `__del__` cleanup and zero-vtable traits instead of `using` blocks and class hierarchies',
     ],
   },
@@ -55,7 +55,7 @@ export const COMPARISON_PAGES: ComparisonPageMeta[] = [
       'Compile-time null safety, explicit immutability, and block-scoped RAII vs. `nil` pointers and GC.',
     highlights: [
       'Explicit optionals (`T?`) and `guard` clauses instead of `nil` pointers and `if err != nil` boilerplate',
-      'Const-reference defaults and scope-bound exclusivity instead of unchecked mutable pointers and slices',
+      'Const-reference defaults and a local borrow checker instead of unchecked mutable pointers and slices',
       'Block-scoped LIFO cleanup (`__del__`) and exhaustive enum `match` instead of function-scoped `defer` and `iota`',
     ],
   },
@@ -72,7 +72,7 @@ export const COMPARISON_PAGES: ComparisonPageMeta[] = [
     highlights: [
       'Catch missing values at compile time (`T?`, `guard ?=`) instead of runtime `nil` errors',
       'Typed structs, traits, and opt-in `proto`/`clone` templates instead of manual metatables',
-      'Explicit `var` mutability, scope-bound exclusivity, and automatic scope-exit cleanup',
+      'Explicit `var` mutability, a local borrow checker, and automatic scope-exit cleanup',
     ],
   },
   {
@@ -87,7 +87,7 @@ export const COMPARISON_PAGES: ComparisonPageMeta[] = [
       'Python-like readability with compile-time type safety, explicit mutability, and deterministic cleanup.',
     highlights: [
       'Enforced static types and optionals (`T?`) instead of optional type hints and runtime `None` errors',
-      'Explicit `var` parameters and scope-bound exclusivity instead of shared mutable references everywhere',
+      'Explicit `var` parameters and a local borrow checker instead of shared mutable references everywhere',
       'Automatic LIFO `__del__` teardown and explicit fallibility instead of `with` blocks and exceptions',
     ],
   },
@@ -96,13 +96,13 @@ export const COMPARISON_PAGES: ComparisonPageMeta[] = [
     language: 'Rust',
     file: 'rust_comparison.md',
     label: 'Sapphire vs. Rust',
-    seoTitle: 'Sapphire vs. Rust: memory safety without lifetimes',
+    seoTitle: 'Sapphire vs. Rust: memory safety without lifetime annotations',
     description:
-      'Compare the Sapphire programming language with Rust: scope-bound exclusivity without lifetime annotations, lexical arenas, optionals, and trade-offs.',
+      'Compare the Sapphire programming language with Rust: a lifetime-annotation-free local borrow checker, lexical arenas, optionals, and trade-offs.',
     tagline:
-      'Scope-bound exclusivity vs. explicit lifetimes and borrow-checker annotations.',
+      'A second-class, lifetime-annotation-free local borrow checker vs. first-class `\'a` lifetimes.',
     highlights: [
-      'Call-site scope-bound exclusivity checks without lifetime parameters',
+      'Local borrow checking and call-site exclusivity without `\'a` lifetime parameters or first-class reference types',
       'Scoped arenas and `proto`/`clone` for cyclic or dynamic object graphs',
       'Optionals (`T?`) and `guard` clauses for concise, readable error handling',
     ],
@@ -135,7 +135,7 @@ export const COMPARISON_PAGES: ComparisonPageMeta[] = [
       'Sound static types, explicit mutability, and deterministic RAII vs. erased types and JS GC.',
     highlights: [
       'Enforced optionals (`T?`, `none`, `guard ?=`) with no `any`, `!`, or `null`/`undefined` split',
-      'Deep const-ref defaults and scope-bound exclusivity instead of rebinding-only `const` and shallow `readonly`',
+      'Deep const-ref defaults and a local borrow checker instead of rebinding-only `const` and shallow `readonly`',
       'Automatic LIFO `__del__` cleanup, distinct `int`/`float`, and exhaustive `match` without exceptions',
     ],
   },

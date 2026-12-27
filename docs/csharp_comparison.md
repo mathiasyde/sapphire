@@ -30,8 +30,8 @@ different path on several recurring C# trade-offs:
 
 Sapphire replaces classes, universal tracing GC, and throwable exceptions with
 a **stack-first, lifetime-annotation-free** memory model, uniform compile-time
-null safety (`T?` and `guard`), explicit mutability with **scope-bound
-exclusivity**, zero-vtable traits, and deterministic block-scoped RAII.
+null safety (`T?` and `guard`), explicit mutability with a **local borrow
+checker**, zero-vtable traits, and deterministic block-scoped RAII.
 
 ## 2. Detailed language comparison
 
@@ -79,7 +79,7 @@ func active_email(users: [String: User], id: String): String {
 }
 ```
 
-### 2.2 Explicit mutability and scope-bound exclusivity vs. reference types
+### 2.2 Explicit mutability and local borrow checking vs. reference types
 
 In C#, class instances, arrays, and dictionaries pass by mutable reference by
 default. Modifiers such as `readonly struct`, `in`, and `IReadOnlyList<T>` are
@@ -95,11 +95,12 @@ In Sapphire:
 * **Explicit `var` contracts**: Parameters that mutate caller state must be
   marked `var`, and mutating methods must be declared `var func`. Immutable
   `let` bindings cannot be passed to `var` parameters.
-* **Scope-bound exclusivity**: Call-site aliasing checks statically reject
-  conflicting mutable borrows (such as `apply_damage(unit, unit)` or
-  `items.push(items[0])`), and collections are frozen during `for-in` and
+* **Local borrow checking and call-site exclusivity**: Sapphire's
+  lifetime-annotation-free borrow checker statically rejects conflicting
+  mutable borrows (such as `apply_damage(unit, unit)` or
+  `items.push(items[0])`) and freezes collections during `for-in` and
   `.map()`/`.filter()` iteration
-  ([docs/SPEC.md (Scope-Bound Aliasing Rules)](SPEC.md#scope-bound-aliasing-rules-call-site-reference-exclusivity)).
+  ([docs/SPEC.md (Local Borrow Checking and Call-Site Exclusivity)](SPEC.md#local-borrow-checking-and-call-site-exclusivity)).
 
 ```csharp
 // C#: Class parameters pass by mutable reference; aliasing is unchecked
@@ -383,7 +384,7 @@ application platforms and managed runtime breadth:
 | :--- | :--- | :--- |
 | **Null safety** | `Nullable<T>` + opt-in advisory nullable reference types | Uniform compile-time optionals (`T?`), `none`, `guard ?=`, `?.`, `??` |
 | **Mutability** | Mutable references by default; opt-in `readonly` / `in` | Const-ref default, explicit `var` and `var func` |
-| **Aliasing safety** | Unchecked at compile time | Scope-bound exclusivity and iteration freezes |
+| **Aliasing safety** | Unchecked at compile time | Local borrow checker and iteration freezes |
 | **Object model** | `class` (heap, vtables) + `struct` (value, interface boxing) | Flat `struct` delegation, zero-vtable `trait`s, opt-in `proto` |
 | **Memory and cleanup** | Generational tracing GC + `IDisposable` / `using` | Stack-first block-scoped LIFO RAII (`__del__`) and lexical `Arena`s |
 | **Error handling** | Unchecked exceptions (`try`/`catch`/`throw`) or `Try*` + `out` | Optionals (`T?`), multi-returns, `guard`, exhaustive `match` |
@@ -400,5 +401,6 @@ application platforms and managed runtime breadth:
   `async`/`await`, LINQ, and the NuGet ecosystem.
 * **Choose Sapphire** when you want C#-level static typing and expressive syntax
   without GC pauses, `IDisposable`/`using` boilerplate, advisory nullability, or
-  class vtable overhead—backed by uniform compile-time null safety, scope-bound
-  exclusivity, deterministic block-scoped RAII, and opt-in prototypes.
+  class vtable overhead—backed by uniform compile-time null safety, a
+  lifetime-annotation-free local borrow checker, deterministic block-scoped
+  RAII, and opt-in prototypes.

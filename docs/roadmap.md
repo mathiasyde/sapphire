@@ -23,7 +23,7 @@ Everything below is implemented and tested in the repository:
 
 | Area | Current status |
 | :--- | :--- |
-| **Static analyzer** | Full type checker, scope-bound exclusivity checker, interprocedural `self`-field projection, collection iteration freeze, lexical `Arena` and LIFO escape checker, move/RAII drop-flag analysis, finite stack layout checks, monomorphized generics, and static lints. |
+| **Static analyzer** | Full type checker, lifetime-annotation-free local borrow checker (NLL local borrows, call-site exclusivity, interprocedural `self`-field projection, collection iteration freezes, and global reentrancy), lexical `Arena` and LIFO escape checker, move/RAII drop-flag analysis, finite stack layout checks, monomorphized generics, and static lints. |
 | **Python backend** | Production transpiler with slotted structs, deterministic `_sapphire_del` RAII, lazy CoW prototypes, PEP 701 f-strings, and `@extern`/`@export` interop. |
 | **Lua 5.1 / LuaJIT backend** | Production transpiler tuned to avoid LuaJIT trace aborts, with V3 source maps (`.lua.map`), runtime stack-trace demangling, Love2D crash-screen integration, and `--dev` live hot-reloading. |
 | **Stage 1 native backend (`compiler/`)** | Rust MIR verifier and passes (`drop_elaboration`, `trait_lowering`, `coroutine_transform`, `mir_simplify`), textual LLVM 18 IR emitter (`sapphire-llvm`), `sapphire-native` CLI, and Miri-tested `sapphire-runtime` staticlib covering scalars, structs, optionals, RAII, CoW arrays/maps, closures, smart refs, arenas/protos, closed-world traits, stackless coroutines, and `std.*`. Integrated directly into the unified CLI (`-t native`, `-t llvm`, `--release`, `sapphire test -t native`) and validated across the full `@test` suite and portable samples at `-O0` and `-O2` under ASan/UBSan and differential fuzzing (see [native_compiler.md](native_compiler.md)). |
@@ -140,8 +140,9 @@ The semantic analyzer already enforces the static invariants required by the
 native LLVM backend:
 
 * Finite inline `struct` layout checks disallow unboxed recursive types.
-* Scope-bound exclusivity, collection iteration freezes, and global reentrancy
-  checks prevent aliasing hazards statically.
+* Local borrow checking (NLL local borrows, call-site exclusivity, collection
+  iteration freezes, and global reentrancy checks) prevents aliasing hazards
+  statically.
 * Lexical `Arena` escape analysis, LIFO declaration-order checks, `Ref<T>`
   self-containment checks, and non-escaping closure/coroutine restrictions
   guarantee memory safety without lifetime annotations.

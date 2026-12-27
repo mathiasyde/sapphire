@@ -71,7 +71,7 @@ reusing `rustc`'s internal MIR (`rustc_middle::mir`) is unsuitable because:
 ## Mapping `SemanticContext` into MIR
 
 Sapphire's semantic analyzer already resolves types, dispatch targets,
-evaluation order, ownership transfers, scope-bound exclusivity, and escape
+evaluation order, ownership transfers, local borrow checking, and escape
 checks into `SemanticContext` and `lowering_planner.py`. AST-to-MIR lowering
 consumes these side-tables directly rather than re-running semantic inference:
 
@@ -124,7 +124,7 @@ MIR and rejected by `mir_verify`.
 | `WeakRef<T>` | `WeakRef(TypeId)` | Pointer to same control block (`weak` count) |
 | `Trait` (heterogeneous) | `TraitUnion(TraitId)` | Closed-world tagged union synthesized by `trait_lowering` |
 | `Dynamic<Trait>` *(reserved)* | `DynamicTrait(TraitId)` | 2-word fat pointer `{ ptr data, ptr vtable }` (native roadmap, see [SPEC.md](SPEC.md)) |
-| `borrow T` / `borrow var T` (internal) | `Borrow { inner, mutable }` | Non-null LLVM `ptr` (`readonly`/`noalias` per scope-bound exclusivity) |
+| `borrow T` / `borrow var T` (internal) | `Borrow { inner, mutable }` | Non-null LLVM `ptr` (`readonly`/`noalias` per local borrow checker exclusivity) |
 
 ## Core MIR data model
 
@@ -956,5 +956,5 @@ Rust), we evaluated four wire formats:
 * [roadmap.md](roadmap.md) — Native AOT roadmap and post-0.1 language
   exploration.
 * [SPEC.md](SPEC.md) — Full Sapphire language specification.
-* [ownership.md](ownership.md) — Mutability, scope-bound exclusivity, RAII, and
+* [ownership.md](ownership.md) — Mutability, local borrow checking, RAII, and
   lexical arenas.

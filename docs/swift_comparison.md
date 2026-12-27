@@ -507,7 +507,7 @@ performance, deterministic memory, and rapid simulation prototyping:
 | **Precondition enforcement** | `guard let x = opt else { ... }` | `guard let x ?= opt else { ... }` | Shared scope-promotion semantics; Sapphire uses semicolon binding delimiters and boolean operator condition combinations |
 | **String interpolation** | `"Hello \(name)"` | `f"Hello {name}"` | Python-style f-strings with support for nested quotes and brace escaping |
 | **Parameter semantics** | Value copy by default; `inout` for mutation | **Constant reference borrow** by default; `var` for mutable parameters | Avoids unnecessary struct copying without requiring reference punctuation |
-| **Call-site aliasing rules** | Exclusive access memory law (dynamic/static) | Compile-time scope-bound exclusivity and NLL scoped local borrows | Guarantees mutable borrow exclusivity without lifetime syntax |
+| **Aliasing & borrow checking** | Exclusive access memory law (dynamic/static) | Lifetime-annotation-free local borrow checker (NLL borrows + call-site exclusivity) | Guarantees mutable borrow exclusivity without lifetime syntax |
 | **Ownership transfers** | Swift 5.9+ `consume` keyword on `~Copyable` | Implicit owning-sink moves for owned non-RAII locals; explicit `move resource` for RAII types | Statically invalidates source variable; compile-time use-after-move prevention |
 | **Inheritance model** | Single class inheritance + Protocol conformance | Syntactic delegation (`struct Child: Parent`) + Traits | Composition with auto-generated forwarding; zero vtables |
 | **Up-casting** | Allowed on classes (`dog as Animal`) | **Strictly prohibited** (`Child as Parent` rejected) | Completely prevents object slicing and method-dispatch ambiguities |

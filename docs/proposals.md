@@ -10,11 +10,11 @@ here prevents duplicated design work and clarifies implementation priorities.
 
 All non-rejected proposals remain uncommitted until implemented. Recommended
 priorities weigh **real-world developer experience**—especially removing
-ownership and scope-bound exclusivity friction—against **native
+ownership and local borrow checker friction—against **native
 MIR/LLVM/runtime implementation cost** ([MIR design](mir_design.md)):
 
 * **`P0` (Immediate DX and ownership wins):** Eliminates sharp real-world
-  ownership or scope-bound exclusivity walls and false positives with zero or
+  ownership or local borrow checker walls and false positives with zero or
   minimal MIR and native backend work (primarily frontend).
 * **`P1` (High-value ergonomics and expressiveness):** Major everyday
   data-modeling, ergonomics, or standard-library multipliers with strong
@@ -75,6 +75,7 @@ evaluation`** (still weighing whether the change is worth adding), and
 | P3 | [Share-nothing isolate concurrency](#share-nothing-isolate-concurrency) | Needs design |
 | P3 | [Operator overloading](#operator-overloading) | Under evaluation |
 | P3 | [Leading-underscore privacy (`_field`) and `__init__`](#leading-underscore-privacy-_field-and-__init__) | Under evaluation |
+| — | [First-class reference types](#first-class-reference-types) | Rejected |
 | — | [Composite tuple map keys](#composite-tuple-map-keys) | Rejected |
 | — | [Trailing commas in call argument lists](#trailing-commas-in-call-argument-lists) | Rejected |
 | — | [F-string format specifiers](#f-string-format-specifiers) | Rejected |
@@ -580,7 +581,7 @@ evaluation`** (still weighing whether the change is worth adding), and
   move rules (restricting to non-`__del__` structs, tracking moved fields until
   reassignment or scope exit, and avoiding undefined partially moved states)
   and scoped local borrows of move-only lvalues can be designed cleanly without
-  complicating `0.1` drop flags or scope-bound exclusivity.
+  complicating `0.1` drop flags or the local borrow checker.
 
 ### Escaping closure value and move captures
 
@@ -655,11 +656,11 @@ evaluation`** (still weighing whether the change is worth adding), and
 * **Context**: `let chosen = cond ? configs[0] : fallback;` currently requires
   an explicit `copy` on non-trivial structs because scoped local borrows only
   track a single lvalue root.
-* **Decision**: Conceptually aligned with scope-bound exclusivity for read-only
-  `let` borrows (freezing both arms until `chosen`'s last use and lowering to a
-  `const T*` natively), but requires extending `VariableSymbol` to track
-  multiple borrow sources, freeze entries, and arena lineages. Defer until
-  multi-source borrow tracking is designed alongside `match` expressions.
+* **Decision**: Conceptually aligned with the local borrow checker for
+  read-only `let` borrows (freezing both arms until `chosen`'s last use and
+  lowering to a `const T*` natively), but requires extending `VariableSymbol`
+  to track multiple borrow sources, freeze entries, and arena lineages. Defer
+  until multi-source borrow tracking is designed alongside `match` expressions.
 
 ### Dynamic pairwise mutable collection access
 
@@ -705,7 +706,7 @@ evaluation`** (still weighing whether the change is worth adding), and
 
 * **Status**: Implemented.
 * **Priority**: `P0` — Eliminates one of the most surprising false-positive
-  scope-bound exclusivity rejections (`let b = a; if cond { a.x = 2; } else {
+  local borrow checker rejections (`let b = a; if cond { a.x = 2; } else {
   print(b.x); }`). Pure frontend NLL improvement with high daily DX payoff and
   zero MIR or native backend changes.
 * **Context**: In `0.1`, non-lexical lifetime (NLL) unfreezing tracks last use
@@ -738,6 +739,29 @@ evaluation`** (still weighing whether the change is worth adding), and
   propagate immutable local constant initializers in constant-index
   disjointness checks as low-risk post-`0.1` compiler precision improvements.
 
+### First-class reference types
+
+* **Status**: Rejected.
+* **Context**: Adding first-class reference types (`&T` / `T&`) that can be
+  stored in struct fields, placed in collections, or returned from user-defined
+  functions (e.g., custom container `grid.at(x, y)` getters or `std::span`-like
+  sub-slices).
+* **Decision**: Rejected because first-class references directly contradict
+  Sapphire's core promise of compile-time memory safety without lifetime
+  annotations:
+  * Allowing unchecked storable/returnable references (C++ `T&`) reintroduces
+    dangling pointers and iterator invalidation UB.
+  * Checking storable/returnable references statically (Rust `&'a T`) forces
+    explicit `'a` lifetime parameters, variance, and lifetime cascades onto
+    enclosing structs and function signatures.
+  * Sapphire deliberately keeps its **lifetime-annotation-free borrow checker**
+    **second-class** (borrows exist only in parameters, NLL locals, unwraps,
+    and non-escaping closures/coroutines) and covers real-world reference use
+    cases with const-ref defaults, `var` parameters, NLL local borrows, RVO,
+    lexical `Arena` + `proto` handles, and `Ref<T>` / `SharedRef<T>` /
+    `WeakRef<T>`
+    ([SPEC.md](SPEC.md#omitting-first-class-references-in-favor-of-a-second-class-borrow-checker)).
+
 ## Collections and standard library
 
 ### First-class `Set` collection
@@ -752,7 +776,7 @@ evaluation`** (still weighing whether the change is worth adding), and
   rely on `[String: bool]` or `[int: bool]` maps, obscuring intent and omitting
   set algebra.
 * **Decision**: Add `Set<T>` with the same key constraints, `for-in` iteration
-  freeze, and scope-bound exclusivity rules as `[K: V]`, lowering to Python
+  freeze, and local borrow checking rules as `[K: V]`, lowering to Python
   `set`, Lua `{ [k] = true }`, and a contiguous hash set in the native backend.
 * **Core API**: `.add(v)`, `.remove(v)`, `.contains(v)`, `.size()`, `.empty()`,
   `.clear()`, and concise set-algebra methods **`.union(other)`**,
@@ -1083,7 +1107,7 @@ evaluation`** (still weighing whether the change is worth adding), and
      calling convention) for callback APIs (`qsort`, timer/audio hooks,
      custom allocators), distinct from capturing Sapphire closures.
   6. **Explicit FFI safety boundary**: Foreign C calls can violate nullability,
-     scope-bound exclusivity, immutability, and arena-escape invariants.
+     local borrow checker, immutability, and arena-escape invariants.
      Establish a clear trust boundary—either explicit `unsafe` blocks/functions
      or restricting raw FFI calls to dedicated `@extern` binding modules—so
      application code stays memory-safe and wraps C resources behind RAII

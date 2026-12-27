@@ -11,7 +11,7 @@ rendered docs and try code in the browser at
 2. [design.md](design.md) — Core design ideas, distinctive language features,
    and deliberate trade-offs.
 3. [ownership.md](ownership.md) — Step-by-step guide to mutability, ownership,
-   scope-bound exclusivity, deterministic cleanup, and arenas.
+   local borrow checking, deterministic cleanup, and arenas.
 4. [SPEC.md](SPEC.md) — Complete language specification (types, traits, arenas,
    ownership, coroutines, and memory model).
 5. [style_guide.md](style_guide.md) — Formatting, naming, and idiomatic style.
@@ -32,17 +32,17 @@ rendered docs and try code in the browser at
 ## Language comparisons
 
 * [cpp_comparison.md](cpp_comparison.md) — Sapphire vs. C++ (RAII, move
-  semantics, and zero-vtable polymorphism).
+  semantics, local borrow checking, and zero-vtable polymorphism).
 * [csharp_comparison.md](csharp_comparison.md) — Sapphire vs. C# (null safety,
-  scope-bound exclusivity, RAII, and zero-vtable traits).
-* [go_comparison.md](go_comparison.md) — Sapphire vs. Go (optionals,
-  scope-bound exclusivity, RAII, and coroutines).
+  local borrow checking, RAII, and zero-vtable traits).
+* [go_comparison.md](go_comparison.md) — Sapphire vs. Go (optionals, local
+  borrow checking, RAII, and coroutines).
 * [lua_comparison.md](lua_comparison.md) — Sapphire vs. Lua (static types,
   opt-in prototypes, explicit mutability, and coroutines).
 * [python_comparison.md](python_comparison.md) — Sapphire vs. Python (static
   typing, explicit mutability, and deterministic cleanup).
-* [rust_comparison.md](rust_comparison.md) — Sapphire vs. Rust (borrowing,
-  arenas, and traits without lifetime annotations).
+* [rust_comparison.md](rust_comparison.md) — Sapphire vs. Rust (local borrow
+  checking, arenas, and traits without lifetime annotations).
 * [swift_comparison.md](swift_comparison.md) — Sapphire vs. Swift (optionals,
   `guard`, value semantics, and protocols/traits).
 * [typescript_comparison.md](typescript_comparison.md) — Sapphire vs.

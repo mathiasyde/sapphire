@@ -20,9 +20,9 @@ Sapphire deliberately stayed on Python and Lua through `0.1.x` for three
 reasons:
 
 * **Stabilizing novel semantics before paying the LLVM tax:** Sapphire combines
-  several non-standard static guarantees—scope-bound exclusivity without
-  lifetime annotations, interprocedural `self`-field projection, lexical
-  `Arena` outlives checks, and lazy Copy-on-Write (CoW) `proto` delegation.
+  several non-standard static guarantees—a lifetime-annotation-free local
+  borrow checker, interprocedural `self`-field projection, lexical `Arena`
+  outlives checks, and lazy Copy-on-Write (CoW) `proto` delegation.
   Iterating on those rules in Python while dogfooding them on a real
   work-in-progress Love2D game let us refine the ergonomics, diagnostics, and
   LSP workflows in hours rather than weeks.

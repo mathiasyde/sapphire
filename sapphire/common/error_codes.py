@@ -145,10 +145,11 @@ ERROR_EXPLANATIONS: dict[ErrorCode, ErrorExplanation] = {
       "Attempted mutation of a value while a scoped borrow or loop is active"
     ),
     why=(
-      "Under scope-bound exclusivity, a value cannot be modified while a "
-      "local alias ('let b = a;'), a 'for-in' loop, an active 'if'/'guard' "
-      "unwrap, or a live coroutine is still using it. This prevents iterator "
-      "invalidation and surprise aliasing bugs without lifetime annotations."
+      "Under Sapphire's local borrow checker, a value cannot be modified "
+      "while a local borrow ('let b = a;'), a 'for-in' loop, an active "
+      "'if'/'guard' unwrap, or a live coroutine is still using it. This "
+      "prevents iterator invalidation and surprise aliasing bugs without "
+      "lifetime annotations."
     ),
     how_to_fix=(
       "Finish using the borrow before mutating the source, bind 'copy a' for "
@@ -179,7 +180,7 @@ ERROR_EXPLANATIONS: dict[ErrorCode, ErrorExplanation] = {
       "when a read-only snapshot suffices."
     ),
     example="players.swap(i, j); // safe built-in swap for dynamic indices",
-    doc_ref="docs/ownership.md#scope-bound-exclusivity-at-call-sites",
+    doc_ref="docs/ownership.md#call-site-exclusivity",
   ),
   ErrorCode.E_BORROW_ESCAPE: ErrorExplanation(
     code="E_BORROW_ESCAPE",

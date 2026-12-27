@@ -162,21 +162,22 @@ vulnerabilities at compile time:
      code generation is handled by compile-time generics and AST
      monomorphization rather than macro token substitution.
 
-### 2.6 Pointer aliasing and scope-bound exclusivity
+### 2.6 Pointer aliasing and local borrow checking
 
 * **The C++ pain point**:
-  Because C++ allows arbitrary pointers and mutable references to bind to the
-  same memory location, mutations through one reference can silently
-  invalidate or corrupt data read through another reference in the same
-  function call. Compilers must assume pointers might alias, restricting
-  optimization.
+  Because C++ allows first-class pointers and mutable references (`T&`) to bind
+  to the same memory location without static lifetime or aliasing checks,
+  mutations through one reference can silently invalidate or corrupt data read
+  through another reference in the same function call. Compilers must assume
+  pointers might alias, restricting optimization.
 * **Sapphire's solution**:
-  1. **Scope-bound exclusivity and NLL scoped local borrows**: Sapphire
-     enforces compile-time call-site reference exclusivity—within a single
-     function or method invocation, a reference path cannot be passed mutably
-     (`var`) if an overlapping path is already referenced within that call—and
-     freezes parent bindings while zero-copy NLL scoped local borrows are live
-     ([docs/SPEC.md (Scope-Bound Aliasing Rules)](SPEC.md#scope-bound-aliasing-rules-call-site-reference-exclusivity)).
+  1. **Lifetime-annotation-free local borrow checker**: Sapphire deliberately
+     omits first-class reference types (`T&`) and enforces a second-class
+     **local borrow checker**—combining compile-time **call-site exclusivity**
+     (a path cannot be passed mutably as `var` if an overlapping path is also
+     borrowed in that call) with NLL local borrows that freeze parent bindings
+     until last use
+     ([docs/SPEC.md (Local Borrow Checking and Call-Site Exclusivity)](SPEC.md#local-borrow-checking-and-call-site-exclusivity)).
   2. **Const by default**: Variable bindings are immutable constants (`let`)
      by default. Mutation requires explicit `var` declarations, and
      non-static methods cannot mutate `self` unless explicitly declared with
@@ -194,8 +195,8 @@ vulnerabilities at compile time:
 * **The C++ pain point**:
   Returning a reference or pointer to a stack-allocated variable from a
   function is a classic C++ bug causing immediate use-after-free. Storing raw
-  pointers to short-lived objects in long-lived data structures causes memory
-  corruption.
+  pointers or `std::string_view` references to short-lived objects in
+  long-lived data structures causes silent memory corruption.
 * **Sapphire's solution**:
   1. **By-value returns with RVO**: Returning local stack structs is always
      performed by value, with Return-Value Optimization (RVO) copy elision
@@ -203,9 +204,11 @@ vulnerabilities at compile time:
      native LLVM backend
      ([docs/SPEC.md (Variable Bindings)](SPEC.md#variable-bindings-let-and-var)
      & [Memory Architecture](SPEC.md#memory-architecture-arenas-and-smart-references)).
-  2. **Prohibited local reference returns**: Returning borrowed references to
-     local stack frames is statically rejected at compile time
-     ([docs/SPEC.md (Variable Bindings)](SPEC.md#variable-bindings-let-and-var)).
+  2. **Second-class borrows (no storable or returnable references)**: Because
+     Sapphire omits first-class reference types, returning borrows to local
+     stack frames or storing them in structs and collections is statically
+     impossible
+     ([docs/SPEC.md (Omitting First-Class References)](SPEC.md#omitting-first-class-references-in-favor-of-a-second-class-borrow-checker)).
   3. **Lexical arenas and smart heap references**: Dynamic prototypes reside
      in explicit `Arena`s with static escape analysis prohibiting inner-arena
      references from escaping to outer scopes or function returns, while
@@ -221,9 +224,10 @@ concessions:
 
 | Dimension | C++ | Sapphire | Rationale / concession in Sapphire |
 | :--- | :--- | :--- | :--- |
+| **First-class references & views** | Arbitrary `T&`, `const T&`, `std::span<T>`, and `std::string_view` in structs and returns (unchecked). | Second-class local borrow checker (borrows only in params, NLL locals, unwraps, and non-escaping closures/coroutines). | **Trade-off:** Custom containers cannot return zero-copy interior `T&` getters or borrowed sub-slices. In exchange, dangling references and iterator invalidation are eliminated with zero `'a` lifetime annotations. |
 | **Heap memory deallocation granularity** | Fine-grained, per-object heap deallocation (`delete`, `free`, `std::unique_ptr`). | Stack-first allocation + bulk lexical teardown in `Arena`s, plus explicit `Ref<T>` (unique heap ownership freed on drop) and deeply immutable `SharedRef<T>` / `WeakRef<T>`. | **Trade-off:** Individual objects inside an `Arena` cannot be freed independently prior to whole-arena teardown, and `SharedRef<T>` disallows interior mutation. In exchange, manual memory management and use-after-free bugs are eliminated. |
 | **Open vs. closed polymorphism** | Open dynamic polymorphism via vtables (dynamic shared libraries can introduce new subclasses without recompiling existing code). | Closed-world `trait` contracts and compile-time monomorphization by default (zero implicit vtables). | **Trade-off:** Trait collections require visibility of implementors to avoid vtable overhead. In exchange, implicit vtable headers and indirect dispatch are eliminated. |
-| **Move semantics & ownership transfers** | Explicit rvalue references (`&&`), move constructors, and `std::move`. | Implicit owning-sink moves for owned non-RAII locals, explicit `move x` for move-only RAII resources, zero-copy NLL scoped local borrows, and explicit `copy x` for independent duplicates. | **Trade-off:** Eliminates C++ value-category complexity (prvalues, xvalues, lvalues) and custom move constructors while still transferring large structs and RAII resources with zero copying and compile-time use-after-move checks. |
+| **Move semantics & ownership transfers** | Explicit rvalue references (`&&`), move constructors, and `std::move`. | Implicit owning-sink moves for owned non-RAII locals, explicit `move x` for move-only RAII resources, zero-copy NLL local borrows, and explicit `copy x` for independent duplicates. | **Trade-off:** Eliminates C++ value-category complexity (prvalues, xvalues, lvalues) and custom move constructors while still transferring large structs and RAII resources with zero copying and compile-time use-after-move checks. |
 | **Encapsulation granularity** | Fine-grained member access specifiers (`public`, `protected`, `private`, `friend`). | Module-level `export { ... }` manifests plus construction-contract encapsulation via `__init__` (publicly readable, module-write-only fields). | **Trade-off:** Struct fields remain readable externally and writable anywhere inside their defining module. In exchange, syntax remains uncluttered and boilerplate getters disappear. |
 | **Low-level unrestricted manipulation** | Arbitrary pointer arithmetic, reinterpret casts, union punning, inline assembly. | Infallible static casting (`as`), safe optionals, and strong type safety. | **Trade-off:** Low-level bit twiddling and raw memory overlays are constrained. In exchange, undefined behavior and raw pointer corruption are eliminated by the type system. |
 | **Toolchain & native target** | Decades of compiler maturity (GCC, Clang, MSVC) with native optimization passes. | Transpiles to Python and Lua and compiles standalone native binaries via its Stage 1 Rust/LLVM 18 backend (`-t native` / `-t llvm`); Stage 2 pure-Rust frontend and DWARF debug info remain on the roadmap. | **Trade-off:** Sapphire's native backend is younger than GCC/Clang/MSVC, trading ecosystem maturity for shared scripting-host and native parity. |
@@ -239,7 +243,7 @@ concessions:
 | **Up-casting** | Permitted; risk of object slicing or dispatch bugs | Strictly prohibited (`Child as Parent` rejected) | Prevents object slicing and method-dispatch ambiguities |
 | **Dynamic dispatch** | Dynamic dispatch via vtables and `vptr` headers | Compile-time verified `trait` contracts (zero implicit vtables) | Eliminates implicit vtable overhead in application code |
 | **Dynamic state modification** | Hardcoded struct layouts; requires runtime maps/variants | Opt-in prototypal delegation (`proto`, `clone`, CoW) | Rapid dynamic state prototyping without losing static dispatch |
-| **Aliasing rules** | Unrestricted pointer aliasing; potential UB with `reinterpret_cast` | Scope-bound exclusivity and NLL scoped local borrows | Eliminates overlapping mutable parameter bugs at call sites |
+| **Aliasing & borrow safety** | Unchecked first-class `T&` and pointer aliasing; potential UB | Lifetime-annotation-free local borrow checker (NLL borrows + call-site exclusivity) | Eliminates overlapping mutable aliasing and dangling references statically |
 | **Error handling** | Unwinding exceptions (`throw`/`try`/`catch`) | Optionals (`T?`), multiple return values, pattern matching (`match`) | No hidden control flow jumps or stack-unwinding runtime cost |
 | **Resource management** | RAII via destructors; manual exception guards | RAII via `__del__()` (with native RVO elision) and lexical block scopes | Deterministic LIFO teardown without exception overhead |
 | **Compilation unit** | Textual `#include` headers, preprocessor macros | Modular `import` paths with explicit `export` manifests | Fast compilation; zero namespace pollution or header guards |

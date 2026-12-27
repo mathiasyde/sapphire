@@ -15,8 +15,8 @@ catches mistakes before code runs and how quickly a human can audit the result:
 * **The compiler as a verification oracle**: High-velocity code generation also
   produces bugs at high velocity. Sapphire's static type checker, compile-time
   null safety (`T?`), exhaustive `match`, immutability by default, and
-  scope-bound reference exclusivity turn whole classes of subtle agent mistakes
-  into immediate, deterministic compile errors.
+  lifetime-annotation-free local borrow checker turn whole classes of subtle
+  agent mistakes into immediate, deterministic compile errors.
 * **Static safety over dynamic targets**: When targeting dynamic runtimes such
   as Lua or Python, raw target code makes it easy for an agent to introduce
   silent typos, `nil` dereferences, or shared mutable table bugs that only

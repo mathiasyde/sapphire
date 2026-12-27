@@ -14,13 +14,14 @@ structural code reuse, and long compilation times can add friction during
 development and prototyping.
 
 Sapphire targets a different balance:
-* **Lifetime-annotation-free memory safety**: Non-primitives are borrowed by
-  constant reference at call sites by default; local `let`/`var` bindings of
-  structs and dynamic collections create zero-copy NLL-checked scoped borrows,
-  while struct fields and collections store owned values (via implicit
-  owning-sink moves, explicit `move`, or explicit `copy`), replacing `'a`
-  lifetime annotations with scope-bound exclusivity, scoped borrow/iteration
-  freezes, and lexical/LIFO escape checks.
+* **Lifetime-annotation-free borrow checker (second-class local borrows)**:
+  Sapphire deliberately omits first-class reference types (`&'a T`, `&'a mut T`)
+  from struct fields, collections, and return values. Non-primitives pass by
+  constant reference at call sites by default, local `let`/`var` bindings of
+  structs and dynamic collections create zero-copy NLL-checked local borrows,
+  and struct fields and collections store owned values—giving Sapphire a
+  **local borrow checker** (call-site exclusivity, NLL local borrows,
+  iteration freezes, and escape checks) with zero `'a` lifetime annotations.
 * **Prototyping & dynamic ergonomics**: Opt-in prototypal state delegation
   (`proto` / `clone`) in mutable lexical `Arena`s simplifies mutable graph and
   entity modeling, while `Ref<T>` and deeply read-only `SharedRef<T>` handle
@@ -30,27 +31,30 @@ Sapphire targets a different balance:
 
 ## 2. Detailed pain-point analysis
 
-### 2.1 Lifetime annotations (`'a`) and borrow-checker constraints
+### 2.1 First-class `'a` lifetimes vs. a second-class local borrow checker
 
 * **The Rust pain point**:
-  Rust requires developers to explicitly annotate references with lifetimes
-  (`&'a T`, `<'a, 'b: 'a>`) whenever references cross function boundaries or
-  reside inside structs. Adding a borrowed reference can require propagating
-  lifetime parameters onto enclosing structs and functions. Additionally, safe
-  Rust strictly forbids returning references to data created inside an inner
-  block or moving values while borrowed.
+  Rust has a **first-class, lifetime-polymorphic borrow checker**: references
+  (`&'a T`, `&'a mut T`) are full types that can live inside structs,
+  collections, and function return values. That power requires explicit
+  lifetime parameters (`<'a, 'b: 'a>`) whenever references cross function
+  boundaries or reside inside structs, propagating lifetime annotations onto
+  enclosing types and functions.
 * **Sapphire's solution**:
-  Sapphire achieves reference safety without lifetime annotations, and
-  eliminates several borrow-checker friction points that still affect safe
-  Rust:
-  1. **Const-reference parameters, scoped local borrows & owned fields**:
+  Sapphire deliberately omits first-class reference types in favor of a
+  **second-class, lifetime-annotation-free borrow checker** (**local borrow
+  checker**). Because borrows can never be stored in structs, collections, or
+  return values, the compiler enforces aliasing and escape safety
+  intraprocedurally with zero `'a` syntax—and eliminates several borrow-checker
+  friction points that still affect safe Rust:
+  1. **Const-reference parameters, local NLL borrows & owned fields**:
      Non-primitive types (`struct`, `Array`, `Map`, `String`, `proto`) are
      passed to functions by **constant reference** by default without `&`
      syntax (`String` is immutable and trivially copyable on local binding).
      Local bindings (`let b = a;` / `var b = a;`) of regular structs and
-     dynamic collections create zero-copy NLL-checked scoped local borrows
-     (freezing the parent until last use), while struct fields and collections
-     always hold owned values rather than stored stack borrows.
+     dynamic collections create zero-copy NLL-checked local borrows (freezing
+     the parent until last use), while struct fields and collections always
+     hold owned values rather than stored stack borrows.
   2. **Interprocedural method `self`-field projection (beats Rust's lack of
      view types)**: In safe Rust, calling `self.helper(&self.a)` when
      `helper(&mut self, ...)` only mutates `self.b` fails because `&mut self`
@@ -59,13 +63,13 @@ Sapphire targets a different balance:
      holding a borrow from `self.items.get(id)` or `for x in self.items {
      self.add_total(x); }` compiles cleanly whenever the fields are disjoint.
   3. **Call-site exclusivity, NLL unfreezing & collection freezes**: Instead
-     of global `'a` lifetime subtyping, Sapphire enforces compile-time
-     **scope-bound exclusivity** across member and subscript paths
-     (`items.push(items[0])` is rejected), freezes collections during
-     `for-in` / `for var` and `.map`/`.filter` iteration, read-freezes
+     of global `'a` lifetime subtyping, Sapphire's local borrow checker
+     enforces compile-time **call-site exclusivity** across member and
+     subscript paths (`items.push(items[0])` is rejected), freezes collections
+     during `for-in` / `for var` and `.map`/`.filter` iteration, read-freezes
      non-copyable `if let` / `guard let` unwraps, and blocks reentrant
      module-level `var` global aliasing
-     ([docs/SPEC.md (Scope-Bound Aliasing Rules)](SPEC.md#scope-bound-aliasing-rules-call-site-reference-exclusivity)).
+     ([docs/SPEC.md (Local Borrow Checking and Call-Site Exclusivity)](SPEC.md#local-borrow-checking-and-call-site-exclusivity)).
      Built-in terminating-branch unfreezing and RHS-before-LHS last-use
      relaxation handle Polonius-style early-return patterns
      (`if let v ?= m.get(k) { return v.x; } m[k] = ...;`) and same-container
@@ -243,7 +247,7 @@ where Rust chooses absolute fine-grained control:
 | :--- | :--- | :--- | :--- |
 | **Heap memory granularity** | Individual heap allocations (`Box<T>`) freed immediately when dropped. | Stack-first + mutable lexical `Arena`s + `Ref<T>` / deeply read-only `SharedRef<T>`. | **Trade-off:** Individual objects within an `Arena` cannot be freed independently prior to whole-arena teardown, and `SharedRef<T>` forbids interior mutation. In exchange, lifetime annotations and `RefCell` panics are eliminated. |
 | **Shared-memory concurrency** | Multi-threaded shared state via `Send`/`Sync` and `Arc<Mutex<T>>`. | Planned share-nothing thread-local isolates with message passing (native AOT roadmap). | **Trade-off:** Arenas, `SharedRef<T>`, and globals will not be shared directly across OS threads. In exchange, data races are impossible and standard refcounts avoid atomic overhead. |
-| **Interior reference returns** | Can return references to struct fields using matching lifetimes (`fn get<'a>(&'a self) -> &'a Field`). | Statically forbidden (built-in `Array`/`Map` `.get()` support scoped `if var` borrows). | **Trade-off:** Custom containers cannot return zero-copy sub-field references from local stack allocations. In exchange, dangling references and lifetime parameters are eliminated. |
+| **Interior reference returns & first-class references** | First-class `&'a T` / `&'a mut T` can be stored in structs and returned with matching lifetimes (`fn get<'a>(&'a self) -> &'a Field`). | Deliberately omitted: second-class local borrow checker (built-in `Array`/`Map` `.get()` support scoped `if var` borrows). | **Trade-off:** Custom containers cannot return zero-copy interior references or store borrowed views in structs. In exchange, dangling references and `'a` lifetime annotations are eliminated. |
 | **Partial moves & consuming params (`0.1`)** | `Option::take()`, `mem::replace`, partial struct moves, and by-value consuming params (`fn f(x: Box<T>)`). | Whole-binding `move x` and borrowed params in `0.1`; `opt.take()` and consuming params approved for post-`0.1`. | **Trade-off:** `Ref<T>`-owned linked lists and trees are less ergonomic in `0.1` (use `proto` in `Arena` for mutable graphs today); tracked in [docs/proposals.md](proposals.md). |
 | **Escaping-closure captures (`0.1`)** | `move \|\|` closures can move owned structs and `Vec`s (`Fn`/`FnMut`/`FnOnce`). | Escaping closures capture Tier 1 `let` values and `SharedRef<T>` handles (no `FnOnce` split). | **Trade-off:** Capturing owned structs or `var` scalars in escaping closures requires wrapping in `SharedRef<T>` or extracting Tier 1 fields in `0.1`; explicit capture lists are tracked in [docs/proposals.md](proposals.md). |
 | **Dynamic pairwise mutation** | `slice::split_at_mut` / `get_disjoint_mut` yield disjoint `&mut T` views at runtime indices. | `arr.swap(i, j)` and constant-index disjointness; general dynamic pairs pass indices and the mutable array (`func update(i: int, j: int, var arr: [Item])`). | **Trade-off:** Avoids lifetime-bound split slices in exchange for explicit index-based helpers (flow-sensitive `if i != j` narrowing is evaluated in [docs/proposals.md](proposals.md)). |
@@ -255,9 +259,9 @@ where Rust chooses absolute fine-grained control:
 
 | Feature | Rust | Sapphire | Sapphire advantage / difference |
 | :--- | :--- | :--- | :--- |
-| **Reference syntax** | Explicit `&T`, `&mut T` | Passed by constant reference by default; `var` for mutable parameters | Clean syntax without visual pointer markers |
-| **Lifetime annotations** | Mandatory for reference-holding structs and cross-scope borrows (`'a`) | None | Lifetime-annotation-free via scope-bound exclusivity, NLL scoped local borrows, and owned fields/collections |
-| **Aliasing rules** | Static borrow checker (`&T` XOR `&mut T` across entire lifetimes) | Scope-bound exclusivity + NLL scoped local borrows + method `self`-field projection + collection freezes | Focused, predictable rules without `'a` cascades; disjoint `self`-field method calls work without view types |
+| **Reference syntax** | First-class `&'a T`, `&'a mut T` | Second-class borrows: const-ref by default; `var` for mutable parameters | Clean syntax without visual pointer markers or stored references |
+| **Lifetime annotations** | Mandatory for reference-holding structs and cross-scope borrows (`'a`) | None | Lifetime-annotation-free because borrows are second-class and never stored in types or returns |
+| **Borrow checker** | First-class, lifetime-polymorphic (`&'a T` XOR `&'a mut T` across signatures/types) | Second-class local borrow checker (NLL local borrows, call-site exclusivity, `self`-field projection, collection freezes) | Focused, predictable intraprocedural rules without `'a` cascades; disjoint `self`-field method calls work without view types |
 | **Closures** | Three callable traits (`Fn`, `FnMut`, `FnOnce`) + `move \|\|` | Unified `(Args) -> Ret` type; non-escaping closures allow sequential container mutations | No `Fn`/`FnMut`/`FnOnce` split; escaping closures capture Tier 1 `let` values and `SharedRef<T>` |
 | **Cyclic & self-referential data** | Requires `Rc<RefCell<T>>`, `Pin`, `unsafe`, or index arenas | Mutable `proto` in `var` `Arena` (or struct-owned `Arena`); read-only `SharedRef<T>` / `WeakRef<T>` | Direct state delegation and self-referential arena structs without `RefCell` panics or `Pin` |
 | **Structural reuse** | Composition only; manual forwarding boilerplate | Syntactic delegation (`struct Child: Parent`) with auto-forwarding | Zero-vtable code reuse without forwarding boilerplate |

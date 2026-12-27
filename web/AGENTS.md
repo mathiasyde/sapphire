@@ -22,7 +22,8 @@
   `docs/`). Ensure lead code examples highlight Sapphire-distinctive features
   (e.g. multi-parent struct delegation, default/named args, implicit trait
   parameters) rather than looking like Rust with minor syntax tweaks. Use
-  **scope-bound exclusivity** (not "borrow-checking") and
+  **lifetime-annotation-free borrow checker** (or **local borrow checker** for
+  short, with **call-site exclusivity** for the overlapping-access rule) and
   **lifetime-annotation-free** (not "lifetime-free"). Brand integration
   generically as **host interop / host environments** with Love2D as one
   built-in example (never refer to Love2D as a language), and omit `5.1` from

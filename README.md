@@ -31,10 +31,10 @@
 </p>
 
 Sapphire is a statically typed general-purpose programming language that pairs
-**systems-style memory safety** (ownership, scope-bound exclusivity, RAII, and
-lexical arenas without lifetime annotations) with the **rapid-prototyping
-ergonomics** of dynamic languages (opt-in prototypal state delegation, named
-arguments, and live hot-reloading).
+**systems-style memory safety** (ownership, a lifetime-annotation-free borrow
+checker, RAII, and lexical arenas) with the **rapid-prototyping ergonomics** of
+dynamic languages (opt-in prototypal state delegation, named arguments, and
+live hot-reloading).
 
 Try Sapphire in your browser right now in the
 [interactive playground](https://sapphire-lang.org/playground/),

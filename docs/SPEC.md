@@ -763,10 +763,15 @@ annotations, the compiler enforces compile-time **scope-bound exclusivity**:
   into the same collection with dynamic (or identical constant) indices and at
   least one is passed mutably (`var`), the compiler cannot prove the slots are
   distinct and rejects the call. Passing two elements at **provably distinct
-  compile-time constant indices** (such as `items[0]` and `items[1]`, or
-  `scores["a"]` and `scores["b"]`) is permitted. To swap two elements at
-  dynamic indices without triggering aliasing conflicts, use the built-in
-  `items.swap(i, j)` method.
+  compile-time constant indices** (literals, enum variants, module-level `let`
+  constants, or local immutable `let` bindings including non-negative constant
+  integer arithmetic such as `let j = i + 1;`) is permitted. To swap two
+  elements at dynamic indices without triggering aliasing conflicts, use the
+  built-in `items.swap(i, j)` method.
+* **Closure capture path granularity**: Closures passed as callees or arguments
+  track captured field and constant-index projections, so passing a closure
+  accessing `p.a` alongside a mutable `var` argument `p.b` is permitted while
+  overlapping paths remain rejected.
 * **Directional prototype-lineage exclusivity**: Because `proto` clones read
   unshadowed fields live from their prototype chain, mutably borrowing a
   prototype ancestor (`var base`) in the same call that borrows (mutably or

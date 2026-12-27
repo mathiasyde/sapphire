@@ -108,3 +108,55 @@ func test_stored_coroutine_with_immutable_string_param(): String {
   }
   return "";
 }
+
+struct PairState {
+  var a: int;
+  var b: int;
+  var items: [int];
+}
+
+func update_with_cb(var dst: int, cb: () -> int): int {
+  dst += cb();
+  return dst;
+}
+
+func run_mut_cb(var dst: int, cb: () -> void) {
+  dst += 5;
+  cb();
+}
+
+func push_and_read(var arr: [int], cb: () -> int): int {
+  arr.push(cb());
+  return arr.size();
+}
+
+@test
+func test_local_const_indices_and_closure_field_paths(): int {
+  var party = [Fighter { hp = 10 }, Fighter { hp = 20 }, Fighter { hp = 30 }];
+  let i = 0;
+  let j = i + 1;
+  let k = j + 1;
+  swap_hp(party[i], party[j]);
+  swap_hp(party[j], party[k]);
+
+  var state = PairState { a = 7, b = 3, items = [1, 2] };
+  let r1 = update_with_cb(state.b, () -> state.a);
+  run_mut_cb(state.b, () -> void {
+    state.a += 10;
+  });
+  let reader = () -> state.a;
+  let r2 = update_with_cb(state.b, reader);
+  let len_after = push_and_read(state.items, () -> state.a);
+
+  let cb = (x: int) -> int {
+    state.a += 1;
+    return x * 2;
+  };
+  let mapped = state.items.map(cb);
+
+  // party: [20, 30, 10] -> sum 60
+  // r1 = 3 + 7 = 10; run_mut_cb -> b=15, a=17; r2 = 15 + 17 = 32
+  // len_after = 3 (items = [1, 2, 17]); mapped = [2, 4, 34] (sum 40), a=20
+  return party[0].hp + party[1].hp + party[2].hp + r1 + r2 + len_after +
+      mapped[2] + state.a;
+}

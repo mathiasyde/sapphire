@@ -296,10 +296,15 @@ Sapphire checks call-site exclusivity at **path granularity**:
 * **Disjoint method fields on `self` are allowed:** Calling a `var func` method
   on `self` while passing another field (or unwrapped borrow) of `self` works
   automatically whenever that method only touches disjoint fields of `self`.
+* **Disjoint closure captures are allowed:** Passing a closure alongside a
+  mutable argument (`apply(pair.b, () -> pair.a)` or `apply(pair.b, () -> {
+  pair.a += 1; })`) checks aliasing at field and constant-index path
+  granularity rather than rejecting the whole enclosing struct.
 * **Distinct constant indices are allowed:** `bump_pair(players[0],
   players[1])` and `bump_pair(scores["alice"], scores["bob"])` (as well as
-  distinct enum keys or module-level `let` index constants) are valid because
-  the compiler can prove the indices are distinct at compile time.
+  distinct enum keys, module-level `let` constants, and local immutable `let`
+  indices including constant integer arithmetic like `let j = i + 1;`) are
+  valid because the compiler proves the indices are distinct at compile time.
 * **Dynamic indices (`players[i], players[j]`):** Because `i` and `j` are only
   known at runtime, they *might* be equal (`i == j`). The compiler rejects
   passing both to a `var` call with `E_BORROW_ALIAS`.

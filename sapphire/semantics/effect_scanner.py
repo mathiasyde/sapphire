@@ -22,6 +22,7 @@ from sapphire.parser.ast import (
   IdentifierNode,
   IfNode,
   ImplBlockNode,
+  IndexExprNode,
   LambdaNode,
   MemberAccessNode,
   MoveNode,
@@ -831,21 +832,81 @@ class EffectScannerMixin(_TypeCheckerBase):
     walk(lambda_node.body)
     return borrows
 
+  def _classify_lambda_method_call(
+    self, call_node: CallNode, collection_mutators: set[str]
+  ) -> tuple[bool, set[str] | None]:
+    """Returns `(is_mutating, struct_self_fields)` for a method call inside a
+    lambda.
+    """
+    assert isinstance(call_node.callee, MemberAccessNode)
+    recv = call_node.callee.receiver
+    recv_type = self.node_types.get(recv)
+    if isinstance(recv_type, OptionalType):
+      recv_type = recv_type.base_type
+    if isinstance(recv_type, RefType):
+      recv_type = recv_type.inner_type
+    is_mut = False
+    method_fields: set[str] | None = None
+    member = call_node.callee.member
+    if isinstance(recv_type, StructType):
+      m = recv_type.get_method(member, self.symbol_table)
+      is_mut = bool(m and m.modifier == "var")
+      method_fields = self._method_self_field_accesses.get(
+        (recv_type.defining_module, recv_type.name, member)
+      )
+    elif isinstance(recv_type, TraitType):
+      fn = recv_type.methods.get(member)
+      is_mut = bool(
+        fn
+        and isinstance(fn.ast_decl, TraitMemberNode)
+        and fn.ast_decl.modifier == "var"
+      )
+    elif isinstance(recv_type, (ArrayType, MapType)):
+      if member in collection_mutators:
+        is_mut = True
+      elif member in ("map", "filter"):
+        from sapphire.parser.ast import LiteralNode
+
+        for a_idx, a in enumerate(call_node.arguments):
+          # Treat any non-`false` literal (e.g. `true` or dynamic bool) as
+          # potentially mutating in place.
+          if (a.name == "in_place" or (a.name is None and a_idx == 1)) and not (
+            isinstance(a.expr, LiteralNode)
+            and a.expr.lit_type == "bool"
+            and a.expr.value is False
+          ):
+            is_mut = True
+            break
+    elif isinstance(recv_type, CoroutineType) and member in ("step", "reset"):
+      is_mut = True
+    return (is_mut, method_fields)
+
   def _scan_lambda_capture_modes(
     self, lambda_node: LambdaNode
-  ) -> tuple[set[str], set[str], set[str]]:
-    """Returns `(mutated_captures, read_captures, value_read_captures)` for
+  ) -> tuple[
+    set[str],
+    set[str],
+    set[str],
+    set[tuple[str, tuple[str, ...]]],
+    set[tuple[str, tuple[str, ...]]],
+  ]:
+    """Returns `(mutated, read, value_reads, mutated_paths, read_paths)` for
     outer variables in *lambda_node*.
 
-    `read_captures` tracks reference-type outer variables (for borrow/arena
-    checks). `value_read_captures` tracks non-global value-type outer variables
-    (primitives, enums, local closures) so codegen hoisting passes know whether
-    the lambda depends on any enclosing local lexical scope.
+    `read` tracks reference-type outer variables (for borrow/arena checks),
+    while `read_paths` and `mutated_paths` preserve field/index projections for
+    call-site exclusivity. `value_reads` tracks non-global value-type outer
+    variables so codegen hoisting passes know whether the lambda depends on any
+    enclosing local lexical scope.
     """
+    from sapphire.semantics.borrow_checker import BorrowChecker
+
     local_names: set[str] = {p.name for p in lambda_node.parameters}
     mutated: set[str] = set()
     read: set[str] = set()
     value_reads: set[str] = set()
+    mutated_paths: set[tuple[str, tuple[str, ...]]] = set()
+    read_paths: set[tuple[str, tuple[str, ...]]] = set()
     root_scope = self.symbol_table.current_scope
     while root_scope.parent is not None:
       root_scope = root_scope.parent
@@ -861,12 +922,92 @@ class EffectScannerMixin(_TypeCheckerBase):
       "sort",
     }
 
-    def record_mutated(expr: ASTNode) -> None:
-      root = ArenaChecker.get_root_identifier(expr)
-      if root and root.name not in local_names:
-        sym = self.symbol_table.lookup(root.name)
+    def merge_symbol_closure_captures(sym: VariableSymbol) -> None:
+      mutated.update(sym.closure_mutated_captures)
+      read.update(sym.closure_read_captures)
+      mutated_paths.update(sym.closure_mutated_paths)
+      read_paths.update(sym.closure_read_paths)
+      covered_mut = {r for r, _ in sym.closure_mutated_paths}
+      for r in sym.closure_mutated_captures - covered_mut:
+        mutated_paths.add((r, ()))
+      covered_read = {r for r, _ in sym.closure_read_paths}
+      for r in sym.closure_read_captures - covered_read:
+        read_paths.add((r, ()))
+
+    def walk_lvalue_indices(expr: ASTNode) -> None:
+      cur: Any = expr
+      while cur is not None:
+        if isinstance(cur, IndexExprNode):
+          walk(cur.index)
+          cur = cur.array
+        elif isinstance(cur, MemberAccessNode):
+          cur = cur.receiver
+        else:
+          break
+
+    def record_mutated(
+      expr: ASTNode, extra_fields: set[str] | None = None
+    ) -> bool:
+      target_expr = expr
+      if (
+        isinstance(expr, CallNode)
+        and isinstance(expr.callee, MemberAccessNode)
+        and expr.callee.member == "get"
+        and len(expr.arguments) == 1
+      ):
+        target_expr = expr.callee.receiver
+      lval = BorrowChecker.get_lvalue_path(self.symbol_table, target_expr)
+      if lval is not None:
+        root, path = lval
+        if root.split(".", 1)[0] in local_names:
+          return False
+        sym = BorrowChecker.lookup_lvalue_root_symbol(self.symbol_table, root)
+        if isinstance(sym, VariableSymbol):
+          mutated.add(root)
+          if extra_fields:
+            for field_name in extra_fields:
+              mutated_paths.add((root, (*path, field_name)))
+          else:
+            mutated_paths.add((root, tuple(path)))
+          return target_expr is expr
+      root_id = ArenaChecker.get_root_identifier(expr)
+      if root_id and root_id.name not in local_names:
+        sym = self.symbol_table.lookup(root_id.name)
         if isinstance(sym, VariableSymbol):
           mutated.add(sym.name)
+          mutated_paths.add((sym.name, ()))
+      return False
+
+    def record_read_lvalue(
+      expr: ASTNode, extra_fields: set[str] | None = None
+    ) -> bool:
+      lval = BorrowChecker.get_lvalue_path(self.symbol_table, expr)
+      if lval is None:
+        return False
+      root, path = lval
+      if root.split(".", 1)[0] in local_names:
+        return False
+      sym = BorrowChecker.lookup_lvalue_root_symbol(self.symbol_table, root)
+      if not isinstance(sym, VariableSymbol):
+        return False
+      if ArenaChecker.is_reference_type(sym.symbol_type):
+        read.add(root)
+        if extra_fields:
+          for field_name in extra_fields:
+            read_paths.add((root, (*path, field_name)))
+        else:
+          read_paths.add((root, tuple(path)))
+      elif root_scope.symbols.get(sym.name) is not sym:
+        value_reads.add(root)
+      merge_symbol_closure_captures(sym)
+      walk_lvalue_indices(expr)
+      return True
+
+    def walk_mut_or_full(expr: ASTNode) -> None:
+      if record_mutated(expr):
+        walk_lvalue_indices(expr)
+      else:
+        walk(expr)
 
     def walk(node: Any) -> None:
       if node is None:
@@ -884,9 +1025,10 @@ class EffectScannerMixin(_TypeCheckerBase):
       if isinstance(node, IfNode):
         saved = set(local_names)
         for b in node.bindings:
-          walk(b.expr)
           if b.is_mutable:
-            record_mutated(b.expr)
+            walk_mut_or_full(b.expr)
+          else:
+            walk(b.expr)
           for n in b.let_names or [b.let_name]:
             local_names.add(n)
         walk(node.condition)
@@ -899,9 +1041,10 @@ class EffectScannerMixin(_TypeCheckerBase):
         saved_for_else = set(local_names)
         for clause in node.clauses:
           if clause.binding is not None:
-            walk(clause.binding.expr)
             if clause.binding.is_mutable:
-              record_mutated(clause.binding.expr)
+              walk_mut_or_full(clause.binding.expr)
+            else:
+              walk(clause.binding.expr)
             for n in clause.binding.let_names or [clause.binding.let_name]:
               local_names.add(n)
           if clause.condition is not None:
@@ -914,9 +1057,10 @@ class EffectScannerMixin(_TypeCheckerBase):
         local_names.update(after_guard)
         return
       if isinstance(node, ForNode):
-        walk(node.iterable)
         if node.is_mutable:
-          record_mutated(node.iterable)
+          walk_mut_or_full(node.iterable)
+        else:
+          walk(node.iterable)
         saved = set(local_names)
         if node.key_var:
           local_names.add(node.key_var)
@@ -929,69 +1073,36 @@ class EffectScannerMixin(_TypeCheckerBase):
       if isinstance(node, VarDeclNode):
         for e in node.exprs:
           if node.is_mutable:
-            record_mutated(e)
-          walk(e)
+            walk_mut_or_full(e)
+          else:
+            walk(e)
         for n in node.names:
           local_names.add(n)
         return
       if isinstance(node, AssignmentNode):
         for target in node.targets:
-          record_mutated(target)
-          walk(target)
+          walk_mut_or_full(target)
         for e in node.exprs:
           walk(e)
         return
       if isinstance(node, CallNode):
         if isinstance(node.callee, MemberAccessNode):
           recv = node.callee.receiver
-          recv_type = self.node_types.get(recv)
-          if isinstance(recv_type, OptionalType):
-            recv_type = recv_type.base_type
-          if isinstance(recv_type, RefType):
-            recv_type = recv_type.inner_type
-          is_mut_method = False
-          if isinstance(recv_type, StructType):
-            m = recv_type.get_method(node.callee.member, self.symbol_table)
-            is_mut_method = bool(m and m.modifier == "var")
-          elif isinstance(recv_type, TraitType):
-            fn = recv_type.methods.get(node.callee.member)
-            is_mut_method = bool(
-              fn
-              and isinstance(fn.ast_decl, TraitMemberNode)
-              and fn.ast_decl.modifier == "var"
-            )
-          elif isinstance(recv_type, (ArrayType, MapType)):
-            if node.callee.member in collection_mutators:
-              is_mut_method = True
-            elif node.callee.member in ("map", "filter"):
-              from sapphire.parser.ast import LiteralNode
-
-              has_in_place = False
-              for a_idx, a in enumerate(node.arguments):
-                # Treat any non-`false` literal (e.g. `true` or dynamic bool)
-                # as potentially mutating in place.
-                if (
-                  a.name == "in_place" or (a.name is None and a_idx == 1)
-                ) and not (
-                  isinstance(a.expr, LiteralNode)
-                  and a.expr.lit_type == "bool"
-                  and a.expr.value is False
-                ):
-                  has_in_place = True
-                  break
-              if has_in_place:
-                is_mut_method = True
-          elif isinstance(recv_type, CoroutineType) and node.callee.member in (
-            "step",
-            "reset",
-          ):
-            is_mut_method = True
-          if is_mut_method:
-            record_mutated(recv)
-          walk(recv)
+          is_mut, method_fields = self._classify_lambda_method_call(
+            node, collection_mutators
+          )
+          extra = method_fields or None
+          if is_mut:
+            if record_mutated(recv, extra_fields=extra):
+              walk_lvalue_indices(recv)
+            else:
+              walk(recv)
+          elif not (extra and record_read_lvalue(recv, extra_fields=extra)):
+            walk(recv)
         else:
           walk(node.callee)
         callee_type = self.node_types.get(node.callee)
+        mut_arg_indices: set[int] = set()
         if isinstance(callee_type, FunctionType):
           param_muts = callee_type.param_mutabilities or []
           param_names = callee_type.param_names or []
@@ -1003,9 +1114,12 @@ class EffectScannerMixin(_TypeCheckerBase):
             if arg.name and param_names and arg.name in param_names:
               p_idx = param_names.index(arg.name)
             if p_idx < len(param_muts) and param_muts[p_idx]:
-              record_mutated(arg.expr)
-        for arg in node.arguments:
-          walk(arg.expr)
+              mut_arg_indices.add(idx)
+        for idx, arg in enumerate(node.arguments):
+          if idx in mut_arg_indices:
+            walk_mut_or_full(arg.expr)
+          else:
+            walk(arg.expr)
         return
       if isinstance(node, LambdaNode):
         saved = set(local_names)
@@ -1015,16 +1129,20 @@ class EffectScannerMixin(_TypeCheckerBase):
         local_names.clear()
         local_names.update(saved)
         return
+      if isinstance(node, (MemberAccessNode, IndexExprNode)) and (
+        record_read_lvalue(node)
+      ):
+        return
       if isinstance(node, (IdentifierNode, MoveNode)):
         if node.name not in local_names:
           sym = self.symbol_table.lookup(node.name)
           if isinstance(sym, VariableSymbol):
             if ArenaChecker.is_reference_type(sym.symbol_type):
               read.add(sym.name)
+              read_paths.add((sym.name, ()))
             elif root_scope.symbols.get(sym.name) is not sym:
               value_reads.add(sym.name)
-            mutated.update(sym.closure_mutated_captures)
-            read.update(sym.closure_read_captures)
+            merge_symbol_closure_captures(sym)
         return
       if isinstance(node, ASTNode):
         for f in dataclass_fields(node):
@@ -1034,5 +1152,6 @@ class EffectScannerMixin(_TypeCheckerBase):
 
     walk(lambda_node.body)
     read -= mutated
+    read_paths -= mutated_paths
     value_reads -= mutated | read
-    return (mutated, read, value_reads)
+    return (mutated, read, value_reads, mutated_paths, read_paths)

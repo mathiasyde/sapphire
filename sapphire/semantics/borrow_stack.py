@@ -485,18 +485,20 @@ class BorrowStackMixin:
     if checker is not None:
       from sapphire.semantics.borrow_checker import BorrowChecker
 
-      mut_caps, read_caps, cap_types = (
-        BorrowChecker.collect_expr_closure_captures(checker, expr_node)
-      )
-      if mut_caps:
-        target_sym.closure_mutated_captures.update(mut_caps)
-      if read_caps:
-        target_sym.closure_read_captures.update(read_caps)
-      if cap_types:
+      caps = BorrowChecker.collect_expr_closure_captures(checker, expr_node)
+      if caps.mutated:
+        target_sym.closure_mutated_captures.update(caps.mutated)
+      if caps.read:
+        target_sym.closure_read_captures.update(caps.read)
+      if caps.mutated_paths:
+        target_sym.closure_mutated_paths.update(caps.mutated_paths)
+      if caps.read_paths:
+        target_sym.closure_read_paths.update(caps.read_paths)
+      if caps.captured_types:
         if target_sym.closure_captured_types is None:
-          target_sym.closure_captured_types = dict(cap_types)
+          target_sym.closure_captured_types = dict(caps.captured_types)
         else:
-          target_sym.closure_captured_types.update(cap_types)
+          target_sym.closure_captured_types.update(caps.captured_types)
 
   @staticmethod
   def validate_stack_borrow_return_escape(
@@ -743,18 +745,25 @@ class BorrowStackMixin:
       )
       if val_ancestors:
         recv_sym.proto_ancestors.update(val_ancestors)
-      mut_caps, read_caps, cap_types = (
-        BorrowChecker.collect_expr_closure_captures(checker, val_expr)
-      )
-      if mut_caps:
-        recv_sym.closure_mutated_captures.update(mut_caps)
-      if read_caps:
-        recv_sym.closure_read_captures.update(read_caps)
-      if cap_types:
-        if recv_sym.closure_captured_types is None:
-          recv_sym.closure_captured_types = dict(cap_types)
-        else:
-          recv_sym.closure_captured_types.update(cap_types)
+      if BorrowStackMixin.type_can_hold_stack_borrow(
+        recv_sym.symbol_type,
+        symbol_table=checker.symbol_table,
+        checker=checker,
+      ):
+        caps = BorrowChecker.collect_expr_closure_captures(checker, val_expr)
+        if caps.mutated:
+          recv_sym.closure_mutated_captures.update(caps.mutated)
+        if caps.read:
+          recv_sym.closure_read_captures.update(caps.read)
+        if caps.mutated_paths:
+          recv_sym.closure_mutated_paths.update(caps.mutated_paths)
+        if caps.read_paths:
+          recv_sym.closure_read_paths.update(caps.read_paths)
+        if caps.captured_types:
+          if recv_sym.closure_captured_types is None:
+            recv_sym.closure_captured_types = dict(caps.captured_types)
+          else:
+            recv_sym.closure_captured_types.update(caps.captured_types)
 
       can_transfer_arena = True
       if include_arena_args and recv_can_hold:

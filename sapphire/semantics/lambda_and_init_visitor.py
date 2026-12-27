@@ -363,7 +363,13 @@ class LambdaAndInitMixin(_TypeCheckerBase):
     self.context.stack_borrow_symbols[node] = self._scan_lambda_stack_borrows(
       node
     )
-    mut_caps, read_caps, value_read_caps = self._scan_lambda_capture_modes(node)
+    (
+      mut_caps,
+      read_caps,
+      value_read_caps,
+      mut_paths,
+      read_paths,
+    ) = self._scan_lambda_capture_modes(node)
     cap_types: dict[str, Type] = {}
     sref_caps: set[str] = set()
     for cap_name in read_caps | mut_caps | value_read_caps:
@@ -382,6 +388,8 @@ class LambdaAndInitMixin(_TypeCheckerBase):
       ClosureCaptures(
         read=read_caps,
         mutated=mut_caps,
+        read_paths=read_paths,
+        mutated_paths=mut_paths,
         value_reads=value_read_caps,
         captured_types=cap_types,
         shared_ref_captures=sref_caps,

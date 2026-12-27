@@ -161,7 +161,10 @@ class VariableSymbol(Symbol):
     "borrow_source_symbol",
     "closure_captured_types",
     "closure_mutated_captures",
+    "closure_mutated_paths",
     "closure_read_captures",
+    "closure_read_paths",
+    "const_index_token",
     "field_arena_deps",
     "from_declare_globals",
     "has_param_arena_ref",
@@ -205,7 +208,10 @@ class VariableSymbol(Symbol):
     self.stack_borrow_symbols: set[str] = set()
     self.closure_mutated_captures: set[str] = set()
     self.closure_read_captures: set[str] = set()
+    self.closure_mutated_paths: set[tuple[str, tuple[str, ...]]] = set()
+    self.closure_read_paths: set[tuple[str, tuple[str, ...]]] = set()
     self.closure_captured_types: dict[str, Type] | None = None
+    self.const_index_token: str | None = None
     self.is_borrowed_local: bool = False
     self.is_borrowed_unwrap: bool = False
     self.is_constant_expr: bool = False

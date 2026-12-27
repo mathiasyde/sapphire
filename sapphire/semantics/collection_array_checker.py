@@ -171,11 +171,13 @@ class CollectionArrayMixin:
     checker.expected_type = expected_fn_type
     recv_res = ArenaChecker.get_lvalue_path(checker.symbol_table, receiver)
     canon_recv_root: str | None = None
+    canon_recv_path: list[str] = []
     if recv_res:
       c_root, c_path = checker.canonicalize_lvalue_path(
         recv_res[0], recv_res[1]
       )
       canon_recv_root = c_root
+      canon_recv_path = c_path
       checker.temporary_frozen_lvalues.append(
         FrozenLvalue(
           root=c_root,
@@ -190,13 +192,27 @@ class CollectionArrayMixin:
     try:
       cb_type = checker.visit(callback_expr)
       if recv_res is not None and not isinstance(callback_expr, LambdaNode):
-        mut_caps, _, _ = BorrowChecker.collect_expr_closure_captures(
+        caps = BorrowChecker.collect_expr_closure_captures(
           checker, callback_expr
         )
-        mut_roots = {
-          checker.canonicalize_lvalue_path(n, [])[0] for n in mut_caps
-        }
-        if canon_recv_root in mut_roots:
+        # Canonicalize mutated capture paths and compare against the receiver
+        # path so pre-bound closures mutating disjoint sibling fields (e.g.
+        # `s.count` during `s.items.map(cb)`) match inline lambda semantics.
+        mut_paths = set(caps.mutated_paths)
+        covered_mut = {r for r, _ in mut_paths}
+        for root_name in caps.mutated - covered_mut:
+          mut_paths.add((root_name, ()))
+        has_conflict = False
+        for m_root, m_path in mut_paths:
+          cm_root, cm_path = checker.canonicalize_lvalue_path(
+            m_root, list(m_path)
+          )
+          if cm_root == canon_recv_root and BorrowChecker.paths_overlap(
+            cm_path, canon_recv_path
+          ):
+            has_conflict = True
+            break
+        if has_conflict:
           if isinstance(callback_expr, IdentifierNode):
             checker.error(
               f"Cannot pass closure '{callback_expr.name}' that mutates "

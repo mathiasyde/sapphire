@@ -1149,6 +1149,244 @@ class TestBorrowCheckerSoundness(TypeCheckerTestBase, unittest.TestCase):
       with self.subTest(code=code.strip().splitlines()[1]):
         self._check(code)
 
+  def test_local_constant_index_disjointness(self):
+    """Local immutable constant indices (int arithmetic, strings, enums) prove disjointness."""
+    valid = [
+      """
+      struct Box { var v: int; }
+      func swap_boxes(var a: Box, var b: Box) { let t = a.v; a.v = b.v; b.v = t; }
+      func main() {
+        var arr = [Box { v = 1 }, Box { v = 2 }, Box { v = 3 }];
+        let i = 0;
+        let j = 1;
+        let k = j + 1;
+        swap_boxes(arr[i], arr[j]);
+        swap_boxes(arr[j], arr[k]);
+        swap_boxes(arr[i], arr[i + 2]);
+        var b0 = arr[i];
+        var b1 = arr[j];
+        b0.v += b1.v;
+      }
+      """,
+      """
+      struct Box { var v: int; }
+      enum Slot { Left, Right }
+      func swap_boxes(var a: Box, var b: Box) { let t = a.v; a.v = b.v; b.v = t; }
+      func main() {
+        var by_name: [String: Box] = {"a": Box { v = 1 }, "b": Box { v = 2 }};
+        let k1 = "a";
+        let k2 = "b";
+        swap_boxes(by_name[k1], by_name[k2]);
+        var by_slot: [Slot: Box] = {Slot.Left: Box { v = 3 }, Slot.Right: Box { v = 4 }};
+        let e1 = Slot.Left;
+        let e2 = Slot.Right;
+        swap_boxes(by_slot[e1], by_slot[e2]);
+      }
+      """,
+    ]
+    for code in valid:
+      self._check(code)
+
+    invalid = [
+      # Same constant value via arithmetic
+      """
+      struct Box { var v: int; }
+      func swap_boxes(var a: Box, var b: Box) {}
+      func main() {
+        var arr = [Box { v = 1 }, Box { v = 2 }];
+        let i = 1;
+        let j = 2 - 1;
+        swap_boxes(arr[i], arr[j]);
+      }
+      """,
+      # Negative constant index wraps from end and can alias index 0
+      """
+      struct Box { var v: int; }
+      func swap_boxes(var a: Box, var b: Box) {}
+      func main() {
+        var arr = [Box { v = 1 }];
+        let i = -1;
+        let j = 0;
+        swap_boxes(arr[i], arr[j]);
+      }
+      """,
+      # Mutable var index is dynamic
+      """
+      struct Box { var v: int; }
+      func swap_boxes(var a: Box, var b: Box) {}
+      func main() {
+        var arr = [Box { v = 1 }, Box { v = 2 }];
+        var i = 0;
+        let j = 1;
+        swap_boxes(arr[i], arr[j]);
+      }
+      """,
+      # Parameter index is dynamic
+      """
+      struct Box { var v: int; }
+      func swap_boxes(var a: Box, var b: Box) {}
+      func main(i: int) {
+        var arr = [Box { v = 1 }, Box { v = 2 }];
+        let j = 1;
+        swap_boxes(arr[i], arr[j]);
+      }
+      """,
+      # Uninitialized let assigned in branches is dynamic
+      """
+      struct Box { var v: int; }
+      func swap_boxes(var a: Box, var b: Box) {}
+      func main(cond: bool) {
+        var arr = [Box { v = 1 }, Box { v = 2 }];
+        let i: int;
+        if cond { i = 0; } else { i = 1; }
+        let j = 1;
+        swap_boxes(arr[i], arr[j]);
+      }
+      """,
+      # Declaration-site evaluation prevents inner-scope shadowing aliasing hole
+      """
+      struct Box { var v: int; }
+      func swap_boxes(var a: Box, var b: Box) {}
+      func main() {
+        var arr = [Box { v = 1 }, Box { v = 2 }];
+        let a = 1;
+        {
+          let b = a;
+          let a = 0;
+          let c = 1;
+          swap_boxes(arr[b], arr[c]);
+        }
+      }
+      """,
+    ]
+    for code in invalid:
+      self._expect_error(code, "aliasing")
+
+  def test_field_path_closure_capture_aliasing(self):
+    """Closures check call-site aliasing at field and constant-index granularity."""
+    valid = [
+      # Disjoint field read + mutable arg, disjoint field write + mutable arg
+      """
+      struct Pair { var a: int; var b: int; }
+      func apply_int(var dst: int, f: () -> int): int { dst += f(); return dst; }
+      func run_both(var dst: int, f: () -> void) { dst += 1; f(); }
+      func main() {
+        var p = Pair { a = 10, b = 20 };
+        let _ = apply_int(p.b, () -> p.a);
+        run_both(p.b, () -> void { p.a += 5; });
+        let reader = () -> p.a;
+        let _ = apply_int(p.b, reader);
+        let nested = () -> int {
+          let inner = () -> p.a;
+          return inner();
+        };
+        let _ = apply_int(p.b, nested);
+      }
+      """,
+      # Constant-index array capture, local borrow capture, struct method capture,
+      # single closure touching overlapping indices internally, and pre-bound
+      # collection callback mutating sibling field.
+      """
+      struct Cell { var v: int; }
+      struct State {
+        var items: [int];
+        var count: int;
+        var left: Cell;
+        var right: Cell;
+      }
+      impl State {
+        var func bump_count() { self.count += 1; }
+      }
+      func apply_cell(var c: Cell, f: () -> int): int { c.v += f(); return c.v; }
+      func run_void(f: () -> void) { f(); }
+      func main(dyn_idx: int) {
+        var s = State {
+          items = [1, 2, 3],
+          count = 0,
+          left = Cell { v = 4 },
+          right = Cell { v = 5 },
+        };
+        let sub = s.left;
+        let _ = apply_cell(s.right, () -> sub.v);
+        let _ = apply_cell(s.right, () -> int { s.bump_count(); return s.count; });
+        let cb = (x: int) -> int { s.count += 1; return x * 2; };
+        let _ = s.items.map(cb);
+        let i = 0;
+        let j = 1;
+        var cells = [Cell { v = 1 }, Cell { v = 2 }];
+        let _ = apply_cell(cells[j], () -> cells[i].v);
+        // Single closure touching overlapping indices internally must not self-conflict.
+        run_void(() -> void { cells[0].v = 1; cells[dyn_idx].v = 2; });
+      }
+      """,
+    ]
+    for code in valid:
+      self._check(code)
+
+    invalid = [
+      # Same field read + mutable arg
+      """
+      struct Pair { var a: int; var b: int; }
+      func apply_int(var dst: int, f: () -> int): int { dst += f(); return dst; }
+      func main() {
+        var p = Pair { a = 1, b = 2 };
+        let _ = apply_int(p.a, () -> p.a);
+      }
+      """,
+      # Parent struct mutable arg + child field read in closure
+      """
+      struct Pair { var a: int; var b: int; }
+      func apply_pair(var dst: Pair, f: () -> int): int { dst.a += f(); return dst.a; }
+      func main() {
+        var p = Pair { a = 1, b = 2 };
+        let _ = apply_pair(p, () -> p.a);
+      }
+      """,
+      # Whole root read in closure + field mutable arg
+      """
+      struct Pair { var a: int; var b: int; }
+      func read_pair(x: Pair): int { return x.a; }
+      func apply_int(var dst: int, f: () -> int): int { dst += f(); return dst; }
+      func main() {
+        var p = Pair { a = 1, b = 2 };
+        let _ = apply_int(p.b, () -> read_pair(p));
+      }
+      """,
+      # Stored closure in struct capturing overlapping field
+      """
+      struct Pair { var a: int; var b: int; }
+      struct CbBox { var f: () -> int; }
+      func run(var dst: int, box: CbBox): int { dst += box.f(); return dst; }
+      func main() {
+        var p = Pair { a = 1, b = 2 };
+        let box = CbBox { f = () -> p.a };
+        let _ = run(p.a, box);
+      }
+      """,
+      # Pre-bound collection callback mutating the SAME field being iterated
+      """
+      struct State { var items: [int]; var count: int; }
+      func main() {
+        var s = State { items = [1, 2], count = 0 };
+        let cb = (x: int) -> int { s.items.push(x); return x; };
+        let _ = s.items.map(cb);
+      }
+      """,
+      # Prototype ancestor conflict still caught when closure reads descendant field
+      """
+      proto Node { var a: int = 1; var b: int = 2; }
+      func apply_int(var dst: int, f: () -> int): int { dst += f(); return dst; }
+      func main() {
+        var arena = Arena();
+        var base = Node { a = 1, b = 2 } in arena;
+        let child = clone base in arena;
+        let _ = apply_int(base.b, () -> child.a);
+      }
+      """,
+    ]
+    for code in invalid:
+      self._expect_error(code, "aliasing")
+
 
 if __name__ == "__main__":
   unittest.main()

@@ -160,3 +160,51 @@ func test_local_const_indices_and_closure_field_paths(): int {
   return party[0].hp + party[1].hp + party[2].hp + r1 + r2 + len_after +
       mapped[2] + state.a;
 }
+
+func branch_local_borrow(mutate_first: bool): int {
+  var a = Fighter { hp = 10 };
+  let b = a;
+  if mutate_first {
+    a.hp = 25;
+  } else {
+    return b.hp + 1;
+  }
+  return a.hp;
+}
+
+func branch_guard_map(drop_key: bool): int {
+  var scores: [String: int] = {"a": 10, "b": 20};
+  guard var val ?= scores.get("a") else { return -1; }
+  if drop_key {
+    scores.remove("a");
+  } else {
+    val = 42;
+  }
+  return scores.size() * 100 + (scores.get("a") ?? 0);
+}
+
+func branch_match_arms(mode: int): int {
+  var a = Fighter { hp = 7 };
+  let b = a;
+  let picked = match mode {
+    1 -> {
+      a.hp = 30;
+      yield a.hp;
+    },
+    2 -> {
+      let prev = b.hp;
+      a.hp = prev + 5;
+      yield a.hp;
+    },
+    ... -> b.hp
+  };
+  return picked;
+}
+
+@test
+func test_branch_aware_nll_if_else_and_match(): int {
+  let r1 = branch_local_borrow(true) + branch_local_borrow(false);
+  let r2 = branch_guard_map(true) + branch_guard_map(false);
+  let r3 = branch_match_arms(1) + branch_match_arms(2) + branch_match_arms(3);
+  return r1 + r2 + r3;
+}

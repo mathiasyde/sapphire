@@ -330,6 +330,7 @@ EXPECTATIONS: dict[str, dict[str, object]] = {
             "Nova:25|Nova:done"
         ),
         "test_local_const_indices_and_closure_field_paths": 159,
+        "test_branch_aware_nll_if_else_and_match": 427,
     },
     "codegen_parity_test.sp": {
         "test_struct_init_var_param_and_base_chain": 111616,

@@ -278,14 +278,18 @@ class MatchVisitorMixin(_TypeCheckerBase):
     opt_flags[1] = True
 
   def _check_match_arm_body(
-    self, case: Any, is_stmt: bool, case_types: list[Type]
+    self,
+    case: Any,
+    is_stmt: bool,
+    case_types: list[Type],
+    match_node: MatchExprNode | None = None,
   ) -> tuple[bool, bool]:
     """Type-checks a single match case body.
 
     Returns `(arm_diverges, has_unyielded_block)`.
     """
     if is_stmt:
-      self.visit(case.body)
+      self._visit_branch_with_nll_unfreeze(case.body, branch_owner=match_node)
       arm_diverges = (
         self._block_terminates(case.body)
         if isinstance(case.body, BlockNode)
@@ -311,7 +315,7 @@ class MatchVisitorMixin(_TypeCheckerBase):
 
     self._match_stack.append([])
     if isinstance(case.body, BlockNode):
-      self.visit(case.body)
+      self._visit_branch_with_nll_unfreeze(case.body, branch_owner=match_node)
       yields = self._match_stack.pop()
       all_yield_or_diverge = self._block_always_yields(case.body)
       arm_diverges = self._block_terminates(case.body)
@@ -334,7 +338,9 @@ class MatchVisitorMixin(_TypeCheckerBase):
       return False, True
 
     self._match_stack.pop()
-    expr_type = self.visit(case.body)
+    expr_type = self._visit_branch_with_nll_unfreeze(
+      case.body, branch_owner=match_node
+    )
     self._check_value_ownership_transfer(case.body, expr_type, node=case.body)
     case_types.append(expr_type)
     return False, False
@@ -517,7 +523,7 @@ class MatchVisitorMixin(_TypeCheckerBase):
         self.expected_type = pat_old_expected
 
       arm_diverges, arm_unyielded = self._check_match_arm_body(
-        case, is_stmt, case_types
+        case, is_stmt, case_types, match_node=node
       )
       if arm_unyielded:
         has_unyielded_block = True

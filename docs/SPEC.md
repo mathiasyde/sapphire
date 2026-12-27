@@ -422,10 +422,11 @@ if let active_target ?= target {
   binding is live, the source path or container is statically frozen against
   direct reassignment (`target = none;`), `move`, structural mutation
   (`remove`/`clear`), or conflicting borrows, preventing dangling interior
-  pointers. Field-disjoint mutations, `if var` / `guard var` mutations occurring
-  after the unwrapped binding's last use in the block (non-lexical lifetime
-  unfreezing), and mutations inside terminating early-return branches that do
-  not reference the unwrapped binding are permitted.
+  pointers. Field-disjoint mutations, mutations occurring after the borrowed or
+  unwrapped binding's last use in the block (non-lexical lifetime unfreezing),
+  mutations inside terminating early-return branches that do not reference the
+  binding, and mutations inside disjoint `if` / `else` or `match` arms when the
+  binding is not used after the branch (at the same loop depth) are permitted.
   - Arbitrary rvalue temporaries (such as general function call results) and
     immutable `let` sources remain rejected at compile time; use `if let` /
     `guard let` to read them.

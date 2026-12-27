@@ -1446,8 +1446,8 @@ class TestTypeCheckerOwnership(TypeCheckerTestBase, unittest.TestCase):
       func process(var a: Item, b: Item) {}
       func main() {
         var items = [Item { v = 1 }, Item { v = 2 }];
-        let i = 0;
-        let j = 1;
+        var i = 0;
+        var j = 1;
         process(items[i], items[j]);
       }
       """)
@@ -2323,7 +2323,7 @@ class TestTypeCheckerOwnership(TypeCheckerTestBase, unittest.TestCase):
       func duel(var a: Player, var b: Player) {}
       func main() {
         var ps = [Player { hp = 10 }, Player { hp = 20 }];
-        let i = 1;
+        var i = 1;
         duel(ps[0], ps[i]);
       }
       """)

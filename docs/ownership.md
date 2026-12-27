@@ -161,8 +161,27 @@ reassigned to a different value (`alias = other;` is rejected—edit fields on
 
 Sapphire uses **non-lexical lifetimes (NLL)** under the hood: the freeze does
 not last until the closing `}` of the function—it ends immediately after the
-last line that actually uses the borrowed binding (and early-exit branches like
-`if cond { return; }` unfreeze automatically if they don't touch the binding).
+last line that actually uses the borrowed binding. NLL is also **branch-aware**
+across `if` / `else` and `match` arms: terminating early-exit branches (`if
+cond { return; }`) and non-terminating sibling arms that do not touch the
+borrowed binding (when the binding is not used after the branch or carried
+across an enclosing loop) unfreeze automatically:
+
+```sapphire
+struct Box {
+  var x: int;
+}
+
+func update_or_read(cond: bool) {
+  var a = Box { x = 1 };
+  let b = a;
+  if cond {
+    a.x = 2; // OK: 'b' is not used in this arm or after the if/else
+  } else {
+    print(b.x);
+  }
+}
+```
 
 When you want an independent snapshot that does *not* freeze `a`, use `copy`:
 

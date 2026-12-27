@@ -38,7 +38,7 @@ omitted).
 | Priority | Proposal | Status |
 | :--- | :--- | :--- |
 | P0 | [Non-owning `Ref<T>` borrows in function parameters](#non-owning-reft-borrows-in-function-parameters) | Implemented |
-| P0 | [Branch-aware `if` and `else` NLL unfreezing](#branch-aware-if-and-else-nll-unfreezing) | Ready |
+| P0 | [Branch-aware `if` and `else` NLL unfreezing](#branch-aware-if-and-else-nll-unfreezing) | Implemented |
 | P0 | [Field-path closure capture aliasing and local constant index disjointness](#field-path-closure-capture-aliasing-and-local-constant-index-disjointness) | Implemented |
 | P0 | [Consuming parameters and consuming optional unwraps](#consuming-parameters-and-consuming-optional-unwraps) | Needs design |
 | P0 | [Optional ownership extraction (`opt.take()`)](#optional-ownership-extraction-opttake) | Needs design |
@@ -703,7 +703,7 @@ omitted).
 
 ### Branch-aware `if` and `else` NLL unfreezing
 
-* **Status**: Ready.
+* **Status**: Implemented.
 * **Priority**: `P0` — Eliminates one of the most surprising false-positive
   scope-bound exclusivity rejections (`let b = a; if cond { a.x = 2; } else {
   print(b.x); }`). Pure frontend NLL improvement with high daily DX payoff and

@@ -69,11 +69,23 @@ pipenv run sapphire samples/overview.sp -t lua
 
 ## 5. General Agent Guardrails
 
-* **Sync with `origin/main` first**: Always run `git fetch origin` and branch
-  from the latest `origin/main` (not a stale local `main`) before starting new
-  feature work or opening a PR. Before opening a stacked PR, verify whether the
-  base PR has already merged (`gh pr view <num> --json state`) and rebase onto
-  `origin/main` if so.
+* **Prefer `jj` over `git` directly**: Use Jujutsu (`jj`) rather than raw `git`
+  commands for version control (`jj status`, `jj diff`, `jj log`, `jj new`,
+  `jj commit`, `jj rebase`, `jj bookmark`, `jj git fetch`, `jj git push`)
+  whenever `jj` is installed (`.agents/setup.sh` preinstalls `jj` and colocates
+  it with `.git`; in a plain Git clone, run `jj git init --colocate` first).
+  Only invoke `git` directly when `jj` is unavailable or a helper script expects
+  a Git ref (for example, `tools/diff_coverage.py --base origin/main` compares
+  against Git `HEAD`, which maps to `@-` in colocated `jj` after committing).
+* **Sync with `main@origin` first**: Always fetch (`jj git fetch`) and start new
+  feature work on top of the latest `main@origin` (`jj new main@origin`) rather
+  than a stale local `main` bookmark. Create or update a bookmark on the
+  committed change (`jj bookmark set <name> -r @-`), push with
+  `jj git push -b <name>`, and pass `--head <name>` to `gh pr create` (since
+  colocated `jj` keeps Git on a detached `HEAD`). Before opening a stacked PR,
+  verify whether the base PR has already merged
+  (`gh pr view <num> --json state`) and rebase onto `main@origin`
+  (`jj rebase -s <rev> -d main@origin`) if so.
 * **Test coverage before refactoring**: Before refactoring code, verify that
   existing tests sufficiently cover the affected behavior (and add missing
   unit/integration tests or pin deterministic baselines first) so refactors are
@@ -174,9 +186,9 @@ pipenv run sapphire samples/overview.sp -t lua
   republish it via `write_to_file` (`Overwrite=true` with `ArtifactMetadata`)
   rather than only editing it in place with `replace_file_content`, so the UI
   artifact viewer refreshes to show the latest revision.
-* Before finalizing a plan or cutting a new branch, pull/sync from `main` (when
-  the working tree is clean) so file counts, baselines, and affected paths
-  reflect upstream.
+* Before finalizing a plan or starting a new change/branch, sync with
+  `main@origin` (`jj git fetch` and `jj new main@origin` when the working copy
+  is clean) so file counts, baselines, and affected paths reflect upstream.
 * For major new compiler subsystems or IR contracts, draft and sign off on a
   dedicated design-doc artifact before starting implementation, and break phases
   into commit-sized sub-phases with colocated unit tests in each commit.

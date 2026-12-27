@@ -52,6 +52,11 @@ document changes in real time, serving the following primary features:
 8. **Code actions & quick fixes**: Context-aware Quick Fix suggestions (e.g.,
    adding `var`, inserting `move`/`copy`, appending `.share()`, adding
    `@arena_safe`, or fixing null-literal typos).
+9. **Rename symbol**: Safe `prepareRename` + `rename` (`F2`) refactoring across
+   lexical scopes and workspace `.sp` files, updating declarations, references,
+   named call arguments, struct initializers, trait implementations, and
+   re-exports while blocking reserved words, read-only stdlib symbols, and
+   same-scope collisions.
 
 ## Requirements
 
@@ -73,6 +78,13 @@ document changes in real time, serving the following primary features:
   across local scopes, structs, traits, enums, and imported modules.
 - [hover_provider.py](hover_provider.py): Hover tooltip formatting with type
   signatures and doc comments.
+- [rename_provider.py](rename_provider.py): `textDocument/prepareRename` and
+  `textDocument/rename` provider with identifier/collision validation and
+  workspace-wide `WorkspaceEdit` generation.
+- [reference_collector.py](reference_collector.py): Lexically scoped and
+  semantic reference collection for rename refactoring.
+- [symbol_resolver.py](symbol_resolver.py) & [symbol_target.py](symbol_target.py):
+  Canonical cursor-to-symbol resolution and read-only boundary guardrails.
 - [signature_provider.py](signature_provider.py): Call signature help,
   parameter hints, and active parameter tracking.
 - [document_symbols.py](document_symbols.py): Translates AST declarations into

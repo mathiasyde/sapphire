@@ -129,13 +129,15 @@ class TestLspServerStdio(unittest.TestCase):
     )
     client = _StdioLspClient(proc)
     try:
-      # 1. Initialize handshake
+      # 1. Initialize handshake (advertising prepareRename client support)
       init_resp = client.request(
           "initialize",
           {
               "processId": os.getpid(),
               "rootUri": f"file://{_REPO_ROOT}",
-              "capabilities": {},
+              "capabilities": {
+                  "textDocument": {"rename": {"prepareSupport": True}}
+              },
           },
       )
       caps = init_resp["result"]["capabilities"]
@@ -145,6 +147,7 @@ class TestLspServerStdio(unittest.TestCase):
       self.assertIn("signatureHelpProvider", caps)
       self.assertTrue(caps.get("documentSymbolProvider"))
       self.assertIn("semanticTokensProvider", caps)
+      self.assertEqual(caps.get("renameProvider"), {"prepareProvider": True})
 
       client.notify("initialized", {})
 
@@ -208,7 +211,7 @@ class TestLspServerStdio(unittest.TestCase):
           def_resp["result"]["range"]["start"]["character"], decl_u16_col
       )
 
-      # 5. Document symbols
+      # 5. Document symbols + prepareRename & rename on emoji UTF-16 line
       sym_resp = client.request(
           "textDocument/documentSymbol",
           {"textDocument": {"uri": uri}},
@@ -216,6 +219,39 @@ class TestLspServerStdio(unittest.TestCase):
       sym_names = {s["name"] for s in sym_resp["result"]}
       self.assertIn("Counter", sym_names)
       self.assertIn("demo", sym_names)
+
+      prep_ok = client.request(
+          "textDocument/prepareRename",
+          {
+              "textDocument": {"uri": uri},
+              "position": {"line": 9, "character": decl_u16_col},
+          },
+      )
+      self.assertEqual(prep_ok["result"]["placeholder"], "c")
+      self.assertEqual(prep_ok["result"]["range"]["start"]["character"], decl_u16_col)
+
+      # Keyword `func` must be rejected by prepareRename
+      prep_kw = client.request(
+          "textDocument/prepareRename",
+          {
+              "textDocument": {"uri": uri},
+              "position": {"line": 8, "character": 0},
+          },
+      )
+      self.assertIsNone(prep_kw["result"])
+
+      ren_resp = client.request(
+          "textDocument/rename",
+          {
+              "textDocument": {"uri": uri},
+              "position": {"line": 10, "character": use_col},
+              "newName": "counter",
+          },
+      )
+      ren_edits = ren_resp["result"]["changes"][uri]
+      self.assertEqual(len(ren_edits), 2)
+      self.assertEqual(ren_edits[0]["range"]["start"]["character"], decl_u16_col)
+      self.assertEqual(ren_edits[0]["newText"], "counter")
 
       # 6. didChange introducing dot-completion & signature-help triggers
       source_v2 = source_v1.replace('return c.add(2, "ok");', "c.\n  c.add(2, ")
@@ -347,6 +383,19 @@ class TestLspServerStdio(unittest.TestCase):
         )
         self.assertIsNotNone(xdef_resp["result"])
         self.assertTrue(xdef_resp["result"]["uri"].endswith("helper_mod.sp"))
+
+        # Cross-file rename from caller.sp updates both closed helper_mod.sp and open caller.sp
+        xren_resp = client.request(
+            "textDocument/rename",
+            {
+                "textDocument": {"uri": caller_uri},
+                "position": {"line": 1, "character": caller_src.splitlines()[1].index("make_num")},
+                "newName": "build_num",
+            },
+        )
+        xchanges = xren_resp["result"]["changes"]
+        self.assertTrue(any(u.endswith("helper_mod.sp") for u in xchanges))
+        self.assertTrue(any(u.endswith("caller.sp") for u in xchanges))
 
         client.notify("textDocument/didSave", {"textDocument": {"uri": caller_uri}})
         client.notify(

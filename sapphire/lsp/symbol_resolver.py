@@ -1026,6 +1026,8 @@ def resolve_symbol_at_position(
       ls, ast, sym_table, node_types, uri, line, col - 1
     )
 
-  if target is None or is_readonly_uri(ls, target.defining_uri):
+  if target is None or is_readonly_uri(
+    ls, target.defining_uri, request_uri=uri
+  ):
     return None
   return target

@@ -184,7 +184,9 @@ def workspace_root_paths(ls: Any) -> list[Path]:
   return roots
 
 
-def is_readonly_uri(ls: Any, uri: str) -> bool:
+def is_readonly_uri(
+  ls: Any, uri: str, *, request_uri: str | None = None
+) -> bool:
   """Returns True if *uri* points into bundled stdlib or outside workspace."""
   if not uri or uri.startswith("untitled:") or not uri.startswith("file://"):
     return False
@@ -197,14 +199,24 @@ def is_readonly_uri(ls: Any, uri: str) -> bool:
   if lib_dir and resolved.is_relative_to(Path(lib_dir).resolve()):
     return True
 
-  # When workspace roots exist, disallow editing files outside all roots unless
-  # the file is explicitly open in the editor workspace.
+  # When workspace roots exist, allow files inside any root, currently open
+  # buffers, or siblings of the open requesting file (for ad-hoc directories).
   roots = workspace_root_paths(ls)
   if not roots:
     return False
   if any(resolved.is_relative_to(root) for root in roots):
     return False
-  return not ls.store.is_open(uri)
+  if ls.store.is_open(uri):
+    return False
+  if request_uri and request_uri.startswith("file://"):
+    req_fs = to_fs_path(request_uri)
+    if req_fs:
+      req_parent = Path(req_fs).resolve().parent
+      if req_parent != req_parent.parent and resolved.is_relative_to(
+        req_parent
+      ):
+        return False
+  return True
 
 
 def _span_contains_point(node: ASTNode, line: int, col: int) -> bool:

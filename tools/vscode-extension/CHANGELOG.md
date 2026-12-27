@@ -3,6 +3,15 @@
 All notable changes to the **Sapphire** VS Code extension will be documented in
 this file.
 
+## [Unreleased]
+
+### Added
+* **Rename Symbol (`F2`)** powered by `textDocument/prepareRename` and
+  `textDocument/rename`, supporting lexical scopes, named call arguments,
+  struct fields and initializers, trait and inherited methods, enum variants,
+  generic type parameters, import/export aliases, and workspace-wide
+  cross-file renames with collision and read-only stdlib protection.
+
 ## [0.1.0] - 2026-12-16
 
 Initial public release of the Sapphire VS Code extension.

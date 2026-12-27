@@ -21,6 +21,8 @@ from lsprotocol.types import (
   TEXT_DOCUMENT_DID_SAVE,
   TEXT_DOCUMENT_DOCUMENT_SYMBOL,
   TEXT_DOCUMENT_HOVER,
+  TEXT_DOCUMENT_PREPARE_RENAME,
+  TEXT_DOCUMENT_RENAME,
   TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL,
   TEXT_DOCUMENT_SIGNATURE_HELP,
   WORKSPACE_DID_CHANGE_WATCHED_FILES,
@@ -42,14 +44,19 @@ from lsprotocol.types import (
   HoverParams,
   Location,
   Position,
+  PrepareRenameParams,
+  PrepareRenamePlaceholder,
   PublishDiagnosticsParams,
   Range,
+  RenameOptions,
+  RenameParams,
   SemanticTokens,
   SemanticTokensLegend,
   SemanticTokensParams,
   SignatureHelp,
   SignatureHelpOptions,
   SignatureHelpParams,
+  WorkspaceEdit,
 )
 from pygls.lsp.server import LanguageServer
 
@@ -683,6 +690,24 @@ def code_action(
   return CodeActionProvider.provide_code_actions(ls, params)
 
 
+def prepare_rename(
+  ls: SapphireLanguageServer, params: PrepareRenameParams
+) -> PrepareRenamePlaceholder | None:
+  """Validates whether the symbol under the cursor can be renamed."""
+  from sapphire.lsp.rename_provider import RenameProvider
+
+  return RenameProvider.prepare_rename(ls, params)
+
+
+def rename(
+  ls: SapphireLanguageServer, params: RenameParams
+) -> WorkspaceEdit | None:
+  """Computes a WorkspaceEdit renaming the symbol under the cursor."""
+  from sapphire.lsp.rename_provider import RenameProvider
+
+  return RenameProvider.provide_rename(ls, params)
+
+
 def register_features(ls: SapphireLanguageServer) -> None:
   """Binds all Sapphire LSP feature handlers onto *ls*."""
   ls.feature(TEXT_DOCUMENT_DID_OPEN)(did_open)
@@ -711,6 +736,10 @@ def register_features(ls: SapphireLanguageServer) -> None:
     TEXT_DOCUMENT_CODE_ACTION,
     CodeActionOptions(code_action_kinds=[CodeActionKind.QuickFix]),
   )(code_action)
+  ls.feature(TEXT_DOCUMENT_PREPARE_RENAME)(prepare_rename)
+  ls.feature(
+    TEXT_DOCUMENT_RENAME, RenameOptions(prepare_provider=True)
+  )(rename)
 
 
 def _get_server_version() -> str:

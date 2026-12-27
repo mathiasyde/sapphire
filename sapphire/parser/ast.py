@@ -167,6 +167,9 @@ class BasicTypeNode(TypeNode):
 
   name: str
   type_args: list[TypeNode] = field(default_factory=list)
+  path_spans: list[NamedSpan] = field(
+    default_factory=list, init=False, repr=False
+  )
 
   def __post_init__(self) -> None:
     if self.type_args is None:
@@ -187,6 +190,12 @@ class ArrayTypeNode(TypeNode):
   element_type: TypeNode
   size: int | None = None
   size_expr: str | None = None
+  size_expr_span: SourceSpan | None = field(
+    default=None, init=False, repr=False
+  )
+  size_expr_path_spans: list[NamedSpan] = field(
+    default_factory=list, init=False, repr=False
+  )
 
 
 @dataclass(eq=False, slots=True)
@@ -252,6 +261,7 @@ class ImportStmtNode(ASTNode):
   path: str
   alias: str | None = None
   path_span: SourceSpan | None = field(default=None, init=False, repr=False)
+  alias_span: SourceSpan | None = field(default=None, init=False, repr=False)
 
 
 @dataclass(eq=False, slots=True)
@@ -263,6 +273,11 @@ class ExportSpecifierNode(ASTNode):
   symbol: str
   module_prefix: str | None = None
   alias: str | None = None
+  module_prefix_span: SourceSpan | None = field(
+    default=None, init=False, repr=False
+  )
+  symbol_span: SourceSpan | None = field(default=None, init=False, repr=False)
+  alias_span: SourceSpan | None = field(default=None, init=False, repr=False)
 
   @property
   def exported_name(self) -> str:
@@ -331,6 +346,12 @@ class StructDeclNode(DeclNode):
   parent_spans: list[NamedSpan] = field(
     default_factory=list, init=False, repr=False
   )
+  parent_path_spans: list[list[NamedSpan]] = field(
+    default_factory=list, init=False, repr=False
+  )
+  type_param_spans: list[NamedSpan] = field(
+    default_factory=list, init=False, repr=False
+  )
   annotations: list[AnnotationNode] = field(
     default_factory=list, init=False, repr=False
   )
@@ -356,6 +377,8 @@ class StructDeclNode(DeclNode):
     self.is_prototype = is_prototype
     self.type_params = type_params or []
     self.parent_spans: list[NamedSpan] = []
+    self.parent_path_spans: list[list[NamedSpan]] = []
+    self.type_param_spans: list[NamedSpan] = []
     self.annotations: list[AnnotationNode] = []
     self.comments: list[str] = []
 
@@ -410,6 +433,9 @@ class FuncDeclNode(DeclNode):
   annotations: list[AnnotationNode]
   type_params: list[str]
   base_initializers: list[CallNode]
+  type_param_spans: list[NamedSpan] = field(
+    default_factory=list, init=False, repr=False
+  )
 
   def __init__(
     self,
@@ -438,6 +464,7 @@ class FuncDeclNode(DeclNode):
     self.annotations = annotations or []
     self.type_params = type_params or []
     self.base_initializers = base_initializers or []
+    self.type_param_spans: list[NamedSpan] = []
     self.comments: list[str] = []
 
   @property
@@ -471,6 +498,12 @@ class ImplBlockNode(DeclNode):
   trait_name_span: SourceSpan | None = field(
     default=None, init=False, repr=False
   )
+  trait_path_spans: list[NamedSpan] = field(
+    default_factory=list, init=False, repr=False
+  )
+  type_param_spans: list[NamedSpan] = field(
+    default_factory=list, init=False, repr=False
+  )
 
   def __post_init__(self) -> None:
     if self.type_params is None:
@@ -494,6 +527,9 @@ class TraitMemberNode(ASTNode):
   annotations: list[AnnotationNode]
   type_params: list[str]
   body: BlockNode | None
+  type_param_spans: list[NamedSpan] = field(
+    default_factory=list, init=False, repr=False
+  )
 
   def __init__(
     self,
@@ -522,6 +558,7 @@ class TraitMemberNode(ASTNode):
     self.annotations = annotations or []
     self.type_params = type_params or []
     self.body = body
+    self.type_param_spans: list[NamedSpan] = []
 
   @property
   def return_type(self) -> TypeNode | None:
@@ -536,6 +573,9 @@ class TraitDeclNode(DeclNode):
   members: list[TraitMemberNode]
   type_params: list[str] = field(default_factory=list)
   annotations: list[AnnotationNode] = field(default_factory=list)
+  type_param_spans: list[NamedSpan] = field(
+    default_factory=list, init=False, repr=False
+  )
 
   def __post_init__(self) -> None:
     if self.type_params is None:
@@ -1007,6 +1047,9 @@ class IdentifierNode(ExprNode):
   """Represents an identifier/variable reference."""
 
   name: str
+  path_spans: list[NamedSpan] = field(
+    default_factory=list, init=False, repr=False
+  )
 
 
 @dataclass(eq=False, slots=True)
@@ -1169,6 +1212,9 @@ class StructInitializerNode(ExprNode):
   fields: list[ArgumentNode]
   arena_expr: ASTNode | None = None
   type_args: list[TypeNode] = field(default_factory=list)
+  path_spans: list[NamedSpan] = field(
+    default_factory=list, init=False, repr=False
+  )
 
   def __post_init__(self) -> None:
     if self.type_args is None:

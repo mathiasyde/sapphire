@@ -6,6 +6,7 @@ verifies that `validate_source` and every LSP provider handle malformed buffers
 and boundary cursor positions without raising unhandled exceptions.
 """
 
+import contextlib
 import os
 import random
 import unittest
@@ -16,14 +17,18 @@ from lsprotocol.types import (
   DefinitionParams,
   HoverParams,
   Position,
+  PrepareRenameParams,
+  RenameParams,
   SignatureHelpParams,
   TextDocumentIdentifier,
 )
+from pygls.exceptions import JsonRpcInvalidParams
 
 from sapphire.lsp.completion_provider import CompletionProvider
 from sapphire.lsp.definition_provider import DefinitionProvider
 from sapphire.lsp.document_symbols import extract_document_symbols
 from sapphire.lsp.hover_provider import HoverProvider
+from sapphire.lsp.rename_provider import RenameProvider
 from sapphire.lsp.semantic_tokens import find_node_at_position
 from sapphire.lsp.server import SapphireLanguageServer, validate_source
 from sapphire.lsp.signature_provider import SignatureProvider
@@ -165,6 +170,18 @@ class TestLspFuzz(unittest.TestCase):
           SignatureProvider.provide_signature_help(
               ls, SignatureHelpParams(text_document=doc_id, position=pos)
           )
+          RenameProvider.prepare_rename(
+              ls, PrepareRenameParams(text_document=doc_id, position=pos)
+          )
+          with contextlib.suppress(JsonRpcInvalidParams):
+            RenameProvider.provide_rename(
+                ls,
+                RenameParams(
+                    text_document=doc_id,
+                    position=pos,
+                    new_name="renamed_fuzz_sym",
+                ),
+            )
           CodeActionProvider.provide_code_actions(
               ls,
               CodeActionParams(

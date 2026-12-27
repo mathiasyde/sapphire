@@ -19,6 +19,10 @@ Visual Studio Code, powered by the Sapphire Language Server (`sapphire lsp`).
   scope identifiers, keywords, types, and annotations.
 * **Go to definition**: Jump to variable, function, struct, trait, enum, field,
   or imported declarations (`F12` / `Cmd+Click`).
+* **Rename symbol**: Refactor variables, parameters (including named
+  arguments), functions, structs, fields, methods, trait methods, enums,
+  generic type parameters, import aliases, and exported symbols across the
+  workspace (`F2` with preview via `Shift+Enter`).
 * **Signature help**: Parameter hints, doc comments, and active parameter
   tracking inside function, constructor, and method calls.
 * **Document symbols & outline**: Hierarchical outline, breadcrumbs, and Go to
@@ -29,8 +33,9 @@ Visual Studio Code, powered by the Sapphire Language Server (`sapphire lsp`).
 ## Requirements
 
 Static TextMate syntax highlighting works out of the box. For full IDE features
-(diagnostics, semantic tokens, completion, hover, go-to-definition, signature
-help, Quick Fixes), install the `sapphire-lang` CLI (Python 3.12+):
+(diagnostics, semantic tokens, completion, hover, go-to-definition, rename
+symbol, signature help, Quick Fixes), install the `sapphire-lang` CLI
+(Python 3.12+):
 
 ```bash
 pipx install sapphire-lang

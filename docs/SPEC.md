@@ -422,10 +422,11 @@ if let active_target ?= target {
   binding is live, the source path or container is statically frozen against
   direct reassignment (`target = none;`), `move`, structural mutation
   (`remove`/`clear`), or conflicting borrows, preventing dangling interior
-  pointers. Field-disjoint mutations, `if var` / `guard var` mutations occurring
-  after the unwrapped binding's last use in the block (non-lexical lifetime
-  unfreezing), and mutations inside terminating early-return branches that do
-  not reference the unwrapped binding are permitted.
+  pointers. Field-disjoint mutations, mutations occurring after the borrowed or
+  unwrapped binding's last use in the block (non-lexical lifetime unfreezing),
+  mutations inside terminating early-return branches that do not reference the
+  binding, and mutations inside disjoint `if` / `else` or `match` arms when the
+  binding is not used after the branch (at the same loop depth) are permitted.
   - Arbitrary rvalue temporaries (such as general function call results) and
     immutable `let` sources remain rejected at compile time; use `if let` /
     `guard let` to read them.
@@ -763,10 +764,15 @@ annotations, the compiler enforces compile-time **scope-bound exclusivity**:
   into the same collection with dynamic (or identical constant) indices and at
   least one is passed mutably (`var`), the compiler cannot prove the slots are
   distinct and rejects the call. Passing two elements at **provably distinct
-  compile-time constant indices** (such as `items[0]` and `items[1]`, or
-  `scores["a"]` and `scores["b"]`) is permitted. To swap two elements at
-  dynamic indices without triggering aliasing conflicts, use the built-in
-  `items.swap(i, j)` method.
+  compile-time constant indices** (literals, enum variants, module-level `let`
+  constants, or local immutable `let` bindings including non-negative constant
+  integer arithmetic such as `let j = i + 1;`) is permitted. To swap two
+  elements at dynamic indices without triggering aliasing conflicts, use the
+  built-in `items.swap(i, j)` method.
+* **Closure capture path granularity**: Closures passed as callees or arguments
+  track captured field and constant-index projections, so passing a closure
+  accessing `p.a` alongside a mutable `var` argument `p.b` is permitted while
+  overlapping paths remain rejected.
 * **Directional prototype-lineage exclusivity**: Because `proto` clones read
   unshadowed fields live from their prototype chain, mutably borrowing a
   prototype ancestor (`var base`) in the same call that borrows (mutably or
@@ -1593,11 +1599,13 @@ For long-lived objects, recursive data structures (trees, graphs), or instances
 that must outlive lexical scopes, Sapphire provides first-class smart pointers:
 
 * **Unique heap allocation (`Ref<T>`)**: Instantiated via `Ref(value)`.
-  Exclusive owner of underlying heap memory. Strictly move-only (`let b = move
-  a;`). Bypasses arena escape analysis, allowing instances to be returned
-  freely from functions. Mutating the inner payload (`r.field = x` or calling
-  `var func` methods) requires `r` to be declared with `var` (`var r =
-  Ref(value)`).
+  Exclusive owner of underlying heap memory. Strictly move-only in owning
+  contexts (`let b = move a;`), while passing a `Ref<T>` lvalue to a non-`var`
+  `Ref<T>` / `Ref<T>?` parameter (or auto-borrowing to `T` / `var T`) borrows
+  without consuming the caller's binding. Bypasses arena escape analysis,
+  allowing instances to be returned freely from functions. Mutating the inner
+  payload (`r.field = x` or calling `var func` methods) requires `r` to be
+  declared with `var` (`var r = Ref(value)`).
 * **Shared heap allocation (`SharedRef<T>`)**: Instantiated via `SharedRef(val)`
   or `SharedRef(move r)`. Reference-counted within the current isolate.
   Duplicate handles are created explicitly via `s.share()`. `SharedRef<T>` is

@@ -1664,6 +1664,369 @@ class TestControlFlowDiagnostics(TypeCheckerTestBase, unittest.TestCase):
     }
     """)
 
+  def test_branch_aware_if_else_nll_unfreezing(self):
+    """Disjoint if/else/else-if branches unfreeze dead borrows while keeping
+    live, loop-carried, and sibling-used borrows frozen.
+    """
+    # 1. Disjoint local borrows (`let` and `var`) across `if` / `else`
+    self._check("""
+    struct Box { var x: int; }
+    func update(cond: bool): int {
+      var a = Box { x = 1 };
+      let b = a;
+      if cond {
+        a.x = 2;
+      } else {
+        let seen = b.x;
+        return seen;
+      }
+      return a.x;
+    }
+    func update_flipped(cond: bool): int {
+      var a = Box { x = 1 };
+      var b = a;
+      if cond {
+        b.x = 3;
+      } else {
+        a.x = 2;
+      }
+      return a.x;
+    }
+    """)
+
+    # 2. `guard var` container unwrap with disjoint `if` / `else`
+    self._check("""
+    func edit_map(cond: bool): int {
+      var m: [String: int] = {"k": 10};
+      guard var v ?= m.get("k") else { return -1; }
+      if cond {
+        m.remove("k");
+      } else {
+        v = 42;
+      }
+      return m.size();
+    }
+    """)
+
+    # 3. `else if` chains (condition reading `b`, earlier arm reading `b`,
+    #    post-last-use inside arm, and nested `if`)
+    self._check("""
+    struct Box { var x: int; }
+    func chain(c1: bool, c2: bool): int {
+      var a = Box { x = 1 };
+      let b = a;
+      if c1 {
+        let v = b.x;
+        a.x = v + 1;
+      } else if c2 {
+        a.x = 2;
+      } else {
+        a.x = 3;
+      }
+      return a.x;
+    }
+    func cond_reads_borrow(c1: bool): int {
+      var a = Box { x = 1 };
+      let b = a;
+      if c1 {
+        a.x = 9;
+      } else if b.x > 0 {
+        a.x = 2;
+      } else {
+        return b.x;
+      }
+      return a.x;
+    }
+    func nested_if(c1: bool, c2: bool): int {
+      var a = Box { x = 1 };
+      let b = a;
+      {
+        if c1 {
+          if c2 {
+            a.x = 5;
+          } else {
+            return b.x;
+          }
+        } else {
+          a.x = 6;
+        }
+      }
+      return a.x;
+    }
+    """)
+
+    # 4. Negative: borrow still used after `if` must remain frozen
+    with self.assertRaises(SemanticError) as ctx_after:
+      self._check("""
+      struct Box { var x: int; }
+      func bad(cond: bool): int {
+        var a = Box { x = 1 };
+        let b = a;
+        if cond {
+          a.x = 2;
+        } else {
+          let z = 1;
+        }
+        return b.x;
+      }
+      """)
+    self.assertIn("while it is frozen", str(ctx_after.exception))
+
+    # 5. Negative: trailing use inside enclosing plain block `{ ... }`
+    with self.assertRaises(SemanticError) as ctx_blk:
+      self._check("""
+      struct Box { var x: int; }
+      func bad(cond: bool): int {
+        var a = Box { x = 1 };
+        let b = a;
+        {
+          if cond {
+            a.x = 2;
+          } else {
+            let z = 1;
+          }
+          let v = b.x;
+        }
+        return a.x;
+      }
+      """)
+    self.assertIn("while it is frozen", str(ctx_blk.exception))
+
+    # 6. Negative: loop back-edge (`while` and `for`) must not unfreeze
+    with self.assertRaises(SemanticError) as ctx_while:
+      self._check("""
+      struct Box { var x: int; }
+      func bad(cond: bool) {
+        var a = Box { x = 1 };
+        let b = a;
+        var i = 0;
+        while i < 2 {
+          if cond {
+            a.x = 2;
+          } else {
+            let v = b.x;
+          }
+          i += 1;
+        }
+      }
+      """)
+    self.assertIn("while it is frozen", str(ctx_while.exception))
+
+    with self.assertRaises(SemanticError) as ctx_for:
+      self._check("""
+      struct Box { var x: int; }
+      func bad(cond: bool) {
+        var a = Box { x = 1 };
+        let b = a;
+        for i in range(0, 2) {
+          if cond {
+            a.x = 2;
+          } else {
+            let v = b.x;
+          }
+        }
+      }
+      """)
+    self.assertIn("while it is frozen", str(ctx_for.exception))
+
+    # 7. Negative: mutation before use in same arm, and in `if` condition
+    with self.assertRaises(SemanticError) as ctx_same:
+      self._check("""
+      struct Box { var x: int; }
+      func bad(cond: bool): int {
+        var a = Box { x = 1 };
+        let b = a;
+        if cond {
+          a.x = 2;
+          return b.x;
+        } else {
+          return 0;
+        }
+      }
+      """)
+    self.assertIn("while it is frozen", str(ctx_same.exception))
+
+    with self.assertRaises(SemanticError) as ctx_cond:
+      self._check("""
+      struct Box { var x: int; }
+      func mutate(var b: Box): bool { b.x = 2; return true; }
+      func bad(): int {
+        var a = Box { x = 1 };
+        let b = a;
+        if mutate(a) {
+          return b.x;
+        }
+        return 0;
+      }
+      """)
+    self.assertIn("while it is frozen", str(ctx_cond.exception))
+
+    # 8. Negative: nested `if` when outer `then` still uses `b` afterward
+    with self.assertRaises(SemanticError) as ctx_nested:
+      self._check("""
+      struct Box { var x: int; }
+      func bad(c1: bool, c2: bool): int {
+        var a = Box { x = 1 };
+        let b = a;
+        if c1 {
+          if c2 {
+            a.x = 2;
+          }
+          return b.x;
+        }
+        return 0;
+      }
+      """)
+    self.assertIn("while it is frozen", str(ctx_nested.exception))
+
+    # 9. Negative: closure or coroutine capturing `b` in an arm keeps it frozen
+    with self.assertRaises(SemanticError) as ctx_closure:
+      self._check("""
+      struct Box { var x: int; }
+      func bad(cond: bool): int {
+        var a = Box { x = 1 };
+        let b = a;
+        if cond {
+          let f = () -> int { return b.x; };
+          a.x = 2;
+          return f();
+        } else {
+          return b.x;
+        }
+      }
+      """)
+    self.assertIn("while it is frozen", str(ctx_closure.exception))
+
+    with self.assertRaises(SemanticError) as ctx_coro:
+      self._check("""
+      struct Box { var x: int; }
+      func reader(b: Box): Coroutine<int> { yield b.x; }
+      func bad(cond: bool): int {
+        var a = Box { x = 1 };
+        let b = a;
+        if cond {
+          var g = reader(b);
+          a.x = 2;
+          return g.next() ?? 0;
+        } else {
+          return b.x;
+        }
+      }
+      """)
+    self.assertIn("while it is frozen", str(ctx_coro.exception))
+
+  def test_branch_aware_match_and_guard_nll_unfreezing(self):
+    """Verifies branch-aware NLL unfreezing across statement/value `match` arms
+    and `guard` else blocks, plus embedded sibling-use soundness.
+    """
+    # 1. Statement `match` and value-producing `match` (block + expression arms)
+    self._check("""
+    struct Box { var x: int; }
+    func bump(var b: Box): int { b.x += 10; return b.x; }
+    func stmt_match(mode: int): int {
+      var a = Box { x = 1 };
+      let b = a;
+      match mode {
+        1 -> { a.x = 2; },
+        2 -> { let v = b.x; a.x = v + 5; },
+        ... -> { let v = b.x; }
+      }
+      return a.x;
+    }
+    func value_match(mode: int): int {
+      var a = Box { x = 1 };
+      let b = a;
+      let res = match mode {
+        1 -> bump(a),
+        2 -> { a.x = 9; yield a.x; },
+        ... -> b.x
+      };
+      return res;
+    }
+    """)
+
+    # 2. `guard` else block with outer active borrow (`return` exits freeze)
+    self._check("""
+    struct Box { var x: int; }
+    func with_guard(cond: bool): int {
+      var a = Box { x = 1 };
+      let b = a;
+      guard cond else {
+        a.x = 99;
+        return a.x;
+      }
+      return b.x;
+    }
+    """)
+
+    # 3. Negative: post-`match` use keeps `a` frozen in all arms
+    with self.assertRaises(SemanticError) as ctx_post:
+      self._check("""
+      struct Box { var x: int; }
+      func bad(mode: int): int {
+        var a = Box { x = 1 };
+        let b = a;
+        match mode {
+          1 -> { a.x = 2; },
+          ... -> { let z = 0; }
+        }
+        return b.x;
+      }
+      """)
+    self.assertIn("while it is frozen", str(ctx_post.exception))
+
+    # 4. Negative: embedded `match` with sibling use of `b` in same statement
+    with self.assertRaises(SemanticError) as ctx_sib:
+      self._check("""
+      struct Box { var x: int; }
+      func bad(mode: int): int {
+        var a = Box { x = 1 };
+        let b = a;
+        let res = (match mode {
+          1 -> { a.x = 2; yield 1; },
+          ... -> 2
+        }) + b.x;
+        return res;
+      }
+      """)
+    self.assertIn("while it is frozen", str(ctx_sib.exception))
+
+    # 5. Negative: mutation in `match` subject while `b` is live in an arm
+    with self.assertRaises(SemanticError) as ctx_subj:
+      self._check("""
+      struct Box { var x: int; }
+      func mutate(var b: Box): int { b.x = 2; return 1; }
+      func bad(): int {
+        var a = Box { x = 1 };
+        let b = a;
+        return match mutate(a) {
+          1 -> b.x,
+          ... -> 0
+        };
+      }
+      """)
+    self.assertIn("while it is frozen", str(ctx_subj.exception))
+
+    # 6. Negative: `guard` inside a loop whose `else` breaks out to outer use
+    with self.assertRaises(SemanticError) as ctx_break:
+      self._check("""
+      struct Box { var x: int; }
+      func bad(cond: bool): int {
+        var a = Box { x = 1 };
+        let b = a;
+        var i = 0;
+        while i < 1 {
+          guard cond else {
+            a.x = 2;
+            break;
+          }
+          i += 1;
+        }
+        return b.x;
+      }
+      """)
+    self.assertIn("while it is frozen", str(ctx_break.exception))
+
 
 if __name__ == "__main__":
   unittest.main()

@@ -5,6 +5,7 @@ Composes `BorrowStackMixin` with lvalue-path and call-site aliasing checks.
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import Any
 
 from sapphire.parser.ast import (
@@ -42,7 +43,6 @@ from sapphire.semantics.arena_checker import (
 from sapphire.semantics.borrow_stack import BorrowStackMixin
 from sapphire.semantics.symbol_table import (
   CoroutineType,
-  EnumType,
   FunctionType,
   ModuleSymbol,
   NoneType,
@@ -58,65 +58,56 @@ from sapphire.semantics.symbol_table import (
 )
 
 
+@dataclass(slots=True)
+class ExprClosureCaptures:
+  """Collected closure capture roots, field paths, and types for an expr."""
+
+  mutated: set[str] = field(default_factory=set)
+  read: set[str] = field(default_factory=set)
+  captured_types: dict[str, Type] = field(default_factory=dict)
+  mutated_paths: set[tuple[str, tuple[str, ...]]] = field(default_factory=set)
+  read_paths: set[tuple[str, tuple[str, ...]]] = field(default_factory=set)
+
+  def copy(self) -> ExprClosureCaptures:
+    """Returns a shallow copy of all capture sets and type mappings."""
+    return ExprClosureCaptures(
+      mutated=set(self.mutated),
+      read=set(self.read),
+      captured_types=dict(self.captured_types),
+      mutated_paths=set(self.mutated_paths),
+      read_paths=set(self.read_paths),
+    )
+
+  def update(self, other: ExprClosureCaptures) -> None:
+    """Merges another ExprClosureCaptures record into this one."""
+    self.mutated.update(other.mutated)
+    self.read.update(other.read)
+    self.captured_types.update(other.captured_types)
+    self.mutated_paths.update(other.mutated_paths)
+    self.read_paths.update(other.read_paths)
+
+
 class BorrowChecker(BorrowStackMixin):
   """Validates stack borrows, container mutations, and aliasing."""
 
   @staticmethod
   def _const_index_segment(
-    symbol_table: SymbolTable, index_node: ASTNode
+    symbol_table: SymbolTable,
+    index_node: ASTNode,
+    _seen: set[int] | None = None,
   ) -> str:
     """Returns a constant index token for provably constant indices, or '[]'."""
-    from sapphire.parser.ast import LiteralNode
+    from sapphire.semantics.const_eval import const_index_segment
 
-    cur = index_node
-    if isinstance(cur, UnaryOpNode) and cur.op == "+":
-      cur = cur.expr
-    if isinstance(cur, LiteralNode):
-      if (
-        cur.lit_type == "int"
-        and isinstance(cur.value, int)
-        and not isinstance(cur.value, bool)
-        and cur.value >= 0
-      ):
-        return f"[#int:{cur.value}]"
-      if cur.lit_type == "string" and isinstance(cur.value, str):
-        from sapphire.common.string_escapes import decode_sapphire_string
+    return const_index_segment(symbol_table, index_node, _seen)
 
-        decoded = decode_sapphire_string(cur.value)
-        return f"[#str:{decoded!r}]"
-      return "[]"
-    if isinstance(cur, MemberAccessNode) and isinstance(
-      cur.receiver, IdentifierNode
-    ):
-      t_obj = symbol_table.lookup_type(cur.receiver.name)
-      if isinstance(t_obj, EnumType) and cur.member in t_obj.variants:
-        return f"[#enum:{t_obj.name}.{cur.member}]"
-      return "[]"
-    if isinstance(cur, IdentifierNode):
-      sym = symbol_table.lookup(cur.name)
-      if (
-        isinstance(sym, VariableSymbol)
-        and sym.is_constant_expr
-        and not sym.is_mutable
-        and sym.ast_decl is not None
-      ):
-        decl = sym.ast_decl
-        exprs = getattr(decl, "exprs", None)
-        names = getattr(decl, "names", None)
-        if (
-          isinstance(exprs, list)
-          and isinstance(names, list)
-          and cur.name in names
-        ):
-          idx = names.index(cur.name)
-          init_expr = (
-            exprs[0]
-            if len(exprs) == 1
-            else (exprs[idx] if idx < len(exprs) else None)
-          )
-          if init_expr is not None and init_expr is not index_node:
-            return BorrowChecker._const_index_segment(symbol_table, init_expr)
-    return "[]"
+  @staticmethod
+  def eval_const_index_token(
+    symbol_table: SymbolTable, expr: ASTNode
+  ) -> str | None:
+    """Evaluates *expr* to a constant index token at declaration time."""
+    seg = BorrowChecker._const_index_segment(symbol_table, expr)
+    return seg if seg != "[]" else None
 
   @staticmethod
   def paths_overlap(p1: list[str], p2: list[str]) -> bool:
@@ -509,30 +500,32 @@ class BorrowChecker(BorrowStackMixin):
   @staticmethod
   def collect_expr_closure_captures(
     checker: Any, expr: ASTNode | None
-  ) -> tuple[set[str], set[str], dict[str, Type]]:
-    """Recursively collects `(mutated, read, captured_types)` for closures
+  ) -> ExprClosureCaptures:
+    """Recursively collects capture roots, field paths, and types for closures
     referenced directly or stored inside structs, arrays, maps, or conditionals.
     """
-    mut_caps: set[str] = set()
-    read_caps: set[str] = set()
-    cap_types: dict[str, Type] = {}
+    out = ExprClosureCaptures()
     if expr is None:
-      return (mut_caps, read_caps, cap_types)
+      return out
     if isinstance(expr, LambdaNode):
       caps = checker.context.get_closure_captures(expr)
       if caps is not None:
-        mut_caps.update(caps.mutated)
-        read_caps.update(caps.read)
-        cap_types.update(caps.captured_types)
-      return (mut_caps, read_caps, cap_types)
+        out.mutated.update(caps.mutated)
+        out.read.update(caps.read)
+        out.mutated_paths.update(caps.mutated_paths)
+        out.read_paths.update(caps.read_paths)
+        out.captured_types.update(caps.captured_types)
+      return out
     if isinstance(expr, (IdentifierNode, MoveNode)):
       sym = checker.symbol_table.lookup(expr.name)
       if isinstance(sym, VariableSymbol):
-        mut_caps.update(sym.closure_mutated_captures)
-        read_caps.update(sym.closure_read_captures)
+        out.mutated.update(sym.closure_mutated_captures)
+        out.read.update(sym.closure_read_captures)
+        out.mutated_paths.update(sym.closure_mutated_paths)
+        out.read_paths.update(sym.closure_read_paths)
         if sym.closure_captured_types is not None:
-          cap_types.update(sym.closure_captured_types)
-      return (mut_caps, read_caps, cap_types)
+          out.captured_types.update(sym.closure_captured_types)
+      return out
     if isinstance(expr, MemberAccessNode):
       return BorrowChecker.collect_expr_closure_captures(checker, expr.receiver)
     if isinstance(expr, IndexExprNode):
@@ -541,67 +534,55 @@ class BorrowChecker(BorrowStackMixin):
       return BorrowChecker.collect_expr_closure_captures(checker, expr.expr)
     if isinstance(expr, StructInitializerNode):
       for f in expr.fields:
-        m, r, t = BorrowChecker.collect_expr_closure_captures(checker, f.expr)
-        mut_caps.update(m)
-        read_caps.update(r)
-        cap_types.update(t)
-      return (mut_caps, read_caps, cap_types)
+        out.update(BorrowChecker.collect_expr_closure_captures(checker, f.expr))
+      return out
     if isinstance(expr, ArrayLiteralNode):
       for elem in expr.elements:
-        m, r, t = BorrowChecker.collect_expr_closure_captures(checker, elem)
-        mut_caps.update(m)
-        read_caps.update(r)
-        cap_types.update(t)
-      return (mut_caps, read_caps, cap_types)
+        out.update(BorrowChecker.collect_expr_closure_captures(checker, elem))
+      return out
     if isinstance(expr, MapLiteralNode):
       for entry in expr.entries:
-        m1, r1, t1 = BorrowChecker.collect_expr_closure_captures(
-          checker, entry.key
+        out.update(
+          BorrowChecker.collect_expr_closure_captures(checker, entry.key)
         )
-        m2, r2, t2 = BorrowChecker.collect_expr_closure_captures(
-          checker, entry.value
+        out.update(
+          BorrowChecker.collect_expr_closure_captures(checker, entry.value)
         )
-        mut_caps.update(m1 | m2)
-        read_caps.update(r1 | r2)
-        cap_types.update(t1)
-        cap_types.update(t2)
-      return (mut_caps, read_caps, cap_types)
+      return out
     if isinstance(expr, TernaryExprNode):
-      m1, r1, t1 = BorrowChecker.collect_expr_closure_captures(
-        checker, expr.true_expr
+      out.update(
+        BorrowChecker.collect_expr_closure_captures(checker, expr.true_expr)
       )
-      m2, r2, t2 = BorrowChecker.collect_expr_closure_captures(
-        checker, expr.false_expr
+      out.update(
+        BorrowChecker.collect_expr_closure_captures(checker, expr.false_expr)
       )
-      mut_caps.update(m1 | m2)
-      read_caps.update(r1 | r2)
-      cap_types.update(t1)
-      cap_types.update(t2)
-      return (mut_caps, read_caps, cap_types)
+      return out
     if isinstance(expr, BinaryOpNode) and expr.op == "??":
-      m1, r1, t1 = BorrowChecker.collect_expr_closure_captures(
-        checker, expr.left
+      out.update(
+        BorrowChecker.collect_expr_closure_captures(checker, expr.left)
       )
-      m2, r2, t2 = BorrowChecker.collect_expr_closure_captures(
-        checker, expr.right
+      out.update(
+        BorrowChecker.collect_expr_closure_captures(checker, expr.right)
       )
-      mut_caps.update(m1 | m2)
-      read_caps.update(r1 | r2)
-      cap_types.update(t1)
-      cap_types.update(t2)
-      return (mut_caps, read_caps, cap_types)
+      return out
     if isinstance(expr, MatchExprNode):
+
+      def _eval_with_locals(
+        sub: ASTNode | None,
+        loc_caps: dict[str, ExprClosureCaptures],
+      ) -> ExprClosureCaptures:
+        if isinstance(sub, (IdentifierNode, MoveNode)) and sub.name in loc_caps:
+          return loc_caps[sub.name].copy()
+        return BorrowChecker.collect_expr_closure_captures(checker, sub)
 
       def _walk_match_closures(
         stmt: Any,
-        loc_caps: dict[str, tuple[set[str], set[str], dict[str, Type]]],
+        loc_caps: dict[str, ExprClosureCaptures],
       ) -> None:
         if stmt is None:
           return
         if isinstance(stmt, BlockNode):
-          blk_loc = {
-            k: (set(v[0]), set(v[1]), dict(v[2])) for k, v in loc_caps.items()
-          }
+          blk_loc = {k: v.copy() for k, v in loc_caps.items()}
           for s in stmt.statements:
             _walk_match_closures(s, blk_loc)
           return
@@ -615,7 +596,7 @@ class BorrowChecker(BorrowStackMixin):
             loc_caps[name] = (
               _eval_with_locals(init_e, loc_caps)
               if init_e is not None
-              else (set(), set(), {})
+              else ExprClosureCaptures()
             )
           return
         if isinstance(stmt, AssignmentNode):
@@ -627,9 +608,9 @@ class BorrowChecker(BorrowStackMixin):
             )
             if rhs is None:
               continue
-            rm, rr, rt = _eval_with_locals(rhs, loc_caps)
+            rcaps = _eval_with_locals(rhs, loc_caps)
             if isinstance(target, IdentifierNode) and target.name in loc_caps:
-              loc_caps[target.name] = (rm, rr, rt)
+              loc_caps[target.name] = rcaps
           return
         if isinstance(stmt, IfNode):
           _walk_match_closures(stmt.then_block, loc_caps)
@@ -642,66 +623,41 @@ class BorrowChecker(BorrowStackMixin):
           _walk_match_closures(stmt.block, loc_caps)
           return
         if isinstance(stmt, MatchExprNode):
-          m, r, t = BorrowChecker.collect_expr_closure_captures(checker, stmt)
-          mut_caps.update(m)
-          read_caps.update(r)
-          cap_types.update(t)
+          out.update(BorrowChecker.collect_expr_closure_captures(checker, stmt))
           return
         if isinstance(stmt, YieldNode):
           for yexpr in stmt.expressions:
-            m, r, t = _eval_with_locals(yexpr, loc_caps)
-            mut_caps.update(m)
-            read_caps.update(r)
-            cap_types.update(t)
-
-      def _eval_with_locals(
-        sub: ASTNode | None,
-        loc_caps: dict[str, tuple[set[str], set[str], dict[str, Type]]],
-      ) -> tuple[set[str], set[str], dict[str, Type]]:
-        if isinstance(sub, (IdentifierNode, MoveNode)) and sub.name in loc_caps:
-          m0, r0, t0 = loc_caps[sub.name]
-          return (set(m0), set(r0), dict(t0))
-        return BorrowChecker.collect_expr_closure_captures(checker, sub)
+            out.update(_eval_with_locals(yexpr, loc_caps))
 
       for case in expr.cases:
         if isinstance(case.body, BlockNode):
           _walk_match_closures(case.body, {})
         else:
-          m, r, t = BorrowChecker.collect_expr_closure_captures(
-            checker, case.body
+          out.update(
+            BorrowChecker.collect_expr_closure_captures(checker, case.body)
           )
-          mut_caps.update(m)
-          read_caps.update(r)
-          cap_types.update(t)
-      return (mut_caps, read_caps, cap_types)
+      return out
     if isinstance(expr, CallNode):
       ret_t = checker.node_types.get(expr)
       if BorrowChecker.type_can_hold_stack_borrow(
         ret_t, symbol_table=checker.symbol_table, checker=checker
       ):
         if isinstance(expr.callee, MemberAccessNode):
-          m, r, t = BorrowChecker.collect_expr_closure_captures(
-            checker, expr.callee.receiver
+          out.update(
+            BorrowChecker.collect_expr_closure_captures(
+              checker, expr.callee.receiver
+            )
           )
-          mut_caps.update(m)
-          read_caps.update(r)
-          cap_types.update(t)
         else:
-          m, r, t = BorrowChecker.collect_expr_closure_captures(
-            checker, expr.callee
+          out.update(
+            BorrowChecker.collect_expr_closure_captures(checker, expr.callee)
           )
-          mut_caps.update(m)
-          read_caps.update(r)
-          cap_types.update(t)
         for arg in expr.arguments:
-          m, r, t = BorrowChecker.collect_expr_closure_captures(
-            checker, arg.expr
+          out.update(
+            BorrowChecker.collect_expr_closure_captures(checker, arg.expr)
           )
-          mut_caps.update(m)
-          read_caps.update(r)
-          cap_types.update(t)
-      return (mut_caps, read_caps, cap_types)
-    return (mut_caps, read_caps, cap_types)
+      return out
+    return out
 
   @staticmethod
   def collect_expr_proto_ancestors(
@@ -846,17 +802,23 @@ class BorrowChecker(BorrowStackMixin):
     expr: ASTNode,
     borrows: list[tuple[str, list[str], bool]],
   ) -> None:
-    """Appends borrows for outer variables captured by a closure callee or
-    argument (including closures stored in struct fields or collections).
+    """Appends field-path borrows for outer variables captured by a closure
+    callee or argument (including closures in struct fields or collections).
     """
-    mut_caps, read_caps, _ = BorrowChecker.collect_expr_closure_captures(
-      checker, expr
-    )
-    for name in sorted(mut_caps):
-      c_root, c_path = checker.canonicalize_lvalue_path(name, [])
+    caps = BorrowChecker.collect_expr_closure_captures(checker, expr)
+    mut_paths = set(caps.mutated_paths)
+    covered_mut = {r for r, _ in mut_paths}
+    for name in caps.mutated - covered_mut:
+      mut_paths.add((name, ()))
+    read_paths = set(caps.read_paths)
+    covered_read = {r for r, _ in read_paths}
+    for name in (caps.read - caps.mutated) - covered_read:
+      read_paths.add((name, ()))
+    for root, path in sorted(mut_paths):
+      c_root, c_path = checker.canonicalize_lvalue_path(root, list(path))
       borrows.append((c_root, c_path, True))
-    for name in sorted(read_caps - mut_caps):
-      c_root, c_path = checker.canonicalize_lvalue_path(name, [])
+    for root, path in sorted(read_paths - mut_paths):
+      c_root, c_path = checker.canonicalize_lvalue_path(root, list(path))
       borrows.append((c_root, c_path, False))
 
   @staticmethod
@@ -885,6 +847,7 @@ class BorrowChecker(BorrowStackMixin):
     node: CallNode,
     borrows: list[tuple[str, list[str], bool]],
     receiver_count: int = 0,
+    borrow_groups: list[int] | None = None,
   ) -> None:
     """Checks pairwise exclusivity and prototype-ancestor conflicts among
     borrows.
@@ -892,7 +855,9 @@ class BorrowChecker(BorrowStackMixin):
     reported_recv_targets: set[int] = set()
     for i in range(len(borrows)):
       for j in range(i + 1, len(borrows)):
-        if i < receiver_count and j < receiver_count:
+        if (
+          borrow_groups is not None and borrow_groups[i] == borrow_groups[j]
+        ) or (i < receiver_count and j < receiver_count):
           continue
         if i < receiver_count and j in reported_recv_targets:
           continue
@@ -915,8 +880,8 @@ class BorrowChecker(BorrowStackMixin):
               hint = (
                 f"To swap two elements in a collection, use "
                 f"'{r1}.swap(i, j)'. For distinct constant positions, use "
-                "literal indices; otherwise bind a local snapshot with 'copy' "
-                "or pass the collection and indices."
+                "literal or local constant indices; otherwise bind a local "
+                "snapshot with 'copy' or pass the collection and indices."
               )
             elif (
               (not p1 and p2)
@@ -1044,19 +1009,39 @@ class BorrowChecker(BorrowStackMixin):
     mutably.
     """
     borrows: list[tuple[str, list[str], bool]] = []
+    borrow_groups: list[int] = []
+    next_group = 1
+
     BorrowChecker._collect_receiver_borrow(
       checker, node, is_constructor, borrows
     )
     receiver_count = len(borrows)
+    borrow_groups.extend([0] * receiver_count)
+
+    arg_start = len(borrows)
     BorrowChecker._collect_argument_borrows(
       checker, node, signature, is_constructor, borrows
     )
-    BorrowChecker._collect_closure_capture_borrows(
-      checker, node.callee, borrows
-    )
-    for arg in node.arguments:
-      BorrowChecker._collect_closure_capture_borrows(checker, arg.expr, borrows)
+    for _ in range(len(borrows) - arg_start):
+      borrow_groups.append(next_group)
+      next_group += 1
+
+    # Paths emitted from the same closure source share a group so a single
+    # closure touching overlapping paths internally (e.g. `arr[0]` and `arr[i]`)
+    # does not falsely conflict with itself while still conflicting with other
+    # arguments, the receiver, or other closures.
+    for cap_expr in (node.callee, *(arg.expr for arg in node.arguments)):
+      cap_start = len(borrows)
+      BorrowChecker._collect_closure_capture_borrows(checker, cap_expr, borrows)
+      if len(borrows) > cap_start:
+        borrow_groups.extend([next_group] * (len(borrows) - cap_start))
+        next_group += 1
+
     BorrowChecker._check_borrow_conflicts(
-      checker, node, borrows, receiver_count=receiver_count
+      checker,
+      node,
+      borrows,
+      receiver_count=receiver_count,
+      borrow_groups=borrow_groups,
     )
     BorrowChecker._check_inline_rvalue_proto_conflicts(checker, node, borrows)

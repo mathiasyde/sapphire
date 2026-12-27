@@ -192,6 +192,46 @@ class LowererRefsTest(unittest.TestCase):
     program = lower_source(src)
     assert_valid_mir(program)
 
+  def test_ref_lvalue_non_owning_borrow_and_optional_ref_view(self) -> None:
+    """Verifies Ref<T> lvalue borrows into Ref<T> and Ref<T>? without double-drop."""
+    src = """
+    struct Box {
+      var val: int;
+    }
+    struct Holder {
+      var item: Ref<Box>;
+    }
+    func read_ref(r: Ref<Box>): int {
+      return r.val;
+    }
+    func read_opt_ref(r: Ref<Box>?): int {
+      if let inner ?= r {
+        return inner.val;
+      }
+      return 0;
+    }
+    func exercise(): int {
+      let r = Ref(Box { val = 7 });
+      let h = Holder { item = Ref(Box { val = 11 }) };
+      let a = read_ref(r) + read_opt_ref(r);
+      let b = read_ref(h.item) + read_opt_ref(h.item);
+      return a + b + r.val;
+    }
+    """
+    program = lower_source(src)
+    assert_valid_mir(program)
+    fn = next(f for f in program.functions if f.name == "exercise")
+    from sapphire.mir.schema import OptionalType
+
+    opt_locals = [
+      loc
+      for loc in fn.locals
+      if isinstance(program.types[loc.type_id], OptionalType)
+    ]
+    self.assertTrue(opt_locals)
+    self.assertTrue(all(not loc.needs_drop for loc in opt_locals))
+    self.assertTrue(all(loc.is_borrowed_local for loc in opt_locals))
+
 
 if __name__ == "__main__":
   unittest.main()

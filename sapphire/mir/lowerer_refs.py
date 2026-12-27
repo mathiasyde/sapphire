@@ -33,6 +33,7 @@ from .schema import (
   AggregateRvalue,
   AssignStmt,
   BorrowOperand,
+  BorrowType,
   BorrowVarOperand,
   CopyOperand,
   DerefProj,
@@ -307,35 +308,53 @@ class _MirRefsLoweringMixin:
     if cur_tid == expected_inner_tid:
       return BorrowVarOperand(cur_lv) if mutable else BorrowOperand(cur_lv)
     expected_t = self._interner.get(expected_inner_tid)
-    if (
-      not mutable
-      and isinstance(expected_t, OptionalType)
-      and cur_tid == expected_t.inner
-      and cur_lv.projections
-    ):
-      # Synthesize a non-owning stack `Optional<T>` view (`needs_drop=False`,
-      # `is_borrowed_local=True`) for an immutable `borrow T?` call on a
-      # dereferenced smart ref. `MoveOperand(cur_lv)` copies payload bits
-      # without retaining RC fields (which this non-owning view never releases),
-      # and its `DerefProj` keeps the outer smart ref live in drop elaboration.
-      tmp = fb.alloc_local(
-        expected_inner_tid,
-        mutable=False,
-        needs_drop=False,
-        is_borrowed_local=True,
-        span=span,
-      )
-      fb.emit(
-        AssignStmt(
-          lvalue=Lvalue(local=tmp),
-          rvalue=AggregateRvalue(
-            aggregate_kind=OptionalAggregate(inner_type=expected_t.inner),
-            fields=(MoveOperand(cur_lv),),
-          ),
+    if not mutable and isinstance(expected_t, OptionalType):
+      view_lv: Lvalue | None = None
+      if actual_tid == expected_t.inner:
+        # Take a non-owning `borrow T` first and deref it so `MoveOperand`
+        # copies payload bits without retaining RC fields (which this
+        # `needs_drop=False` view never releases) and without marking `lv`
+        # (including bare locals, `__init__` fields, or unwrapped optionals)
+        # moved in `drop_elaboration`.
+        ptr_tid = self._interner.intern(
+          BorrowType(inner=actual_tid, mutable=False)
+        )
+        ptr_loc = fb.alloc_local(
+          ptr_tid,
+          mutable=False,
+          needs_drop=False,
+          is_borrowed_local=True,
           span=span,
         )
-      )
-      return BorrowOperand(Lvalue(local=tmp))
+        fb.emit(
+          AssignStmt(
+            lvalue=Lvalue(local=ptr_loc),
+            rvalue=UseRvalue(BorrowOperand(lv)),
+            span=span,
+          )
+        )
+        view_lv = Lvalue(local=ptr_loc, projections=(DerefProj(),))
+      elif cur_tid == expected_t.inner and cur_lv.projections:
+        view_lv = cur_lv
+      if view_lv is not None:
+        tmp = fb.alloc_local(
+          expected_inner_tid,
+          mutable=False,
+          needs_drop=False,
+          is_borrowed_local=True,
+          span=span,
+        )
+        fb.emit(
+          AssignStmt(
+            lvalue=Lvalue(local=tmp),
+            rvalue=AggregateRvalue(
+              aggregate_kind=OptionalAggregate(inner_type=expected_t.inner),
+              fields=(MoveOperand(view_lv),),
+            ),
+            span=span,
+          )
+        )
+        return BorrowOperand(Lvalue(local=tmp))
     return None
 
   def _lower_ref_constructor_call(

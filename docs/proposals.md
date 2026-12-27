@@ -28,17 +28,18 @@ MIR/LLVM/runtime implementation cost** ([MIR design](mir_design.md)):
 * **`—` (Rejected):** Deliberately omitted as incompatible with Sapphire's
   core design principles.
 
-Status labels track design readiness independently of priority: **`Ready`**
-(direction and semantics are clear enough to implement directly), **`Needs
-design`** (direction is desired, but syntax, edge cases, or lowering need a
-design pass first), **`Under evaluation`** (still weighing whether the change
-is worth adding), and **`Rejected`** (deliberately omitted).
+Status labels track design readiness independently of priority:
+**`Implemented`** (shipped on `main`), **`Ready`** (direction and semantics are
+clear enough to implement directly), **`Needs design`** (direction is desired,
+but syntax, edge cases, or lowering need a design pass first), **`Under
+evaluation`** (still weighing whether the change is worth adding), and
+**`Rejected`** (deliberately omitted).
 
 | Priority | Proposal | Status |
 | :--- | :--- | :--- |
-| P0 | [Non-owning `Ref<T>` borrows in function parameters](#non-owning-reft-borrows-in-function-parameters) | Ready |
-| P0 | [Branch-aware `if` and `else` NLL unfreezing](#branch-aware-if-and-else-nll-unfreezing) | Ready |
-| P0 | [Field-path closure capture aliasing and local constant index disjointness](#field-path-closure-capture-aliasing-and-local-constant-index-disjointness) | Ready |
+| P0 | [Non-owning `Ref<T>` borrows in function parameters](#non-owning-reft-borrows-in-function-parameters) | Implemented |
+| P0 | [Branch-aware `if` and `else` NLL unfreezing](#branch-aware-if-and-else-nll-unfreezing) | Implemented |
+| P0 | [Field-path closure capture aliasing and local constant index disjointness](#field-path-closure-capture-aliasing-and-local-constant-index-disjointness) | Implemented |
 | P0 | [Consuming parameters and consuming optional unwraps](#consuming-parameters-and-consuming-optional-unwraps) | Needs design |
 | P0 | [Optional ownership extraction (`opt.take()`)](#optional-ownership-extraction-opttake) | Needs design |
 | P0 | [Move-only traits (`Trait` move-only by default vs. `@move_only trait`)](#move-only-traits) | Needs design |
@@ -609,7 +610,7 @@ is worth adding), and **`Rejected`** (deliberately omitted).
 
 ### Non-owning `Ref<T>` borrows in function parameters
 
-* **Status**: Ready.
+* **Status**: Implemented.
 * **Priority**: `P0` — Fixes a sharp, surprising inconsistency where `func
   helper(node: Ref<T>)` consumes `move r` at the call site yet still treats
   `node` as borrowed inside `helper`. Should ship directly alongside consuming
@@ -702,7 +703,7 @@ is worth adding), and **`Rejected`** (deliberately omitted).
 
 ### Branch-aware `if` and `else` NLL unfreezing
 
-* **Status**: Ready.
+* **Status**: Implemented.
 * **Priority**: `P0` — Eliminates one of the most surprising false-positive
   scope-bound exclusivity rejections (`let b = a; if cond { a.x = 2; } else {
   print(b.x); }`). Pure frontend NLL improvement with high daily DX payoff and
@@ -719,7 +720,7 @@ is worth adding), and **`Rejected`** (deliberately omitted).
 
 ### Field-path closure capture aliasing and local constant index disjointness
 
-* **Status**: Ready.
+* **Status**: Implemented.
 * **Priority**: `P0` — Small, surgical pure-frontend precision fixes that
   remove frustrating false-positive aliasing rejections (`apply(p.b, () ->
   p.a)` and `f(arr[i], arr[j])` with immutable local indices) with zero MIR or

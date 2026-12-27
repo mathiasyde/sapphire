@@ -6,6 +6,7 @@ Extracted from `sapphire/semantics/control_flow_visitor.py`.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from dataclasses import fields as dataclass_fields
 from typing import TYPE_CHECKING, Any
 
@@ -26,6 +27,7 @@ from sapphire.parser.ast import (
   LiteralNode,
   MatchExprNode,
   MemberAccessNode,
+  MoveNode,
   ReturnNode,
   VarDeclNode,
   WhileNode,
@@ -56,6 +58,17 @@ if TYPE_CHECKING:
   from sapphire.semantics.type_checker import TypeChecker as _TypeCheckerBase
 else:
   _TypeCheckerBase = object
+
+
+@dataclass(slots=True)
+class _ActiveNllFreeze:
+  """Tracks a live unwrap, local-borrow, or closure/coroutine NLL freeze."""
+
+  scope: Any
+  alias_names: set[str]
+  freeze_entry: FrozenLvalue
+  freeze_loop_depth: int
+  live_after_current_stmt: bool = True
 
 
 class NllUnwrapMixin(_TypeCheckerBase):
@@ -131,46 +144,186 @@ class NllUnwrapMixin(_TypeCheckerBase):
   def _block_always_returns(self, block: BlockNode) -> bool:
     return any(self._stmt_always_returns(stmt) for stmt in block.statements)
 
-  def _visit_block_with_terminating_unfreeze(self, block: BlockNode) -> None:
-    """Temporarily unfreezes active unwrap/borrow bindings on branches that exit
-    the unwrap scope.
-
-    Under control-flow-aware non-lexical lifetime analysis, a terminating branch
-    that leaves the enclosing `if var` / `guard var` / `if let` / `guard let`
-    scope without referencing the unwrapped binding (or any live alias/coroutine
-    borrowing it) cannot fall through to later uses of that binding.
-    Inner-loop `break` / `continue` only exit the loop, not an outer unwrap, so
-    unfreezing inside an inner loop requires an unconditional `return`.
+  def _find_last_use_for_names(
+    self, stmts: Sequence[ASTNode], names: set[str], start_idx: int
+  ) -> int:
+    """Returns last index in *stmts* referencing any name in *names*, `len` if
+    captured by a lambda, or `-1` if unused.
     """
-    active = self._active_unwrap_freezes
-    temporarily_unfrozen = []
-    if (
-      active and isinstance(block, BlockNode) and self._block_terminates(block)
-    ):
-      always_returns = self._block_always_returns(block)
-      for entry in active:
-        unwrap_scope, alias_names, freeze_entry, freeze_loop_depth = entry
-        exits_unwrap_scope = always_returns or (
-          self.loop_depth == freeze_loop_depth
-        )
-        names_to_check = (
-          alias_names if isinstance(alias_names, set) else {alias_names}
-        )
+    last_idx = -1
+    for idx in range(start_idx, len(stmts)):
+      stmt = stmts[idx]
+      for name in names:
+        if self._ast_captures_ident_in_lambda(stmt, name):
+          return len(stmts)
+        if self._ast_references_ident(stmt, name):
+          last_idx = idx
+    return last_idx
+
+  def _ast_references_any_outside(
+    self, root: Any, excluded: ASTNode, names: set[str]
+  ) -> bool:
+    """Returns True if *root* references any name in *names* outside the
+    *excluded* subtree (by object identity).
+    """
+    if root is None or root is excluded:
+      return False
+    if isinstance(root, list):
+      return any(
+        self._ast_references_any_outside(item, excluded, names) for item in root
+      )
+    if isinstance(root, (IdentifierNode, MoveNode)):
+      return root.name in names
+    if isinstance(root, ASTNode):
+      for f in dataclass_fields(root):
+        val = getattr(root, f.name)
+        if isinstance(val, (ASTNode, list)) and (
+          self._ast_references_any_outside(val, excluded, names)
+        ):
+          return True
+    return False
+
+  def _collect_branch_dying_freezes(
+    self, arm: ASTNode, *, branch_owner: ASTNode | None = None
+  ) -> list[_ActiveNllFreeze]:
+    """Returns active NLL freezes that cannot remain live after *arm*."""
+    active: list[_ActiveNllFreeze] = self._active_unwrap_freezes
+    if not active:
+      return []
+    arm_terminates = (
+      self._block_terminates(arm)
+      if isinstance(arm, BlockNode)
+      else self._statement_terminates(arm)
+    )
+    always_returns = (
+      self._block_always_returns(arm)
+      if isinstance(arm, BlockNode)
+      else self._stmt_always_returns(arm)
+    )
+    dying: list[_ActiveNllFreeze] = []
+    cur_stmt = self._current_nll_stmt
+    for entry in active:
+      if entry.freeze_entry not in entry.scope.frozen_lvalues:
+        continue
+      same_loop = self.loop_depth == entry.freeze_loop_depth
+      if arm_terminates and (always_returns or same_loop):
+        dying.append(entry)
+        continue
+      if not entry.live_after_current_stmt and same_loop:
+        # An embedded expression (e.g. `(match m { ... }) + b.x`) must not
+        # unfreeze if a sibling subexpression in the same statement uses `b`.
         if (
-          exits_unwrap_scope
-          and freeze_entry in unwrap_scope.frozen_lvalues
-          and not any(
-            self._ast_references_ident(block, name) for name in names_to_check
+          branch_owner is not None
+          and cur_stmt is not None
+          and cur_stmt is not branch_owner
+          and self._ast_references_any_outside(
+            cur_stmt, branch_owner, entry.alias_names
           )
         ):
-          unwrap_scope.frozen_lvalues.remove(freeze_entry)
-          temporarily_unfrozen.append((unwrap_scope, freeze_entry))
+          continue
+        dying.append(entry)
+    return dying
+
+  @staticmethod
+  def _restore_temp_unfrozen(
+    temporarily_unfrozen: list[tuple[Any, FrozenLvalue]],
+  ) -> None:
+    """Restores freezes temporarily released inside a branch arm."""
+    for unwrap_scope, freeze_entry in temporarily_unfrozen:
+      if freeze_entry not in unwrap_scope.frozen_lvalues:
+        unwrap_scope.frozen_lvalues.append(freeze_entry)
+
+  def _visit_branch_block_with_nll(
+    self,
+    arm: BlockNode,
+    dying: list[_ActiveNllFreeze],
+    initial_freezes: list[tuple[str, FrozenLvalue]] | None,
+    freeze_scope: Any,
+  ) -> None:
+    """Visits a `BlockNode` branch arm with branch-aware NLL unfreezing."""
+    temporarily_unfrozen: list[tuple[Any, FrozenLvalue]] = []
+    branch_local: list[list[Any]] = []
+    for entry in dying:
+      last_in_arm = self._find_last_use_for_names(
+        arm.statements, entry.alias_names, 0
+      )
+      if last_in_arm == -1:
+        entry.scope.frozen_lvalues.remove(entry.freeze_entry)
+        temporarily_unfrozen.append((entry.scope, entry.freeze_entry))
+      elif last_in_arm < len(arm.statements):
+        branch_local.append([entry, last_in_arm, set(entry.alias_names)])
     try:
-      self.visit(block)
+      self.symbol_table.enter_scope()
+      try:
+        self._visit_stmts_with_unwrap_nll(
+          arm.statements,
+          initial_freezes=initial_freezes,
+          freeze_scope=freeze_scope,
+          inherited_dying=branch_local,
+          temporarily_unfrozen_out=temporarily_unfrozen,
+        )
+      finally:
+        cur_scope = self.symbol_table.current_scope
+        self._restore_moved_symbols(
+          {s for s in self.moved_symbols if s.scope_defined != cur_scope}
+        )
+        self.uninitialized_symbols = {
+          s for s in self.uninitialized_symbols if s.scope_defined != cur_scope
+        }
+        self.symbol_table.exit_scope()
     finally:
-      for unwrap_scope, freeze_entry in temporarily_unfrozen:
-        if freeze_entry not in unwrap_scope.frozen_lvalues:
-          unwrap_scope.frozen_lvalues.append(freeze_entry)
+      self._restore_temp_unfrozen(temporarily_unfrozen)
+
+  def _visit_branch_with_nll_unfreeze(
+    self,
+    arm: ASTNode,
+    *,
+    branch_owner: ASTNode | None = None,
+    initial_freezes: list[tuple[str, FrozenLvalue]] | None = None,
+    freeze_scope: Any = None,
+  ) -> Any:
+    """Visits an `if`/`else`/`guard`/`match` arm with branch-aware NLL.
+
+    A freeze may unfreeze inside *arm* either when *arm* exits the freeze's
+    scope (terminating branch) or when the freeze is not live after the
+    enclosing branch statement at the same loop depth. Unfrozen entries are
+    restored on exit so sibling arms independently observe the active freeze.
+    """
+    if isinstance(arm, IfNode):
+      # Keep active freezes live while checking `else if` condition/bindings,
+      # and rebind `_current_nll_stmt` to the nested `IfNode` so its arms do
+      # not treat uses in earlier mutually exclusive arms as sibling uses.
+      prev_stmt = self._current_nll_stmt
+      self._current_nll_stmt = arm
+      try:
+        return self.visit(arm)
+      finally:
+        self._current_nll_stmt = prev_stmt
+
+    dying = self._collect_branch_dying_freezes(arm, branch_owner=branch_owner)
+    if isinstance(arm, BlockNode):
+      self._visit_branch_block_with_nll(
+        arm, dying, initial_freezes, freeze_scope
+      )
+      return None
+
+    temporarily_unfrozen: list[tuple[Any, FrozenLvalue]] = []
+    for entry in dying:
+      if not any(
+        self._ast_references_ident(arm, name)
+        or self._ast_captures_ident_in_lambda(arm, name)
+        for name in entry.alias_names
+      ):
+        entry.scope.frozen_lvalues.remove(entry.freeze_entry)
+        temporarily_unfrozen.append((entry.scope, entry.freeze_entry))
+    try:
+      return self.visit(arm)
+    finally:
+      self._restore_temp_unfrozen(temporarily_unfrozen)
+
+  def _visit_block_with_terminating_unfreeze(self, block: BlockNode) -> None:
+    """Backward-compatible wrapper for `_visit_branch_with_nll_unfreeze`."""
+    self._visit_branch_with_nll_unfreeze(block)
 
   def _block_terminates(self, block: BlockNode) -> bool:
     return any(self._statement_terminates(stmt) for stmt in block.statements)
@@ -548,35 +701,191 @@ class NllUnwrapMixin(_TypeCheckerBase):
     _walk(stmt, frozenset(), True)
     return holders
 
+  def _register_holder_capture_freezes(
+    self,
+    holder_sym: VariableSymbol,
+    borrowed_names: set[str],
+    all_caps: set[str],
+    holder_last_idx: int,
+    stmt: ASTNode,
+    stmts: Sequence[ASTNode],
+    active_scope: Any,
+    tracked: list[list[Any]],
+  ) -> int:
+    """Registers or extends capture freezes for *holder_sym*."""
+    pushed = 0
+    is_coro = self._type_contains_coroutine(holder_sym.symbol_type)
+    last_node = (
+      stmts[holder_last_idx] if 0 <= holder_last_idx < len(stmts) else None
+    )
+    last_line = last_node.start_line if last_node is not None else None
+    for b_name in sorted(all_caps):
+      b_sym = self.symbol_table.lookup(b_name)
+      if (
+        not isinstance(b_sym, VariableSymbol)
+        or b_sym.scope_defined is None
+        or b_sym.scope_defined.parent is None
+      ):
+        continue
+      # Skip immutable copyable captures unless explicitly stack-borrowed.
+      if (
+        b_sym.symbol_type.is_implicitly_copyable_type(self.symbol_table)
+        and not b_sym.is_mutable
+        and b_name not in borrowed_names
+      ):
+        continue
+      canon_root, canon_path = self.canonicalize_lvalue_path(b_name, [])
+      if is_coro and b_name in borrowed_names:
+        kind, reason = "coroutine_borrow", f"live coroutine '{holder_sym.name}'"
+      else:
+        kind = "stack_borrow_move_only"
+        reason = f"live closure '{holder_sym.name}'"
+      existing = next(
+        (
+          rec
+          for rec in tracked
+          if rec[1].holder_symbol is holder_sym
+          and rec[1].root == canon_root
+          and rec[1].path == canon_path
+          and rec[1].kind == kind
+        ),
+        None,
+      )
+      if existing is not None:
+        if holder_last_idx > existing[2]:
+          existing[2] = holder_last_idx
+          existing[1].last_use_line = last_line
+          existing[1].last_use_node = last_node
+        continue
+      fe = FrozenLvalue(
+        root=canon_root,
+        path=canon_path,
+        reason=reason,
+        kind=kind,
+        holder_name=holder_sym.name,
+        bind_line=stmt.start_line,
+        bind_node=stmt,
+        last_use_line=last_line,
+        last_use_node=last_node,
+        is_mutable=False,
+        holder_symbol=holder_sym,
+      )
+      active_scope.frozen_lvalues.append(fe)
+      aliases: set[str] = {holder_sym.name}
+      ae = _ActiveNllFreeze(active_scope, aliases, fe, self.loop_depth)
+      self._active_unwrap_freezes.append(ae)
+      pushed += 1
+      tracked.append([holder_sym.name, fe, holder_last_idx, aliases, ae])
+    return pushed
+
+  def _propagate_stmt_holder_nll(
+    self,
+    stmt: ASTNode,
+    s_idx: int,
+    stmts: Sequence[ASTNode],
+    active_scope: Any,
+    tracked: list[list[Any]],
+    outer_recs: tuple[list[Any], ...],
+  ) -> int:
+    """Propagates NLL freezes from closures/coroutines created or updated by
+    *stmt*. Returns the number of newly pushed active freeze entries.
+    """
+    pushed = 0
+    for holder_sym in self._collect_stmt_holder_symbols(stmt):
+      borrowed_names = set(holder_sym.stack_borrow_symbols)
+      closure_caps = set(holder_sym.closure_read_captures) | set(
+        holder_sym.closure_mutated_captures
+      )
+      all_caps = (borrowed_names | closure_caps) - {holder_sym.name}
+      if not all_caps:
+        continue
+
+      holder_last_idx = self._find_last_use_for_names(
+        stmts, {holder_sym.name}, s_idx + 1
+      )
+      body_scope = self.symbol_table.current_scope
+      # Holders defined in an outer scope can outlive this block, so keep
+      # their captured freezes active until block exit.
+      if (
+        holder_sym.scope_defined is not None
+        and holder_sym.scope_defined is not body_scope
+        and holder_sym.scope_defined is not active_scope
+      ):
+        holder_last_idx = len(stmts)
+
+      last_node = (
+        stmts[holder_last_idx] if 0 <= holder_last_idx < len(stmts) else None
+      )
+      last_line = last_node.start_line if last_node is not None else None
+      for rec in tracked:
+        if all_caps & rec[3]:
+          rec[3].add(holder_sym.name)
+          if holder_last_idx > rec[2]:
+            rec[2] = holder_last_idx
+            rec[1].last_use_line = last_line
+            rec[1].last_use_node = last_node
+
+      for o_rec in outer_recs:
+        if all_caps & o_rec[2]:
+          o_rec[2].add(holder_sym.name)
+          if holder_last_idx > o_rec[1]:
+            o_rec[1] = holder_last_idx
+
+      if holder_last_idx > s_idx:
+        pushed += self._register_holder_capture_freezes(
+          holder_sym,
+          borrowed_names,
+          all_caps,
+          holder_last_idx,
+          stmt,
+          stmts,
+          active_scope,
+          tracked,
+        )
+    return pushed
+
   def _visit_stmts_with_unwrap_nll(
     self,
     stmts: Sequence[ASTNode],
     initial_freezes: list[tuple[str, FrozenLvalue]] | None = None,
     freeze_scope: Any = None,
+    inherited_dying: list[list[Any]] | None = None,
+    temporarily_unfrozen_out: list[tuple[Any, FrozenLvalue]] | None = None,
   ) -> None:
     """Visits statements with non-lexical lifetime unfreezing for unwraps,
     local borrows, and live closures/coroutines.
     """
     active_scope = freeze_scope or self.symbol_table.current_scope
     pushed_count = 0
-    # Each tracked item is [var_name, freeze_entry, last_idx, alias_names].
+    # Each tracked item is [var_name, freeze_entry, last_idx, alias_names,
+    # active_entry].
     tracked: list[list[Any]] = []
-
-    def find_last_use(name: str, start_idx: int) -> tuple[int, bool]:
-      last_idx = -1
-      for idx in range(start_idx, len(stmts)):
-        if self._ast_captures_ident_in_lambda(stmts[idx], name):
-          return (len(stmts), True)
-        if self._ast_references_ident(stmts[idx], name):
-          last_idx = idx
-      return (last_idx, False)
+    dying_items: list[list[Any]] = inherited_dying or []
+    dying_entry_ids = {id(d_rec[0]) for d_rec in dying_items}
+    # For any outer freeze already marked not live after the enclosing
+    # statement, recompute its liveness across this nested block so an earlier
+    # branch inside a plain `{ ... }` block cannot unfreeze it before a later
+    # statement in the same block uses it.
+    outer_liveness: list[list[Any]] = []
+    for outer_entry in self._active_unwrap_freezes:
+      if (
+        not outer_entry.live_after_current_stmt
+        and id(outer_entry) not in dying_entry_ids
+      ):
+        last_in_blk = self._find_last_use_for_names(
+          stmts, outer_entry.alias_names, 0
+        )
+        if last_in_blk > -1:
+          outer_liveness.append(
+            [outer_entry, last_in_blk, set(outer_entry.alias_names)]
+          )
 
     def register_freezes(
       freezes: list[tuple[str, FrozenLvalue]], start_idx: int
     ) -> None:
       nonlocal pushed_count
       for var_name, freeze_entry in freezes:
-        last_idx, _captured = find_last_use(var_name, start_idx)
+        last_idx = self._find_last_use_for_names(stmts, {var_name}, start_idx)
         if last_idx == -1:
           if freeze_entry in active_scope.frozen_lvalues:
             active_scope.frozen_lvalues.remove(freeze_entry)
@@ -585,150 +894,67 @@ class NllUnwrapMixin(_TypeCheckerBase):
             freeze_entry.last_use_line = stmts[last_idx].start_line
             freeze_entry.last_use_node = stmts[last_idx]
           alias_names: set[str] = {var_name}
-          self._active_unwrap_freezes.append(
-            (active_scope, alias_names, freeze_entry, self.loop_depth)
+          active_entry = _ActiveNllFreeze(
+            scope=active_scope,
+            alias_names=alias_names,
+            freeze_entry=freeze_entry,
+            freeze_loop_depth=self.loop_depth,
           )
+          self._active_unwrap_freezes.append(active_entry)
           pushed_count += 1
-          tracked.append([var_name, freeze_entry, last_idx, alias_names])
+          tracked.append(
+            [var_name, freeze_entry, last_idx, alias_names, active_entry]
+          )
 
     if initial_freezes:
       register_freezes(initial_freezes, 0)
 
+    outer_recs = (*dying_items, *outer_liveness)
     try:
       for s_idx, stmt in enumerate(stmts):
+        for rec in tracked:
+          rec[4].live_after_current_stmt = rec[2] > s_idx
+        saved_outer_live: list[tuple[_ActiveNllFreeze, bool]] = []
+        for o_rec in outer_recs:
+          o_entry: _ActiveNllFreeze = o_rec[0]
+          saved_outer_live.append((o_entry, o_entry.live_after_current_stmt))
+          o_entry.live_after_current_stmt = o_rec[1] > s_idx
+
         prev_pending = self._pending_guard_unwrap_freezes
+        prev_nll_stmt = self._current_nll_stmt
         self._pending_guard_unwrap_freezes = []
+        self._current_nll_stmt = stmt
         try:
           self.visit(stmt)
           new_guard_freezes = self._pending_guard_unwrap_freezes
         finally:
           self._pending_guard_unwrap_freezes = prev_pending
+          self._current_nll_stmt = prev_nll_stmt
+          for o_entry, prev_live in saved_outer_live:
+            o_entry.live_after_current_stmt = prev_live
 
         if new_guard_freezes:
           register_freezes(new_guard_freezes, s_idx + 1)
 
-        # Propagate borrows from newly created/updated closures & coroutines:
-        # 1. Keep any active unwrap/borrow freeze alive while a live coroutine
-        #    or closure borrows that unwrapped binding (SEM-12).
-        # 2. Prevent moving variables captured by live closures/coroutines and
-        #    mutating variables borrowed by live coroutines (SEM-12).
-        for holder_sym in self._collect_stmt_holder_symbols(stmt):
-          borrowed_names = set(holder_sym.stack_borrow_symbols)
-          closure_caps = set(holder_sym.closure_read_captures) | set(
-            holder_sym.closure_mutated_captures
-          )
-          all_caps = (borrowed_names | closure_caps) - {holder_sym.name}
-          if not all_caps:
-            continue
-
-          holder_last_idx, _ = find_last_use(holder_sym.name, s_idx + 1)
-          body_scope = self.symbol_table.current_scope
-          if (
-            holder_sym.scope_defined is not None
-            and holder_sym.scope_defined is not body_scope
-            and holder_sym.scope_defined is not active_scope
-          ):
-            holder_last_idx = len(stmts)
-
-          for rec in tracked:
-            alias_names = rec[3]
-            if all_caps & alias_names:
-              alias_names.add(holder_sym.name)
-              if holder_last_idx > rec[2]:
-                rec[2] = holder_last_idx
-                if 0 <= holder_last_idx < len(stmts):
-                  rec[1].last_use_line = stmts[holder_last_idx].start_line
-                  rec[1].last_use_node = stmts[holder_last_idx]
-                else:
-                  rec[1].last_use_line = None
-                  rec[1].last_use_node = None
-
-          if holder_last_idx > s_idx:
-            is_coro = self._type_contains_coroutine(holder_sym.symbol_type)
-            for b_name in sorted(all_caps):
-              b_sym = self.symbol_table.lookup(b_name)
-              if not isinstance(b_sym, VariableSymbol):
-                continue
-              if (
-                b_sym.scope_defined is None
-                or b_sym.scope_defined.parent is None
-              ):
-                continue
-              b_is_copyable = b_sym.symbol_type.is_implicitly_copyable_type(
-                self.symbol_table
-              )
-              if (
-                b_is_copyable
-                and not b_sym.is_mutable
-                and b_name not in borrowed_names
-              ):
-                continue
-              canon_root, canon_path = self.canonicalize_lvalue_path(b_name, [])
-              if is_coro and b_name in borrowed_names:
-                kind = "coroutine_borrow"
-                reason = f"live coroutine '{holder_sym.name}'"
-              else:
-                kind = "stack_borrow_move_only"
-                reason = f"live closure '{holder_sym.name}'"
-              existing = None
-              for rec in tracked:
-                fe = rec[1]
-                if (
-                  fe.holder_symbol is holder_sym
-                  and fe.root == canon_root
-                  and fe.path == canon_path
-                  and fe.kind == kind
-                ):
-                  existing = rec
-                  break
-              if existing is not None:
-                if holder_last_idx > existing[2]:
-                  existing[2] = holder_last_idx
-                  if 0 <= holder_last_idx < len(stmts):
-                    existing[1].last_use_line = stmts[
-                      holder_last_idx
-                    ].start_line
-                    existing[1].last_use_node = stmts[holder_last_idx]
-                  else:
-                    existing[1].last_use_line = None
-                    existing[1].last_use_node = None
-              else:
-                freeze_entry = FrozenLvalue(
-                  root=canon_root,
-                  path=canon_path,
-                  reason=reason,
-                  kind=kind,
-                  holder_name=holder_sym.name,
-                  bind_line=stmt.start_line,
-                  bind_node=stmt,
-                  last_use_line=(
-                    stmts[holder_last_idx].start_line
-                    if 0 <= holder_last_idx < len(stmts)
-                    else None
-                  ),
-                  last_use_node=(
-                    stmts[holder_last_idx]
-                    if 0 <= holder_last_idx < len(stmts)
-                    else None
-                  ),
-                  is_mutable=False,
-                  holder_symbol=holder_sym,
-                )
-                active_scope.frozen_lvalues.append(freeze_entry)
-                alias_set: set[str] = {holder_sym.name}
-                self._active_unwrap_freezes.append(
-                  (active_scope, alias_set, freeze_entry, self.loop_depth)
-                )
-                pushed_count += 1
-                tracked.append(
-                  [holder_sym.name, freeze_entry, holder_last_idx, alias_set]
-                )
+        pushed_count += self._propagate_stmt_holder_nll(
+          stmt, s_idx, stmts, active_scope, tracked, outer_recs
+        )
 
         for rec in tracked:
           freeze_entry = rec[1]
-          last_idx = rec[2]
-          if last_idx == s_idx and freeze_entry in active_scope.frozen_lvalues:
+          if rec[2] == s_idx and freeze_entry in active_scope.frozen_lvalues:
             active_scope.frozen_lvalues.remove(freeze_entry)
+        for d_rec in dying_items:
+          d_entry = d_rec[0]
+          if (
+            d_rec[1] == s_idx
+            and d_entry.freeze_entry in d_entry.scope.frozen_lvalues
+          ):
+            d_entry.scope.frozen_lvalues.remove(d_entry.freeze_entry)
+            if temporarily_unfrozen_out is not None:
+              temporarily_unfrozen_out.append(
+                (d_entry.scope, d_entry.freeze_entry)
+              )
       for s_idx, stmt in enumerate(stmts):
         if isinstance(stmt, GuardStmtNode):
           check_guard_contains_access(self, stmt, stmts[s_idx + 1 :])
@@ -786,7 +1012,10 @@ class NllUnwrapMixin(_TypeCheckerBase):
     try:
       self.symbol_table.enter_scope()
       try:
-        self.visit(node.else_block)
+        if node.else_block is not None:
+          self._visit_branch_with_nll_unfreeze(
+            node.else_block, branch_owner=node
+          )
       finally:
         self.symbol_table.exit_scope()
     finally:

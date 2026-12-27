@@ -281,7 +281,9 @@ class LambdaAndInitMixin(_TypeCheckerBase):
           from sapphire.semantics.symbol_table import CoroutineType
 
           if isinstance(check_ret, CoroutineType):
-            self._check_coroutine_var_params(node.parameters, [check_ret])
+            self._check_coroutine_var_params(
+              node.parameters, [check_ret], param_types
+            )
           else:
             if not self._block_always_returns(node.body):
               self.error(
@@ -358,10 +360,25 @@ class LambdaAndInitMixin(_TypeCheckerBase):
     self.symbol_table.exit_scope()
     post_lambda_arena = self._snapshot_arena_state()
     self._merge_arena_states([pre_lambda_arena, post_lambda_arena])
+    self._record_lambda_closure_captures(node)
+    return FunctionType(
+      resolved_param_types,
+      ret_type,
+      param_names=[p.name for p in node.parameters],
+    )
+
+  def _record_lambda_closure_captures(self, node: LambdaNode) -> None:
+    """Scans and records closure captures and field paths for *node*."""
     self.context.stack_borrow_symbols[node] = self._scan_lambda_stack_borrows(
       node
     )
-    mut_caps, read_caps, value_read_caps = self._scan_lambda_capture_modes(node)
+    (
+      mut_caps,
+      read_caps,
+      value_read_caps,
+      mut_paths,
+      read_paths,
+    ) = self._scan_lambda_capture_modes(node)
     cap_types: dict[str, Type] = {}
     sref_caps: set[str] = set()
     for cap_name in read_caps | mut_caps | value_read_caps:
@@ -380,15 +397,12 @@ class LambdaAndInitMixin(_TypeCheckerBase):
       ClosureCaptures(
         read=read_caps,
         mutated=mut_caps,
+        read_paths=read_paths,
+        mutated_paths=mut_paths,
         value_reads=value_read_caps,
         captured_types=cap_types,
         shared_ref_captures=sref_caps,
       ),
-    )
-    return FunctionType(
-      resolved_param_types,
-      ret_type,
-      param_names=[p.name for p in node.parameters],
     )
 
   def visit_ArrayLiteralNode(self, node: ArrayLiteralNode) -> Type:

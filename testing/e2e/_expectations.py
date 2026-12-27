@@ -252,6 +252,8 @@ EXPECTATIONS: dict[str, dict[str, object]] = {
         "test_shared_ref_cycle_breaking": 42,
         "test_shared_from_move": 99,
         "test_shared_ref_in_maps_with_trait_fields_and_aliases": 111,
+        "test_ref_non_owning_param_borrows": 130,
+        "test_ref_param_borrow_vs_move_drop_timing": 11121,
     },
     "recursion_test.sp": {
         "test_direct_recursion": 120,
@@ -327,6 +329,8 @@ EXPECTATIONS: dict[str, dict[str, object]] = {
         "test_stored_coroutine_with_immutable_string_param": (
             "Nova:25|Nova:done"
         ),
+        "test_local_const_indices_and_closure_field_paths": 159,
+        "test_branch_aware_nll_if_else_and_match": 427,
     },
     "codegen_parity_test.sp": {
         "test_struct_init_var_param_and_base_chain": 111616,

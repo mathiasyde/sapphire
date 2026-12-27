@@ -314,7 +314,7 @@ class ControlFlowVisitorMixin(MatchVisitorMixin, NllUnwrapMixin):
         self._init_used_arena_fields = set(pre_init_used_arenas)
       if pre_arena is not None:
         self._restore_arena_state(pre_arena)
-      self.visit(node.else_block)
+      self._visit_branch_with_nll_unfreeze(node.else_block, branch_owner=node)
       else_moved = set(self.moved_symbols)
       else_uninit = set(self.uninitialized_symbols)
       else_init_fields = set(self.initialized_fields)
@@ -449,21 +449,16 @@ class ControlFlowVisitorMixin(MatchVisitorMixin, NllUnwrapMixin):
         try:
           if unwrap_freezes and isinstance(node.then_block, BlockNode):
             if_scope = self.symbol_table.current_scope
-            self.symbol_table.enter_scope()
-            try:
-              self._visit_stmts_with_unwrap_nll(
-                node.then_block.statements,
-                initial_freezes=unwrap_freezes,
-                freeze_scope=if_scope,
-              )
-            finally:
-              cur_scope = self.symbol_table.current_scope
-              self._restore_moved_symbols(
-                {s for s in self.moved_symbols if s.scope_defined != cur_scope}
-              )
-              self.symbol_table.exit_scope()
-          else:
-            self.visit(node.then_block)
+            self._visit_branch_with_nll_unfreeze(
+              node.then_block,
+              branch_owner=node,
+              initial_freezes=unwrap_freezes,
+              freeze_scope=if_scope,
+            )
+          elif node.then_block is not None:
+            self._visit_branch_with_nll_unfreeze(
+              node.then_block, branch_owner=node
+            )
           check_if_contains_access(self, node)
           then_moved = {
             s for s in self.moved_symbols if s.scope_defined != if_header_scope
@@ -521,7 +516,7 @@ class ControlFlowVisitorMixin(MatchVisitorMixin, NllUnwrapMixin):
     self._branch_depth += 1
     try:
       if node.then_block is not None:
-        self._visit_block_with_terminating_unfreeze(node.then_block)
+        self._visit_branch_with_nll_unfreeze(node.then_block, branch_owner=node)
       check_if_contains_access(self, node)
       self._visit_if_else_branch(
         node,

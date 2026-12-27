@@ -272,23 +272,9 @@ class StmtVisitorMixin(LvalueCheckerMixin):
           self._check_value_ownership_transfer(expr_node, expr_type, node=node)
         continue
 
-      prev_sym = self.symbol_table.lookup_current_scope(name)
-      sym = VariableSymbol(name, var_type, node.is_mutable)
-      sym.ast_decl = node
-      sym.loop_depth = self.loop_depth
-      if self.current_function is None and not node.is_mutable:
-        sym.is_constant_expr = True
-      if (
-        not node.is_mutable
-        and val_type_node is None
-        and (
-          (isinstance(prev_sym, VariableSymbol) and prev_sym.is_type_alias)
-          or is_type_expr
-        )
-      ):
-        sym.is_type_alias = True
-        self.symbol_table.define_type(name, var_type)
-      self.symbol_table.define(name, sym)
+      sym = self._init_var_decl_symbol(
+        node, name, var_type, val_type_node, expr_node, is_type_expr
+      )
 
       self._propagate_binding_metadata(sym, expr_node, replace=False)
 
@@ -382,6 +368,41 @@ class StmtVisitorMixin(LvalueCheckerMixin):
         checker=self,
       )
 
+  def _init_var_decl_symbol(
+    self,
+    node: VarDeclNode,
+    name: str,
+    var_type: Type,
+    val_type_node: object,
+    expr_node: ASTNode | None,
+    is_type_expr: bool,
+  ) -> VariableSymbol:
+    """Creates, annotates, and defines a local/module variable symbol."""
+    prev_sym = self.symbol_table.lookup_current_scope(name)
+    sym = VariableSymbol(name, var_type, node.is_mutable)
+    sym.ast_decl = node
+    sym.loop_depth = self.loop_depth
+    if not node.is_mutable and expr_node is not None and not is_type_expr:
+      # Evaluate eagerly in the initializer's lexical scope so inner-scope
+      # shadowing cannot later alter the constant index value.
+      sym.const_index_token = BorrowChecker.eval_const_index_token(
+        self.symbol_table, expr_node
+      )
+    if self.current_function is None and not node.is_mutable:
+      sym.is_constant_expr = True
+    if (
+      not node.is_mutable
+      and val_type_node is None
+      and (
+        (isinstance(prev_sym, VariableSymbol) and prev_sym.is_type_alias)
+        or is_type_expr
+      )
+    ):
+      sym.is_type_alias = True
+      self.symbol_table.define_type(name, var_type)
+    self.symbol_table.define(name, sym)
+    return sym
+
   def _check_borrow_source_mutable(
     self, expr_node: ASTNode, diag_node: ASTNode
   ) -> None:
@@ -457,29 +478,39 @@ class StmtVisitorMixin(LvalueCheckerMixin):
     else:
       target_sym.proto_ancestors.update(ancestors)
 
-    mut_caps = set()
-    read_caps = set()
+    mut_caps: set[str] = set()
+    read_caps: set[str] = set()
+    mut_paths: set[tuple[str, tuple[str, ...]]] = set()
+    read_paths: set[tuple[str, tuple[str, ...]]] = set()
     cap_types: dict[str, Type] | None = None
     if isinstance(expr_node, LambdaNode):
       caps = self.context.get_closure_captures(expr_node)
       if caps is not None:
         mut_caps = set(caps.mutated)
         read_caps = set(caps.read)
+        mut_paths = set(caps.mutated_paths)
+        read_paths = set(caps.read_paths)
         cap_types = dict(caps.captured_types)
     elif isinstance(expr_node, (IdentifierNode, MoveNode)):
       src_sym = self.symbol_table.lookup(expr_node.name)
       if isinstance(src_sym, VariableSymbol):
         mut_caps = set(src_sym.closure_mutated_captures)
         read_caps = set(src_sym.closure_read_captures)
+        mut_paths = set(src_sym.closure_mutated_paths)
+        read_paths = set(src_sym.closure_read_paths)
         if src_sym.closure_captured_types is not None:
           cap_types = dict(src_sym.closure_captured_types)
     if replace:
       target_sym.closure_mutated_captures = mut_caps
       target_sym.closure_read_captures = read_caps
+      target_sym.closure_mutated_paths = mut_paths
+      target_sym.closure_read_paths = read_paths
       target_sym.closure_captured_types = cap_types
     else:
       target_sym.closure_mutated_captures.update(mut_caps)
       target_sym.closure_read_captures.update(read_caps)
+      target_sym.closure_mutated_paths.update(mut_paths)
+      target_sym.closure_read_paths.update(read_paths)
       if cap_types is not None:
         if target_sym.closure_captured_types is None:
           target_sym.closure_captured_types = dict(cap_types)
@@ -974,6 +1005,7 @@ class StmtVisitorMixin(LvalueCheckerMixin):
           and not sym.is_moved
           and sym not in self.moved_symbols
           and sym not in self.uninitialized_symbols
+          and not (sym.is_parameter and sym.name != "self")
           and sym.symbol_type
           and sym.symbol_type.is_move_only_type(self.symbol_table)
         ):

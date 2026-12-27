@@ -108,6 +108,8 @@ class ClosureCaptures:
 
   read: set[str] = field(default_factory=set)
   mutated: set[str] = field(default_factory=set)
+  read_paths: set[tuple[str, tuple[str, ...]]] = field(default_factory=set)
+  mutated_paths: set[tuple[str, tuple[str, ...]]] = field(default_factory=set)
   value_reads: set[str] = field(default_factory=set)
   captured_types: dict[str, Type] = field(default_factory=dict)
   shared_ref_captures: set[str] = field(default_factory=set)

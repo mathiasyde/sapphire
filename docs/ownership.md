@@ -161,8 +161,27 @@ reassigned to a different value (`alias = other;` is rejected—edit fields on
 
 Sapphire uses **non-lexical lifetimes (NLL)** under the hood: the freeze does
 not last until the closing `}` of the function—it ends immediately after the
-last line that actually uses the borrowed binding (and early-exit branches like
-`if cond { return; }` unfreeze automatically if they don't touch the binding).
+last line that actually uses the borrowed binding. NLL is also **branch-aware**
+across `if` / `else` and `match` arms: terminating early-exit branches (`if
+cond { return; }`) and non-terminating sibling arms that do not touch the
+borrowed binding (when the binding is not used after the branch or carried
+across an enclosing loop) unfreeze automatically:
+
+```sapphire
+struct Box {
+  var x: int;
+}
+
+func update_or_read(cond: bool) {
+  var a = Box { x = 1 };
+  let b = a;
+  if cond {
+    a.x = 2; // OK: 'b' is not used in this arm or after the if/else
+  } else {
+    print(f"{b.x}");
+  }
+}
+```
 
 When you want an independent snapshot that does *not* freeze `a`, use `copy`:
 
@@ -296,10 +315,15 @@ Sapphire checks call-site exclusivity at **path granularity**:
 * **Disjoint method fields on `self` are allowed:** Calling a `var func` method
   on `self` while passing another field (or unwrapped borrow) of `self` works
   automatically whenever that method only touches disjoint fields of `self`.
+* **Disjoint closure captures are allowed:** Passing a closure alongside a
+  mutable argument (`apply(pair.b, () -> pair.a)` or `apply(pair.b, () -> {
+  pair.a += 1; })`) checks aliasing at field and constant-index path
+  granularity rather than rejecting the whole enclosing struct.
 * **Distinct constant indices are allowed:** `bump_pair(players[0],
   players[1])` and `bump_pair(scores["alice"], scores["bob"])` (as well as
-  distinct enum keys or module-level `let` index constants) are valid because
-  the compiler can prove the indices are distinct at compile time.
+  distinct enum keys, module-level `let` constants, and local immutable `let`
+  indices including constant integer arithmetic like `let j = i + 1;`) are
+  valid because the compiler proves the indices are distinct at compile time.
 * **Dynamic indices (`players[i], players[j]`):** Because `i` and `j` are only
   known at runtime, they *might* be equal (`i == j`). The compiler rejects
   passing both to a `var` call with `E_BORROW_ALIAS`.
@@ -578,8 +602,9 @@ explicit smart references:
 * **`Ref<T>` (unique heap owner):** Owns one `T` on the heap. Move-only
   (Tier 3)—transfer ownership with `move r` (or promote to `SharedRef(move r)`).
   Member access (`r.field`), method calls (`r.foo()`), and passing `r` to a
-  function expecting `T` or `var T` auto-borrow the inner value without moving
-  `r`. Mutating the inner value requires `var r = Ref(...)`.
+  function expecting `T`, `var T`, `Ref<T>`, `Ref<T>?`, or `var Ref<T>` borrow
+  without moving `r` (while explicit `move r` still transfers ownership to a
+  call-scoped temporary). Mutating the inner value requires `var r = Ref(...)`.
 * **`SharedRef<T>` (shared immutable owner):** Reference-counted heap wrapper.
   Contents are **deeply immutable** so sharing never causes data races or
   aliasing bugs. Create another handle explicitly with `s.share()`, or transfer

@@ -14,10 +14,12 @@ from sapphire.parser.ast import (
   IndexExprNode,
   MemberAccessNode,
   MoveNode,
+  ParameterNode,
   TernaryExprNode,
 )
 from sapphire.semantics.arena_checker import ArenaChecker
 from sapphire.semantics.symbol_table import (
+  CoroutineType,
   EnumType,
   FunctionSymbol,
   ModuleSymbol,
@@ -514,3 +516,47 @@ class OwnershipCheckerMixin(_TypeCheckerBase):
         )
       return
     self._check_value_ownership_transfer(ret_expr, ret_type, node=diag_node)
+
+  def _check_coroutine_var_params(
+    self,
+    parameters: list[ParameterNode],
+    ret_types: list[Type],
+    param_types: list[Type] | None = None,
+  ) -> None:
+    """Rejects mutable 'var' and move-only RAII parameters on coroutines."""
+    if not (len(ret_types) == 1 and isinstance(ret_types[0], CoroutineType)):
+      return
+    for idx, p in enumerate(parameters):
+      if p.name == "self":
+        continue
+      if getattr(p, "is_mutable", False):
+        self.error(
+          f"Coroutine parameter '{p.name}' cannot be declared 'var' because "
+          "mutations inside a suspended coroutine cannot write back to the "
+          "caller's stack variable.",
+          node=p,
+          code="E_INVALID_COROUTINE",
+          hint=(
+            "Use a 'var func' method on a struct to mutate 'self' across "
+            "yields, or yield updated values back to the caller."
+          ),
+        )
+        continue
+      if param_types is not None and idx < len(param_types):
+        ptype = param_types[idx]
+        # Coroutines suspend at entry and capture parameters into a heap frame,
+        # so move-only RAII parameters (`Ref<T>`, `Arena`, `__del__()` structs)
+        # cannot be safely borrowed or copied across coroutine suspension.
+        if ptype.is_move_only_type(self.symbol_table):
+          self.error(
+            f"Coroutine parameter '{p.name}' of move-only RAII type "
+            f"'{ptype}' cannot be captured by a coroutine.",
+            node=p,
+            code="E_INVALID_COROUTINE",
+            hint=(
+              f"Parameter '{p.name}' is borrowed for the whole coroutine and "
+              "cannot be held across suspension. Extract the needed data "
+              "before starting the coroutine, or pass a non-RAII value or "
+              "'SharedRef<T>'."
+            ),
+          )

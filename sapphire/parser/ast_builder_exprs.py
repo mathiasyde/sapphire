@@ -47,6 +47,32 @@ from sapphire.parser.gen.SapphireVisitor import SapphireVisitor
 class ASTBuilderExprsMixin(SapphireVisitor):
   """Constructs expression, literal, and match AST nodes."""
 
+  @staticmethod
+  def _span_from_terminal(term: Any) -> SourceSpan | None:
+    """Builds a single-line SourceSpan from an ANTLR terminal node."""
+    if not isinstance(term, TerminalNodeImpl):
+      return None
+    token = term.getSymbol()
+    if token is None or token.text is None:
+      return None
+    return SourceSpan(
+      start_line=token.line,
+      start_column=token.column,
+      length=len(token.text),
+    )
+
+  @classmethod
+  def _identifier_path_spans(cls, id_path_ctx: Any) -> list[NamedSpan]:
+    """Extracts per-segment NamedSpan entries from an `identifierPath` ctx."""
+    if id_path_ctx is None or not hasattr(id_path_ctx, "IDENTIFIER"):
+      return []
+    spans: list[NamedSpan] = []
+    for ident in id_path_ctx.IDENTIFIER():
+      span = cls._span_from_terminal(ident)
+      if span is not None:
+        spans.append(NamedSpan(name=ident.getText(), span=span))
+    return spans
+
   @override
   def visit(self, tree: Any) -> Any:
     return super().visit(tree)
@@ -639,6 +665,7 @@ class ASTBuilderExprsMixin(SapphireVisitor):
       start_column=start_token.column,
       length=len(struct_name),
     )
+    node.path_spans = self._identifier_path_spans(ctx.identifierPath())
     return node
 
   @override

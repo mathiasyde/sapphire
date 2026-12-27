@@ -83,6 +83,7 @@ class WorkspaceStore:
     self.node_types_cache: dict[str, dict[Any, Any]] = NormalizedUriDict()
     self.symbol_table_cache: dict[str, Any] = NormalizedUriDict()
     self.mtime_cache: dict[str, tuple[int, int]] = NormalizedUriDict()
+    self.syntax_error_uris: set[str] = set()
 
   def is_open(self, uri: str) -> bool:
     """Returns True when *uri* is currently open in the editor workspace."""
@@ -105,6 +106,18 @@ class WorkspaceStore:
     """Clears the on-disk stat cache entry for *uri*."""
     self.mtime_cache.pop(uri, None)
 
+  def set_syntax_errors(self, uri: str, *, has_syntax_errors: bool) -> None:
+    """Records whether *uri*'s latest parsed buffer has active syntax errors."""
+    norm = normalize_uri(uri)
+    if has_syntax_errors:
+      self.syntax_error_uris.add(norm)
+    else:
+      self.syntax_error_uris.discard(norm)
+
+  def has_syntax_errors(self, uri: str) -> bool:
+    """Returns True when *uri* currently has active syntax errors."""
+    return normalize_uri(uri) in self.syntax_error_uris
+
   def evict(self, uri: str) -> None:
     """Removes all cached metadata for *uri* (e.g. on `did_close`)."""
     self.tokens_cache.pop(uri, None)
@@ -112,6 +125,7 @@ class WorkspaceStore:
     self.node_types_cache.pop(uri, None)
     self.symbol_table_cache.pop(uri, None)
     self.mtime_cache.pop(uri, None)
+    self.syntax_error_uris.discard(normalize_uri(uri))
 
   def invalidate_watched_files(self, uris: Iterable[str]) -> None:
     """Invalidates on-disk dependency caches without clobbering open buffers."""

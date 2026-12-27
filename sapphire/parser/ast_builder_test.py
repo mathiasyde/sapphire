@@ -1503,6 +1503,121 @@ class TestASTBuilder(unittest.TestCase):
       )
       self.assertEqual(lua_res.stdout.strip(), "0,0,9")
 
+  def test_rename_identifier_spans_imports_exports_generics_and_paths(self):
+    """ASTBuilder records exact spans for import aliases, export specifiers,
+    generic type params, array size constants, and qualified paths.
+    """
+    src = "\n".join(
+      [
+        "import a.b as alias_mod;",
+        "export { Foo, alias_mod.Bar as Baz, Qux as Quux }",
+        "struct Box<T, U> : alias_mod.Base {",
+        "  var items: [int; alias_mod.MAX_N];",
+        "}",
+        "trait Draw<V> {",
+        "  func paint<W>(x: alias_mod.Color);",
+        "}",
+        "impl<T> alias_mod.Draw<T> for Box<T> {",
+        "  func __init__() : alias_mod.Base() {}",
+        "}",
+        "func make<K>(): alias_mod.Box<K> {",
+        '  let s = f"{alias_mod.Box { items = [] }}";',
+        "}",
+      ]
+    )
+    ast = self._get_ast(src)
+    lines = src.splitlines()
+
+    def _slice(span):
+      self.assertIsNotNone(span)
+      return lines[span.start_line - 1][
+        span.start_column : span.start_column + span.length
+      ]
+
+    # Import alias span
+    imp = ast.imports[0]
+    self.assertEqual(_slice(imp.alias_span), "alias_mod")
+
+    # Export specifier spans
+    specs = ast.export_block.specifiers
+    self.assertIsNone(specs[0].module_prefix_span)
+    self.assertEqual(_slice(specs[0].symbol_span), "Foo")
+    self.assertIsNone(specs[0].alias_span)
+
+    self.assertEqual(_slice(specs[1].module_prefix_span), "alias_mod")
+    self.assertEqual(_slice(specs[1].symbol_span), "Bar")
+    self.assertEqual(_slice(specs[1].alias_span), "Baz")
+
+    self.assertIsNone(specs[2].module_prefix_span)
+    self.assertEqual(_slice(specs[2].symbol_span), "Qux")
+    self.assertEqual(_slice(specs[2].alias_span), "Quux")
+
+    # Struct type params, qualified parent path, and fixed array size path
+    struct_decl = ast.declarations[0]
+    self.assertEqual(
+      [(ns.name, _slice(ns.span)) for ns in struct_decl.type_param_spans],
+      [("T", "T"), ("U", "U")],
+    )
+    self.assertEqual(
+      [(ns.name, _slice(ns.span)) for ns in struct_decl.parent_path_spans[0]],
+      [("alias_mod", "alias_mod"), ("Base", "Base")],
+    )
+    arr_type = struct_decl.fields[0].field_type
+    self.assertEqual(_slice(arr_type.size_expr_span), "alias_mod.MAX_N")
+    self.assertEqual(
+      [(ns.name, _slice(ns.span)) for ns in arr_type.size_expr_path_spans],
+      [("alias_mod", "alias_mod"), ("MAX_N", "MAX_N")],
+    )
+
+    # Trait and trait member type params + qualified BasicTypeNode path
+    trait_decl = ast.declarations[1]
+    self.assertEqual(
+      [(ns.name, _slice(ns.span)) for ns in trait_decl.type_param_spans],
+      [("V", "V")],
+    )
+    trait_member = trait_decl.members[0]
+    self.assertEqual(
+      [(ns.name, _slice(ns.span)) for ns in trait_member.type_param_spans],
+      [("W", "W")],
+    )
+    param_type = trait_member.parameters[0].param_type
+    self.assertEqual(
+      [(ns.name, _slice(ns.span)) for ns in param_type.path_spans],
+      [("alias_mod", "alias_mod"), ("Color", "Color")],
+    )
+
+    # Impl block type params, qualified trait path, and base initializer path
+    impl_decl = ast.declarations[2]
+    self.assertEqual(
+      [(ns.name, _slice(ns.span)) for ns in impl_decl.type_param_spans],
+      [("T", "T")],
+    )
+    self.assertEqual(
+      [(ns.name, _slice(ns.span)) for ns in impl_decl.trait_path_spans],
+      [("alias_mod", "alias_mod"), ("Draw", "Draw")],
+    )
+    base_callee = impl_decl.members[0].func_decl.base_initializers[0].callee
+    self.assertEqual(
+      [(ns.name, _slice(ns.span)) for ns in base_callee.path_spans],
+      [("alias_mod", "alias_mod"), ("Base", "Base")],
+    )
+
+    # Function type params, return type path, and f-string struct initializer
+    fn_decl = ast.declarations[3]
+    self.assertEqual(
+      [(ns.name, _slice(ns.span)) for ns in fn_decl.type_param_spans],
+      [("K", "K")],
+    )
+    self.assertEqual(
+      [(ns.name, _slice(ns.span)) for ns in fn_decl.return_types[0].path_spans],
+      [("alias_mod", "alias_mod"), ("Box", "Box")],
+    )
+    fstr_init = fn_decl.body.statements[0].exprs[0].parts[0]
+    self.assertEqual(
+      [(ns.name, _slice(ns.span)) for ns in fstr_init.path_spans],
+      [("alias_mod", "alias_mod"), ("Box", "Box")],
+    )
+
 
 if __name__ == "__main__":
   unittest.main()

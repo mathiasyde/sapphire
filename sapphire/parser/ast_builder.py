@@ -109,7 +109,8 @@ class ASTBuilder(ASTBuilderExprsMixin):
   @override
   def visitImportStatement(self, ctx: Any) -> ImportStmtNode:
     path = ctx.identifierPath().getText()
-    alias = ctx.IDENTIFIER().getText() if ctx.IDENTIFIER() else None
+    alias_node = ctx.IDENTIFIER()
+    alias = alias_node.getText() if alias_node else None
     node = ImportStmtNode(path=path, alias=alias)
     if ctx.identifierPath():
       token = ctx.identifierPath().start
@@ -118,6 +119,8 @@ class ASTBuilder(ASTBuilderExprsMixin):
         start_column=token.column,
         length=len(ctx.identifierPath().getText()),
       )
+    if alias_node is not None:
+      node.alias_span = self._span_from_terminal(alias_node)
     return node
 
   @override
@@ -132,22 +135,36 @@ class ASTBuilder(ASTBuilderExprsMixin):
     identifiers = ctx.IDENTIFIER()
 
     module_prefix = None
+    module_prefix_span = None
     symbol = ""
+    symbol_span = None
     alias = None
+    alias_span = None
 
     if has_dot:
       module_prefix = identifiers[0].getText()
-      symbol = identifiers[1].getText() if len(identifiers) > 1 else ""
+      module_prefix_span = self._span_from_terminal(identifiers[0])
+      if len(identifiers) > 1:
+        symbol = identifiers[1].getText()
+        symbol_span = self._span_from_terminal(identifiers[1])
       if has_as and len(identifiers) > 2:
         alias = identifiers[2].getText()
+        alias_span = self._span_from_terminal(identifiers[2])
     else:
-      symbol = identifiers[0].getText() if identifiers else ""
+      if identifiers:
+        symbol = identifiers[0].getText()
+        symbol_span = self._span_from_terminal(identifiers[0])
       if has_as and len(identifiers) > 1:
         alias = identifiers[1].getText()
+        alias_span = self._span_from_terminal(identifiers[1])
 
-    return ExportSpecifierNode(
+    node = ExportSpecifierNode(
       symbol=symbol, module_prefix=module_prefix, alias=alias
     )
+    node.module_prefix_span = module_prefix_span
+    node.symbol_span = symbol_span
+    node.alias_span = alias_span
+    return node
 
   @override
   def visitDeclaration(self, ctx: Any) -> DeclNode:
@@ -184,6 +201,17 @@ class ASTBuilder(ASTBuilderExprsMixin):
   def visitTypeParamList(self, ctx: Any) -> list[str]:
     return [id_token.getText() for id_token in ctx.IDENTIFIER()]
 
+  def _type_param_spans(self, ctx: Any) -> list[NamedSpan]:
+    """Extracts NamedSpan entries for generic type parameters `<T, U>`."""
+    if ctx is None:
+      return []
+    spans: list[NamedSpan] = []
+    for ident in ctx.IDENTIFIER():
+      span = self._span_from_terminal(ident)
+      if span is not None:
+        spans.append(NamedSpan(name=ident.getText(), span=span))
+    return spans
+
   @override
   def visitTypeArgumentList(self, ctx: Any) -> list[TypeNode]:
     return [self.visit(t) for t in ctx.type_()]
@@ -214,7 +242,9 @@ class ASTBuilder(ASTBuilderExprsMixin):
       start_column=name_token.column,
       length=len(name_token.text),
     )
+    node.type_param_spans = self._type_param_spans(ctx.typeParamList())
     node.parent_spans = []
+    node.parent_path_spans = []
     for p in parent_paths:
       start_sym = p.start
       p_text = p.getText()
@@ -228,6 +258,7 @@ class ASTBuilder(ASTBuilderExprsMixin):
           ),
         )
       )
+      node.parent_path_spans.append(self._identifier_path_spans(p))
     return node
 
   @override
@@ -299,12 +330,8 @@ class ASTBuilder(ASTBuilderExprsMixin):
       else (sn.text if isinstance(sn, Token) else str(sn))
     )
     tpl = ctx.typeParamList()
-    if tpl:
-      type_params = self.visitTypeParamList(
-        tpl[0] if isinstance(tpl, list) else tpl
-      )
-    else:
-      type_params = []
+    tpl_ctx = (tpl[0] if isinstance(tpl, list) else tpl) if tpl else None
+    type_params = self.visitTypeParamList(tpl_ctx) if tpl_ctx else []
 
     type_args_list = ctx.typeArgumentList()
     trait_type_args = []
@@ -341,6 +368,7 @@ class ASTBuilder(ASTBuilderExprsMixin):
     node.struct_name_span = SourceSpan(
       start_line=s_line, start_column=s_col, length=len(struct_name)
     )
+    node.type_param_spans = self._type_param_spans(tpl_ctx)
     if trait_name and ctx.traitName is not None:
       trait_token = (
         ctx.traitName.start
@@ -352,6 +380,7 @@ class ASTBuilder(ASTBuilderExprsMixin):
       node.trait_name_span = SourceSpan(
         start_line=t_line, start_column=t_col, length=len(trait_name)
       )
+      node.trait_path_spans = self._identifier_path_spans(ctx.traitName)
     return node
 
   @override
@@ -391,6 +420,7 @@ class ASTBuilder(ASTBuilderExprsMixin):
       start_column=name_token.column,
       length=len(name_token.text),
     )
+    node.type_param_spans = self._type_param_spans(ctx.typeParamList())
     return node
 
   @override
@@ -434,6 +464,7 @@ class ASTBuilder(ASTBuilderExprsMixin):
       start_column=name_token.column,
       length=len(name_token.text),
     )
+    node.type_param_spans = self._type_param_spans(ctx.typeParamList())
     return node
 
   @override
@@ -475,6 +506,7 @@ class ASTBuilder(ASTBuilderExprsMixin):
         start_column=name_token.column,
         length=len(name_token.text),
       )
+    node.type_param_spans = self._type_param_spans(tp_ctx)
     return node
 
   @override
@@ -501,6 +533,7 @@ class ASTBuilder(ASTBuilderExprsMixin):
       start_column=start_tok.column,
       length=callee.length or len(callee_name),
     )
+    callee.path_spans = self._identifier_path_spans(id_path)
     type_args = (
       self.visitTypeArgumentList(ctx.typeArgumentList())
       if ctx.typeArgumentList()
@@ -585,7 +618,17 @@ class ASTBuilder(ASTBuilderExprsMixin):
     elif ctx.size:
       return ArrayTypeNode(key_type, size=int(ctx.size.text))
     elif ctx.sizePath:
-      return ArrayTypeNode(key_type, size_expr=ctx.sizePath.getText())
+      size_text = ctx.sizePath.getText()
+      node = ArrayTypeNode(key_type, size_expr=size_text)
+      start_tok = ctx.sizePath.start
+      if start_tok is not None:
+        node.size_expr_span = SourceSpan(
+          start_line=start_tok.line,
+          start_column=start_tok.column,
+          length=len(size_text),
+        )
+      node.size_expr_path_spans = self._identifier_path_spans(ctx.sizePath)
+      return node
     else:
       return ArrayTypeNode(key_type)
 
@@ -605,6 +648,8 @@ class ASTBuilder(ASTBuilderExprsMixin):
     node.name_span = SourceSpan(
       start_line=token.line, start_column=token.column, length=len(name)
     )
+    if ctx.identifierPath():
+      node.path_spans = self._identifier_path_spans(ctx.identifierPath())
     return node
 
   @override

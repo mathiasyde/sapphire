@@ -109,6 +109,23 @@ class WorkspaceStoreTest(unittest.TestCase):
     store.invalidate_mtime(raw_uri)
     self.assertNotIn(enc_uri, store.mtime_cache)
 
+  def test_syntax_error_freshness_tracking_and_eviction(self):
+    raw_uri = "file:///tmp/my dir/syntax.sp"
+    enc_uri = "file:///tmp/my%20dir/syntax.sp"
+    store = WorkspaceStore(lambda: None)
+
+    self.assertFalse(store.has_syntax_errors(raw_uri))
+    store.set_syntax_errors(enc_uri, has_syntax_errors=True)
+    self.assertTrue(store.has_syntax_errors(raw_uri))
+    self.assertTrue(store.has_syntax_errors(enc_uri))
+
+    store.set_syntax_errors(raw_uri, has_syntax_errors=False)
+    self.assertFalse(store.has_syntax_errors(enc_uri))
+
+    store.set_syntax_errors(raw_uri, has_syntax_errors=True)
+    store.evict(enc_uri)
+    self.assertFalse(store.has_syntax_errors(raw_uri))
+
 
 if __name__ == "__main__":
   unittest.main()

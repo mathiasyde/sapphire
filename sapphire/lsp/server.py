@@ -458,6 +458,7 @@ def validate_source(
     ast_error = str(e)
 
   has_syntax_errors = bool(listener.diagnostics)
+  ls.store.set_syntax_errors(doc_uri, has_syntax_errors=has_syntax_errors)
   has_usable_ast = bool(
     isinstance(ast, ProgramNode)
     and (

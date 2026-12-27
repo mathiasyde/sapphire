@@ -102,3 +102,54 @@ fi
   pipenv run pip install --no-deps -e .
   ln -sfn "$(pipenv --venv)/bin/sapphire" "$HOME/.local/bin/sapphire"
 )
+
+# 5. Jujutsu (jj) VCS (pinned static binary + colocated repo setup)
+JJ_VERSION="0.48.0"
+if [ ! -x "$HOME/.local/bin/jj" ] || \
+   ! "$HOME/.local/bin/jj" --version 2>/dev/null | \
+     grep -qF "jj ${JJ_VERSION}"; then
+  tmpdir="${tmpdir:-$(mktemp -d)}"
+  case "$(uname -m)" in
+    x86_64|amd64)
+      JJ_TARGET="x86_64-unknown-linux-musl"
+      JJ_SHA256="8b9f6a597d9c06a6e12cc4462438ce0b19c8bf493344423f8d66a099601ffd2e"
+      ;;
+    aarch64|arm64)
+      JJ_TARGET="aarch64-unknown-linux-musl"
+      JJ_SHA256="70e76772b37f5ef6bab8f896958b9bff9c9ace880b7219f7ca22a31887603dd9"
+      ;;
+    *)
+      echo "Unsupported architecture for jj: $(uname -m)" >&2
+      exit 1
+      ;;
+  esac
+  JJ_URL="https://github.com/jj-vcs/jj/releases/download/v${JJ_VERSION}/jj-v${JJ_VERSION}-${JJ_TARGET}.tar.gz"
+  curl -fsSL "$JJ_URL" -o "$tmpdir/jj.tar.gz"
+  echo "${JJ_SHA256}  $tmpdir/jj.tar.gz" | sha256sum -c -
+  mkdir -p "$tmpdir/jj-extract"
+  tar -xzf "$tmpdir/jj.tar.gz" -C "$tmpdir/jj-extract"
+  install -m 0755 "$tmpdir/jj-extract/jj" "$HOME/.local/bin/jj"
+fi
+
+# Seed jj author identity from Git config when unset so commits can be pushed.
+# `jj config get` exits 0 with an empty string for built-in defaults, so check
+# whether the returned value is empty rather than relying on exit status.
+git_user_name="$(git -C "$REPO_ROOT" config user.name 2>/dev/null || true)"
+git_user_email="$(git -C "$REPO_ROOT" config user.email 2>/dev/null || true)"
+jj_user_name="$("$HOME/.local/bin/jj" config get user.name 2>/dev/null || true)"
+jj_user_email="$("$HOME/.local/bin/jj" config get user.email 2>/dev/null || true)"
+if [ -n "$git_user_name" ] && [ -z "$jj_user_name" ]; then
+  "$HOME/.local/bin/jj" config set --user user.name "$git_user_name"
+fi
+if [ -n "$git_user_email" ] && [ -z "$jj_user_email" ]; then
+  "$HOME/.local/bin/jj" config set --user user.email "$git_user_email"
+fi
+
+# Colocate jj with the existing Git checkout so jj commands work immediately.
+if [ -d "$REPO_ROOT/.git" ] && [ ! -d "$REPO_ROOT/.jj" ]; then
+  (
+    cd "$REPO_ROOT"
+    "$HOME/.local/bin/jj" git init --colocate
+    "$HOME/.local/bin/jj" bookmark track main@origin 2>/dev/null || true
+  )
+fi

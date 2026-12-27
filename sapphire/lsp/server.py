@@ -36,6 +36,7 @@ from lsprotocol.types import (
   Diagnostic,
   DiagnosticRelatedInformation,
   DiagnosticSeverity,
+  DiagnosticTag,
   DocumentSymbolParams,
   Hover,
   HoverParams,
@@ -304,6 +305,91 @@ def _revalidate_open_dependents(
     validate_source(ls, doc_uri, source)
 
 
+_LSP_DIAGNOSTIC_TAG_MAP = {
+  "unnecessary": DiagnosticTag.Unnecessary,
+  "deprecated": DiagnosticTag.Deprecated,
+}
+
+
+def _build_lsp_related_info(
+  raw_related: list[dict[str, Any]],
+  doc_uri: str,
+  source_file_path: str | None,
+) -> list[DiagnosticRelatedInformation]:
+  """Converts internal related-span entries into LSP related information."""
+  related_info: list[DiagnosticRelatedInformation] = []
+  for rel in raw_related:
+    rel_fp = rel.get("file_path")
+    if not rel_fp or rel_fp == source_file_path:
+      rel_uri = doc_uri
+    elif isinstance(rel_fp, str) and rel_fp.startswith("file://"):
+      rel_uri = rel_fp
+    else:
+      try:
+        rel_uri = Path(str(rel_fp)).resolve().as_uri()
+      except Exception:  # pragma: no cover
+        rel_uri = doc_uri
+    rel_range = Range(
+      start=Position(
+        line=rel["range"]["start"]["line"],
+        character=rel["range"]["start"]["character"],
+      ),
+      end=Position(
+        line=rel["range"]["end"]["line"],
+        character=rel["range"]["end"]["character"],
+      ),
+    )
+    related_info.append(
+      DiagnosticRelatedInformation(
+        location=Location(uri=rel_uri, range=rel_range),
+        message=rel["message"],
+      )
+    )
+  return related_info
+
+
+def _to_lsp_diagnostic(
+  entry: dict[str, Any],
+  severity: DiagnosticSeverity,
+  doc_uri: str,
+  source_file_path: str | None,
+) -> Diagnostic:
+  """Converts an internal LSP diagnostic entry dict into an LSP Diagnostic."""
+  start_pos = Position(
+    line=entry["range"]["start"]["line"],
+    character=entry["range"]["start"]["character"],
+  )
+  end_pos = Position(
+    line=entry["range"]["end"]["line"],
+    character=entry["range"]["end"]["character"],
+  )
+  raw_related = entry.get("related")
+  related_info = (
+    _build_lsp_related_info(raw_related, doc_uri, source_file_path)
+    if raw_related
+    else None
+  )
+  raw_tags = entry.get("tags")
+  lsp_tags: list[DiagnosticTag] | None = None
+  if raw_tags:
+    mapped = [
+      _LSP_DIAGNOSTIC_TAG_MAP[t]
+      for t in raw_tags
+      if t in _LSP_DIAGNOSTIC_TAG_MAP
+    ]
+    if mapped:
+      lsp_tags = mapped
+  return Diagnostic(
+    range=Range(start=start_pos, end=end_pos),
+    message=entry["message"],
+    severity=severity,
+    code=entry.get("code"),
+    source="sapphire-semantics",
+    related_information=related_info,
+    tags=lsp_tags,
+  )
+
+
 def validate_source(
   ls: SapphireLanguageServer, doc_uri: str, doc_text: str
 ) -> None:
@@ -429,63 +515,16 @@ def validate_source(
     )
     return
 
-  def _to_lsp_diagnostic(
-    entry: dict[str, Any], severity: DiagnosticSeverity
-  ) -> Diagnostic:
-    start_pos = Position(
-      line=entry["range"]["start"]["line"],
-      character=entry["range"]["start"]["character"],
-    )
-    end_pos = Position(
-      line=entry["range"]["end"]["line"],
-      character=entry["range"]["end"]["character"],
-    )
-    related_info: list[DiagnosticRelatedInformation] | None = None
-    raw_related = entry.get("related")
-    if raw_related:
-      related_info = []
-      for rel in raw_related:
-        rel_fp = rel.get("file_path")
-        if not rel_fp or rel_fp == checker.source_file_path:
-          rel_uri = doc_uri
-        elif isinstance(rel_fp, str) and rel_fp.startswith("file://"):
-          rel_uri = rel_fp
-        else:
-          try:
-            rel_uri = Path(str(rel_fp)).resolve().as_uri()
-          except Exception:  # pragma: no cover
-            rel_uri = doc_uri
-        rel_range = Range(
-          start=Position(
-            line=rel["range"]["start"]["line"],
-            character=rel["range"]["start"]["character"],
-          ),
-          end=Position(
-            line=rel["range"]["end"]["line"],
-            character=rel["range"]["end"]["character"],
-          ),
-        )
-        related_info.append(
-          DiagnosticRelatedInformation(
-            location=Location(uri=rel_uri, range=rel_range),
-            message=rel["message"],
-          )
-        )
-    return Diagnostic(
-      range=Range(start=start_pos, end=end_pos),
-      message=entry["message"],
-      severity=severity,
-      code=entry.get("code"),
-      source="sapphire-semantics",
-      related_information=related_info,
-    )
-
   # Map custom diagnostics back to LSP Diagnostic types
   diagnostics = [
-    _to_lsp_diagnostic(err, DiagnosticSeverity.Error)
+    _to_lsp_diagnostic(
+      err, DiagnosticSeverity.Error, doc_uri, checker.source_file_path
+    )
     for err in checker.lsp_errors
   ] + [
-    _to_lsp_diagnostic(warn, DiagnosticSeverity.Warning)
+    _to_lsp_diagnostic(
+      warn, DiagnosticSeverity.Warning, doc_uri, checker.source_file_path
+    )
     for warn in checker.lsp_warnings
   ]
 

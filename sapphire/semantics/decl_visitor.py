@@ -86,6 +86,12 @@ class DeclVisitorMixin(_TypeCheckerBase):
     if node.export_block:
       self.visit(node.export_block)
 
+    from sapphire.semantics.unused_lints import (
+      check_unused_imports_and_variables,
+    )
+
+    check_unused_imports_and_variables(self, node)
+
   def visit_ImportStmtNode(self, node: ImportStmtNode) -> None:
     pass
 

@@ -23,7 +23,7 @@ class SapphireCLITest(unittest.TestCase):
     self.temp_dir = tempfile.TemporaryDirectory()
     self.sp_file = os.path.join(self.temp_dir.name, "test.sp")
     with open(self.sp_file, "w", encoding="utf-8") as f:
-      f.write("let x: int = 42;\n")
+      f.write("export {\n  x,\n}\nlet x: int = 42;\n")
 
   def tearDown(self):
     self.temp_dir.cleanup()
@@ -1463,6 +1463,46 @@ class SapphireCLITest(unittest.TestCase):
         self.assertEqual(kwargs.get("filter_pattern"), "foo")
         self.assertTrue(kwargs.get("json_output"))
         self.assertEqual(kwargs.get("jobs"), 2)
+
+  def test_check_and_json_report_unused_import_and_variable_warnings(self):
+    import json
+    from contextlib import redirect_stderr
+
+    unused_sp = os.path.join(self.temp_dir.name, "unused_warn.sp")
+    with open(unused_sp, "w", encoding="utf-8") as f:
+      f.write(
+        "import std.math;\n"
+        "func main() {\n"
+        "  let unused_x = 1;\n"
+        "}\n"
+      )
+
+    # 1. Human-readable `sapphire check`
+    out_buf = io.StringIO()
+    err_buf = io.StringIO()
+    with (
+      patch.object(sys, "argv", ["sapphire", "check", unused_sp]),
+      redirect_stdout(out_buf),
+      redirect_stderr(err_buf),
+    ):
+      main()
+    self.assertIn("W_UNUSED_IMPORT", err_buf.getvalue())
+    self.assertIn("W_UNUSED_VARIABLE", err_buf.getvalue())
+
+    # 2. Structured `sapphire check --json`
+    json_buf = io.StringIO()
+    with (
+      patch.object(sys, "argv", ["sapphire", "check", unused_sp, "--json"]),
+      redirect_stdout(json_buf),
+    ):
+      main()
+    payload = json.loads(json_buf.getvalue())
+    self.assertTrue(payload["ok"])
+    self.assertEqual(len(payload["warnings"]), 2)
+    self.assertEqual(payload["warnings"][0]["code"], "W_UNUSED_IMPORT")
+    self.assertEqual(payload["warnings"][0]["tags"], ["unnecessary"])
+    self.assertEqual(payload["warnings"][1]["code"], "W_UNUSED_VARIABLE")
+    self.assertEqual(payload["warnings"][1]["tags"], ["unnecessary"])
 
 
 if __name__ == "__main__":

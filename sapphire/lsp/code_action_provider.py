@@ -331,6 +331,60 @@ def _find_expr_ident_on_line(
   return matches[-1].start(), matches[-1].end() - matches[-1].start()
 
 
+def _unused_diagnostic_actions(
+  uri: str,
+  lines: list[str],
+  diag: Diagnostic,
+  first_line_msg: str,
+  code: str,
+) -> list[CodeAction]:
+  """Builds Quick Fixes for W_UNUSED_IMPORT and W_UNUSED_VARIABLE warnings."""
+  actions: list[CodeAction] = []
+  diag_line = diag.range.start.line
+  if not (0 <= diag_line < len(lines)):
+    return actions
+
+  if code == "W_UNUSED_IMPORT":
+    imp_match = re.search(r"Unused import '([^']+)'", first_line_msg)
+    title = (
+      f"Remove unused import '{imp_match.group(1)}'"
+      if imp_match
+      else "Remove unused import"
+    )
+    if diag_line + 1 < len(lines):
+      del_range = Range(
+        start=Position(line=diag_line, character=0),
+        end=Position(line=diag_line + 1, character=0),
+      )
+    else:
+      line_len = codepoint_to_utf16(lines[diag_line], len(lines[diag_line]))
+      del_range = Range(
+        start=Position(line=diag_line, character=0),
+        end=Position(line=diag_line, character=line_len),
+      )
+    actions.append(
+      _make_edit_action(title, uri, del_range, "", diag, is_preferred=True)
+    )
+  elif code == "W_UNUSED_VARIABLE":
+    var_match = re.search(
+      r"Unused variable '([A-Za-z_][A-Za-z0-9_]*)'", first_line_msg
+    )
+    if var_match:
+      var_name = var_match.group(1)
+      pos = diag.range.start
+      actions.append(
+        _make_edit_action(
+          f"Prefix '{var_name}' with '_'",
+          uri,
+          Range(start=pos, end=pos),
+          "_",
+          diag,
+          is_preferred=True,
+        )
+      )
+  return actions
+
+
 class CodeActionProvider:
   """Produces Quick Fix CodeActions from Sapphire LSP diagnostics."""
 
@@ -351,7 +405,15 @@ class CodeActionProvider:
     seen_titles: set[tuple[str, int]] = set()
 
     for diag in params.context.diagnostics:
-      for act in cls._actions_for_diagnostic(uri, lines, diag, ast=ast):
+      code = str(diag.code) if diag.code is not None else ""
+      msg = diag.message or ""
+      first_line_msg = msg.splitlines()[0] if msg else ""
+      diag_actions = (
+        _unused_diagnostic_actions(uri, lines, diag, first_line_msg, code)
+        if code in ("W_UNUSED_IMPORT", "W_UNUSED_VARIABLE")
+        else cls._actions_for_diagnostic(uri, lines, diag, ast=ast)
+      )
+      for act in diag_actions:
         key = (act.title, diag.range.start.line)
         if key not in seen_titles:
           seen_titles.add(key)

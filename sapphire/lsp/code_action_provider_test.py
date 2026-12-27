@@ -136,7 +136,7 @@ class TestLSPDiagnosticsAndCodeActions(unittest.TestCase):
     )
 
   def test_quick_fix_let_to_var_variable_and_utf16_emoji(self):
-    src = 'func main() {\n  /* 🚀 */ let count = 1;\n  count = 2;\n}\n'
+    src = 'func main() {\n  /* 🚀 */ let count = 1;\n  count = 2;\n  print(f"{count}");\n}\n'
     fixed = self._assert_fix_compiles_cleanly(src, "Change 'let count' to 'var count'")
     self.assertIn("/* 🚀 */ var count = 1;", fixed)
 
@@ -201,6 +201,7 @@ class TestLSPDiagnosticsAndCodeActions(unittest.TestCase):
       "func main() {\n"
       "  let s = SharedRef(42);\n"
       "  let s2 = s;\n"
+      "  print(f\"{s2}\");\n"
       "}\n"
     )
     fixed_share = self._assert_fix_compiles_cleanly(src_share, "Append '.share()' to 's'")
@@ -450,6 +451,25 @@ class TestLSPDiagnosticsAndCodeActions(unittest.TestCase):
       src_emoji, "Change 'let x' to 'var x'"
     )
     self.assertIn('let prefix = "🚀"; var x = 1;', fixed_emoji)
+
+  def test_quick_fix_unused_import_and_unused_variable(self):
+    src_imp = "import std.math;\nfunc main() {}\n"
+    fixed_imp = self._assert_fix_compiles_cleanly(
+      src_imp, "Remove unused import 'std.math'"
+    )
+    self.assertEqual(fixed_imp, "func main() {}\n")
+
+    src_imp_last = "import std.math;"
+    fixed_imp_last = self._assert_fix_compiles_cleanly(
+      src_imp_last, "Remove unused import 'std.math'"
+    )
+    self.assertEqual(fixed_imp_last, "")
+
+    src_var = 'func main() {\n  /* 🚀 */ let temp = 1;\n}\n'
+    fixed_var = self._assert_fix_compiles_cleanly(
+      src_var, "Prefix 'temp' with '_'"
+    )
+    self.assertIn("/* 🚀 */ let _temp = 1;", fixed_var)
 
 
 if __name__ == "__main__":

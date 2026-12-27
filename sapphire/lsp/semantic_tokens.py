@@ -288,6 +288,7 @@ class SemanticTokensTypeChecker(TypeChecker):
     code: str | None = None,
     hint: str | None = None,
     related: list[Any] | None = None,
+    tags: list[str] | None = None,
   ) -> tuple[ASTNode | None, dict[str, Any]]:
     target_node = node or self.current_node
     line = target_node.start_line if target_node is not None else None
@@ -307,6 +308,8 @@ class SemanticTokensTypeChecker(TypeChecker):
       entry["code"] = code
     if hint:
       entry["hint"] = hint
+    if tags:
+      entry["tags"] = list(tags)
     if related:
       rel_entries: list[dict[str, Any]] = []
       for rel in related:
@@ -355,10 +358,16 @@ class SemanticTokensTypeChecker(TypeChecker):
     hint: str | None = None,
     code: str | None = None,
     related: list[Any] | None = None,
+    tags: list[str] | None = None,
   ) -> None:
     target_node = node or self.current_node
     super().warning(
-      message, node=target_node, hint=hint, code=code, related=related
+      message,
+      node=target_node,
+      hint=hint,
+      code=code,
+      related=related,
+      tags=tags,
     )
     diag = self.diagnostics[-1]
     _, lsp_diag = self._build_lsp_diagnostic(
@@ -368,6 +377,7 @@ class SemanticTokensTypeChecker(TypeChecker):
       code=diag.code,
       hint=diag.hint,
       related=diag.related,
+      tags=diag.tags,
     )
     self.lsp_warnings.append(lsp_diag)
 

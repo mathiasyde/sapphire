@@ -581,6 +581,25 @@ class TestErrorCodes(unittest.TestCase):
       diags = _check_diags(src)
       self.assertEqual(diags[0].hint, expected_hint, msg=src)
 
+  def test_warning_codes_end_to_end(self):
+    from sapphire.common.error_codes import WarningCode
+    from sapphire.semantics.type_checker import TypeChecker
+
+    source = (
+      "import std.math;\n"
+      "func main() {\n"
+      "  let unused_val = 1;\n"
+      "}\n"
+    )
+    ast = parse_source(source)
+    checker = TypeChecker(source_content=source)
+    checker.check(ast)
+    codes = [d.code for d in checker.diagnostics]
+    self.assertEqual(
+      codes,
+      [WarningCode.W_UNUSED_IMPORT, WarningCode.W_UNUSED_VARIABLE],
+    )
+
 
 if __name__ == "__main__":
   unittest.main()

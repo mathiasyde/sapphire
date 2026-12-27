@@ -160,7 +160,7 @@ class TestLspServerStdio(unittest.TestCase):
           "  }",
           "}",
           "func demo(): int {",
-          '  let emoji = "😀"; var c = Counter { value = 1 };',
+          '  let _emoji = "😀"; var c = Counter { value = 1 };',
           '  return c.add(2, "ok");',
           "}",
       ])

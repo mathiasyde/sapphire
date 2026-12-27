@@ -707,6 +707,7 @@ class TypeChecker(
     hint: str | None = None,
     code: str | None = None,
     related: list[RelatedSpan] | None = None,
+    tags: list[str] | None = None,
   ) -> Diagnostic:
     """Constructs a structured Diagnostic for an error or warning."""
     diag_node = node if node is not None else self._current_node
@@ -736,6 +737,7 @@ class TypeChecker(
       hint=hint,
       code=code,
       related=merged_related,
+      tags=list(tags) if tags else [],
     )
 
   def _format_diagnostic_entry(
@@ -805,10 +807,17 @@ class TypeChecker(
     hint: str | None = None,
     code: str | None = None,
     related: list[RelatedSpan] | None = None,
+    tags: list[str] | None = None,
   ) -> None:
     """Logs a non-fatal semantic warning."""
     diag = self._make_diagnostic(
-      "warning", message, node=node, hint=hint, code=code, related=related
+      "warning",
+      message,
+      node=node,
+      hint=hint,
+      code=code,
+      related=related,
+      tags=tags,
     )
     self.diagnostics.append(diag)
     self.warnings.append(

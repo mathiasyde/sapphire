@@ -28,12 +28,12 @@ MIR/LLVM/runtime implementation cost** ([MIR design](mir_design.md)):
 * **`—` (Rejected):** Deliberately omitted as incompatible with Sapphire's
   core design principles.
 
-Status labels track design readiness independently of priority: **`Implemented`**
-(shipped on `main`), **`Ready`** (direction and semantics are clear enough to
-implement directly), **`Needs design`** (direction is desired, but syntax, edge
-cases, or lowering need a design pass first), **`Under evaluation`** (still
-weighing whether the change is worth adding), and **`Rejected`** (deliberately
-omitted).
+Status labels track design readiness independently of priority:
+**`Implemented`** (shipped on `main`), **`Ready`** (direction and semantics are
+clear enough to implement directly), **`Needs design`** (direction is desired,
+but syntax, edge cases, or lowering need a design pass first), **`Under
+evaluation`** (still weighing whether the change is worth adding), and
+**`Rejected`** (deliberately omitted).
 
 | Priority | Proposal | Status |
 | :--- | :--- | :--- |

@@ -178,7 +178,7 @@ func update_or_read(cond: bool) {
   if cond {
     a.x = 2; // OK: 'b' is not used in this arm or after the if/else
   } else {
-    print(b.x);
+    print(f"{b.x}");
   }
 }
 ```

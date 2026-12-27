@@ -11,35 +11,52 @@ modules, samples, and Sapphire source files should adhere to these guidelines.
   * The bodies of blocks should generally be indented **2 spaces**.
   * When continuing a statement on a subsequent line, indent with **4 spaces**.
   * When continuing a function definition's parameter list or a function call
-    site across lines, either align parameters with the opening parenthesis `(`,
-    or break immediately after `(` using a **4-space hanging indent** when
-    aligning with `(` would exceed 80 characters. Keep the closing `)` (or
-    `): ReturnType {`) on the final parameter/argument line. When an
-    `in <arena>` suffix follows a multi-line `proto` literal initializer or
-    `clone` block, attach `in <arena>;` directly after the closing `}`.
+    site across lines, prefer aligning parameters/arguments with the opening
+    parenthesis `(` whenever it fits within 80 characters. Break immediately
+    after `(` using a **4-space hanging indent** only when aligning with `(`
+    would exceed 80 characters. Keep the closing `)` (or `): ReturnType {`) on
+    the final parameter/argument line. When an `in <arena>` suffix follows a
+    multi-line `proto` literal initializer or `clone` block, attach
+    `in <arena>;` directly after the closing `}`.
   * Omit parentheses around conditions in `if`, `while`, `guard`, and `match`
     headers. When wrapping a multi-line `if` condition or `;`-delimited `?=`
     binding list, align subsequent lines under the first expression after `if `
     (**3 spaces** relative to `if`) so the header remains visually distinct
-    from the 2-space block body.
+    from the 2-space block body. When a function call inside an `if`,
+    `if let`, or `guard let` header breaks immediately after `(`, indent the
+    wrapped arguments **4 spaces relative to the start of the call expression**
+    rather than 4 spaces relative to `if`.
   * Keep binary operators (`||`, `&&`, `+`) at the **end** of wrapped lines;
     break fluent method chains **before `.`** using a 4-space continuation
     indent:
     ```sapphire
-    func send_request(
-        url: String, method: String = "GET",
-        timeout_ms: int = 5000): String {
-      return f"{method} {url} ({timeout_ms}ms)";
+    func send_request(url: String,
+                      method: String = "GET",
+                      header: String? = none,
+                      timeout_ms: int = 5000): String {
+      let tag = header ?? "none";
+      return f"{method} {url} ({tag}, {timeout_ms}ms)";
+    }
+
+    func is_request_allowed(url: String, timeout_ms: int): bool {
+      return !url.empty() && timeout_ms > 0;
     }
 
     func demo_wrapping(numbers: [int], is_ready: bool, has_quota: bool): int {
+      let endpoint = "https://api.example.com/v1/users";
+
       if is_ready &&
          has_quota {
-        let response = send_request(
-            url = "https://api.example.com/v1/users",
-            method = "POST",
-            timeout_ms = 10000);
+        let response = send_request(endpoint,
+                                    method = "POST",
+                                    header = none,
+                                    timeout_ms = 10000);
         print(response);
+      }
+
+      if is_request_allowed(
+             "https://api.example.com/v1/users/profile/settings", 5000) {
+        print("Allowed");
       }
 
       return numbers
@@ -48,6 +65,13 @@ modules, samples, and Sapphire source files should adhere to these guidelines.
           .reduce(0, (acc, x) -> acc + x);
     }
     ```
+* **Vertical spacing**:
+  * Place one blank line between top-level declarations and between methods
+    inside `impl` blocks.
+  * Inside functions, group related setup bindings together and use single
+    blank lines to separate distinct logical phases, `guard` preconditions, and
+    sequential control-flow blocks (`if`, `while`, `for`, `match`) so
+    multi-step routines remain easy to scan.
 * **Statement termination**:
   * All statements must be explicitly terminated with a semicolon (`;`), with
     the exception of standalone blocks ending in `}` where permitted (`if`,
@@ -244,12 +268,14 @@ modules, samples, and Sapphire source files should adhere to these guidelines.
   * **Generic type parameters**: Single uppercase letters (`T`, `K`, `V`).
 * **Constants**: Global or compile-time constant expressions should use
   `SCREAMING_SNAKE_CASE` (e.g., `MAX_SPEED`).
-* **Enum values & backing types**: Either `PascalCase` (`Direction.North`,
-  `HttpStatus.NotFound`) or `SCREAMING_SNAKE_CASE` (`Direction.NORTH`,
-  `HttpStatus.NOT_FOUND`) is acceptable for enum variants provided casing is
-  kept consistent across the project. Prefer implicit `int`-backed `enum`s by
-  default, reserving explicit `String`-backed `enum`s for external,
-  host-interop, or serialization boundaries (e.g. Love2D, Tiled, JSON).
+* **Enum values & backing types**: Prefer `enum`s over raw magic string
+  literals for state tags, action or menu identifiers, and discriminated modes.
+  Either `PascalCase` (`Direction.North`, `HttpStatus.NotFound`) or
+  `SCREAMING_SNAKE_CASE` (`Direction.NORTH`, `HttpStatus.NOT_FOUND`) is
+  acceptable for enum variants provided casing is kept consistent across the
+  project. Prefer implicit `int`-backed `enum`s by default, reserving explicit
+  `String`-backed `enum`s for external, host-interop, or serialization
+  boundaries (e.g. Love2D, Tiled, JSON).
 * **Modules & test suites**: Module filenames use `snake_case.sp`. Unit test
   files use `*_test.sp`, `testing.TestCase` structs end in `Test`
   (e.g. `MathTest`), and all test methods or standalone test functions
@@ -314,14 +340,20 @@ modules, samples, and Sapphire source files should adhere to these guidelines.
 * **Short, cohesive functions**: Keep functions and methods short, focused, and
   easy to understand—decompose long multi-phase routines into cohesive private
   helpers so control flow reads clearly top-to-bottom.
+* **Cohesive struct composition**: Group loosely related fields into focused
+  sub-structs or use static struct delegation rather than letting a single
+  `struct` accumulate dozens of flat fields.
 * **Named vs. positional arguments at call sites**:
   * Use positional arguments for single-parameter calls and obvious mathematical
     or collection operations (`enemy.take_damage(10)`,
     `scores.contains("alice")`, `pos.move_by(5.0, -2.0)`).
   * Prefer **named arguments** for boolean or behavioral flags
     (`items.sort(reverse = true)`, `values.map(x -> x * 10, in_place = true)`,
-    `"FF".to_int(radix = 16)`), multi-field constructors and factories, and
-    calls with adjacent same-typed parameters
+    `"FF".to_int(radix = 16)`), `none` literals and optional/defaulted trailing
+    parameters (`send_request(url, header = none, timeout_ms = 10000)`—mixing
+    positional required arguments first with named trailing optional/`none`
+    arguments is idiomatic), multi-field constructors and factories, and calls
+    with adjacent same-typed parameters
     (`execute_attack(attacker = hero, defender = slime, is_critical = true)`).
 * **Plain data structs vs. `__init__` vs. factories & constant namespaces**:
   * **Plain data structs**: Omit `func __init__` (and specify inline field

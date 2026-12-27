@@ -27,9 +27,18 @@ For full specifications and formatting rules, see
 - **Indentation**:
   - Block bodies: **2 spaces**.
   - Multi-line statement continuations: **4 spaces**.
-  - Multi-line parameter lists or call arguments: align with the opening `(`.
+  - Multi-line parameter lists or call arguments: prefer aligning with the
+    opening `(` whenever it fits within 80 characters; break immediately after
+    `(` with a **4-space hanging indent** only when `(`-alignment would exceed
+    80 characters. When a call inside an `if`, `if let`, or `guard let` header
+    breaks immediately after `(`, indent wrapped arguments **4 spaces relative
+    to the start of the call expression**.
   - Multi-line constructor chaining (`: Parent1(...), Parent2(...)`): indent
     each parent initializer **4 spaces**, with `{` on the final parent line.
+- **Vertical spacing**: Place one blank line between top-level declarations and
+  between methods inside `impl` blocks. Inside functions, group related setup
+  bindings together and separate distinct logical phases, `guard`
+  preconditions, and sequential control-flow blocks with single blank lines.
 - **Semicolons**: Every statement must end with `;`, except standalone control
   flow blocks ending in `}` (`if`, `while`, `for`, statement `match`, bare
   `{ ... }` RAII blocks) and `export { ... }` manifests.
@@ -37,10 +46,17 @@ For full specifications and formatting rules, see
   `/* ... */`. Add simple descriptive comments above `struct`, `proto`,
   `enum`, `trait`, and function/method declarations, and inline comments
   explaining the *why* for nontrivial logic.
-- **Naming & clarity**: Avoid single-character identifiers except for obvious
-  index loop variables (`i`, `j`) or `x`/`y` on position structs when
-  `col`/`row` are not clearer or more precise. Keep functions short, cohesive,
-  and easy to understand (~50–60 lines max where practical).
+- **Naming, enums & clarity**: Avoid single-character identifiers and
+  letter-omitting abbreviations (`context` over `ctx`, `value` over `val`),
+  except obvious loop indices (`i`, `j`) or `x`/`y` on position structs when
+  `col`/`row` are not clearer. Prefix booleans and predicates with `is_`,
+  `are_`, `has_`, `did_`, or `should_`, alias colliding module imports with
+  `_lib`, prefer `enum`s over magic string tags/modes, and use American English
+  spelling. Keep functions short and cohesive (~50–60 lines max where
+  practical) and group loosely related fields into focused sub-structs.
+- **Named arguments**: Prefer named arguments for boolean/behavioral flags,
+  `none` literals, optional/defaulted trailing parameters, multi-field
+  constructors/factories, and adjacent same-typed parameters.
 - **Parameter ordering**: Constant parameters precede mutable (`var`)
   parameters; parameters with default values come last.
 

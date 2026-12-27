@@ -1611,10 +1611,12 @@ class TestTypeCheckerCollections(TypeCheckerTestBase, unittest.TestCase):
       let m1: [String: int] = {"a": 1};
       if m1.contains("a") {
         let v1 = m1["a"];
+        print(f"{v1}");
       }
       let m2: [int: String] = {-1: "neg"};
       if m2.contains(-1) {
         let v2 = m2[-1];
+        print(v2);
       }
     }
     """)

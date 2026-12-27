@@ -48,6 +48,7 @@ class Diagnostic:
   hint: str | None = None
   code: str | None = None
   related: list[RelatedSpan] = field(default_factory=list)
+  tags: list[str] = field(default_factory=list)
 
   def to_dict(self) -> dict[str, Any]:
     """Serializes the diagnostic to a JSON-compatible dictionary."""
@@ -63,6 +64,8 @@ class Diagnostic:
     }
     if self.related:
       out["related"] = [r.to_dict() for r in self.related]
+    if self.tags:
+      out["tags"] = list(self.tags)
     return out
 
 

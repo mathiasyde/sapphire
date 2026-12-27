@@ -34,7 +34,7 @@ class TestLSPServer(unittest.TestCase):
 
   def test_validate_source_valid(self):
     doc_uri = "file:///test.sp"
-    doc_text = "let x: int = 42;"
+    doc_text = "export {\n  x,\n}\nlet x: int = 42;"
     validate_source(self.ls, doc_uri, doc_text)
 
     # Check diagnostics published (should be empty list)
@@ -93,7 +93,7 @@ class TestLSPServer(unittest.TestCase):
 
   def test_did_open_change_save(self):
     doc_uri = "file:///test.sp"
-    doc_text = "let x: int = 42;"
+    doc_text = "export {\n  x,\n}\nlet x: int = 42;"
 
     mock_doc = MagicMock()
     mock_doc.uri = doc_uri
@@ -2727,7 +2727,7 @@ func run_draw(x: float) {
         f.write("export { get_val }\nfunc get_val(): int { return 10; }\n")
 
       main_file = os.path.join(tmp_dir, "main.sp")
-      main_code = "import cached_mod;\nfunc main() { let x: int = cached_mod.get_val(); }\n"
+      main_code = "import cached_mod;\nfunc main() { let x: int = cached_mod.get_val(); print(f\"{x}\"); }\n"
       with open(main_file, "w", encoding="utf-8") as f:
         f.write(main_code)
 
@@ -2780,6 +2780,41 @@ func run_draw(x: float) {
       self.assertEqual(len(call_arg.diagnostics), 1)
       self.assertEqual(call_arg.diagnostics[0].severity, DiagnosticSeverity.Warning)
       self.assertEqual(call_arg.diagnostics[0].message, "Sample semantic warning")
+
+  def test_lsp_publishes_unused_import_and_variable_with_unnecessary_tag(self):
+    from lsprotocol.types import DiagnosticSeverity, DiagnosticTag
+
+    code = (
+      "import std.math;\n"
+      "func main() {\n"
+      '  /* 🚀 */ let unused_x = 1;\n'
+      "}\n"
+    )
+    doc_uri = "file:///tmp/unused_lsp_test.sp"
+    self.ls.text_document_publish_diagnostics.reset_mock()
+    validate_source(self.ls, doc_uri, code)
+    call_arg = self.ls.text_document_publish_diagnostics.call_args[0][0]
+    self.assertEqual(len(call_arg.diagnostics), 2)
+
+    imp_diag, var_diag = call_arg.diagnostics
+    self.assertEqual(imp_diag.severity, DiagnosticSeverity.Warning)
+    self.assertEqual(imp_diag.code, "W_UNUSED_IMPORT")
+    self.assertEqual(imp_diag.tags, [DiagnosticTag.Unnecessary])
+    self.assertEqual(imp_diag.range.start.line, 0)
+
+    self.assertEqual(var_diag.severity, DiagnosticSeverity.Warning)
+    self.assertEqual(var_diag.code, "W_UNUSED_VARIABLE")
+    self.assertEqual(var_diag.tags, [DiagnosticTag.Unnecessary])
+    self.assertEqual(var_diag.range.start.line, 2)
+    # UTF-16 column after surrogate-pair emoji `🚀` (2 UTF-16 code units).
+    line2 = code.splitlines()[2]
+    expected_u16 = (
+      len(line2[: line2.index("unused_x")].encode("utf-16-le")) // 2
+    )
+    self.assertEqual(var_diag.range.start.character, expected_u16)
+    self.assertEqual(
+      var_diag.range.end.character, expected_u16 + len("unused_x")
+    )
 
   def test_create_server_returns_isolated_instances(self):
     from sapphire.lsp.server import create_server

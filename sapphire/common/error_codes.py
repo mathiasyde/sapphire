@@ -53,6 +53,13 @@ class ErrorCode(StrEnum):
   E_SEMANTIC = "E_SEMANTIC"
 
 
+class WarningCode(StrEnum):
+  """Stable warning codes emitted by semantic lints."""
+
+  W_UNUSED_IMPORT = "W_UNUSED_IMPORT"
+  W_UNUSED_VARIABLE = "W_UNUSED_VARIABLE"
+
+
 ERROR_EXPLANATIONS: dict[ErrorCode, ErrorExplanation] = {
   ErrorCode.E_SYNTAX: ErrorExplanation(
     code="E_SYNTAX",

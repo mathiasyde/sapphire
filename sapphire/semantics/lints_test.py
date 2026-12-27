@@ -267,12 +267,14 @@ class TestLintsIntegration(unittest.TestCase):
 
   def test_if_contains_nested_lambda_not_counted_as_access(self):
     code = """
-    func f(m: Map<String, int>, k: String) {
+    func f(m: Map<String, int>, k: String): int {
       if m.contains(k) {
         let cb = () -> int {
           return m[k];
         };
+        return cb();
       }
+      return 0;
     }
     """
     checker = _check_code(code)
@@ -365,6 +367,7 @@ class TestLintsIntegration(unittest.TestCase):
       if m.contains(k) {
         k = "other";
         let v = m[k];
+        print(f"{v}");
       }
       if m.contains(k) {
         bump(m[k]);

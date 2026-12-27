@@ -272,29 +272,9 @@ class StmtVisitorMixin(LvalueCheckerMixin):
           self._check_value_ownership_transfer(expr_node, expr_type, node=node)
         continue
 
-      prev_sym = self.symbol_table.lookup_current_scope(name)
-      sym = VariableSymbol(name, var_type, node.is_mutable)
-      sym.ast_decl = node
-      sym.loop_depth = self.loop_depth
-      if not node.is_mutable and expr_node is not None and not is_type_expr:
-        # Evaluate eagerly in the initializer's lexical scope so inner-scope
-        # shadowing cannot later alter the constant index value.
-        sym.const_index_token = BorrowChecker.eval_const_index_token(
-          self.symbol_table, expr_node
-        )
-      if self.current_function is None and not node.is_mutable:
-        sym.is_constant_expr = True
-      if (
-        not node.is_mutable
-        and val_type_node is None
-        and (
-          (isinstance(prev_sym, VariableSymbol) and prev_sym.is_type_alias)
-          or is_type_expr
-        )
-      ):
-        sym.is_type_alias = True
-        self.symbol_table.define_type(name, var_type)
-      self.symbol_table.define(name, sym)
+      sym = self._init_var_decl_symbol(
+        node, name, var_type, val_type_node, expr_node, is_type_expr
+      )
 
       self._propagate_binding_metadata(sym, expr_node, replace=False)
 
@@ -387,6 +367,41 @@ class StmtVisitorMixin(LvalueCheckerMixin):
         lambda msg: self.error(msg, node=node),
         checker=self,
       )
+
+  def _init_var_decl_symbol(
+    self,
+    node: VarDeclNode,
+    name: str,
+    var_type: Type,
+    val_type_node: object,
+    expr_node: ASTNode | None,
+    is_type_expr: bool,
+  ) -> VariableSymbol:
+    """Creates, annotates, and defines a local/module variable symbol."""
+    prev_sym = self.symbol_table.lookup_current_scope(name)
+    sym = VariableSymbol(name, var_type, node.is_mutable)
+    sym.ast_decl = node
+    sym.loop_depth = self.loop_depth
+    if not node.is_mutable and expr_node is not None and not is_type_expr:
+      # Evaluate eagerly in the initializer's lexical scope so inner-scope
+      # shadowing cannot later alter the constant index value.
+      sym.const_index_token = BorrowChecker.eval_const_index_token(
+        self.symbol_table, expr_node
+      )
+    if self.current_function is None and not node.is_mutable:
+      sym.is_constant_expr = True
+    if (
+      not node.is_mutable
+      and val_type_node is None
+      and (
+        (isinstance(prev_sym, VariableSymbol) and prev_sym.is_type_alias)
+        or is_type_expr
+      )
+    ):
+      sym.is_type_alias = True
+      self.symbol_table.define_type(name, var_type)
+    self.symbol_table.define(name, sym)
+    return sym
 
   def _check_borrow_source_mutable(
     self, expr_node: ASTNode, diag_node: ASTNode

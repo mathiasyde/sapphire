@@ -669,50 +669,6 @@ class DeclVisitorMixin(_TypeCheckerBase):
         node=func_decl,
       )
 
-  def _check_coroutine_var_params(
-    self,
-    parameters: list[ParameterNode],
-    ret_types: list[Type],
-    param_types: list[Type] | None = None,
-  ) -> None:
-    """Rejects mutable 'var' and move-only RAII parameters on coroutines."""
-    if not (len(ret_types) == 1 and isinstance(ret_types[0], CoroutineType)):
-      return
-    for idx, p in enumerate(parameters):
-      if p.name == "self":
-        continue
-      if getattr(p, "is_mutable", False):
-        self.error(
-          f"Coroutine parameter '{p.name}' cannot be declared 'var' because "
-          "mutations inside a suspended coroutine cannot write back to the "
-          "caller's stack variable.",
-          node=p,
-          code="E_INVALID_COROUTINE",
-          hint=(
-            "Use a 'var func' method on a struct to mutate 'self' across "
-            "yields, or yield updated values back to the caller."
-          ),
-        )
-        continue
-      if param_types is not None and idx < len(param_types):
-        ptype = param_types[idx]
-        # Coroutines suspend at entry and capture parameters into a heap frame,
-        # so move-only RAII parameters (`Ref<T>`, `Arena`, `__del__()` structs)
-        # cannot be safely borrowed or copied across coroutine suspension.
-        if ptype.is_move_only_type(self.symbol_table):
-          self.error(
-            f"Coroutine parameter '{p.name}' of move-only RAII type "
-            f"'{ptype}' cannot be captured by a coroutine.",
-            node=p,
-            code="E_INVALID_COROUTINE",
-            hint=(
-              f"Parameter '{p.name}' is borrowed for the whole coroutine and "
-              "cannot be held across suspension. Extract the needed data "
-              "before starting the coroutine, or pass a non-RAII value or "
-              "'SharedRef<T>'."
-            ),
-          )
-
   def visit_ImplMemberNode(self, node: ImplMemberNode) -> None:
     func_decl = node.func_decl
     struct_type = self.current_struct
@@ -888,22 +844,16 @@ class DeclVisitorMixin(_TypeCheckerBase):
       )
 
     # Save function signature context
-    param_mutabilities = [p.is_mutable for p in func_decl.parameters]
+    params = func_decl.parameters
     ret_types = self._resolve_return_types(func_decl)
-    self._check_coroutine_var_params(
-      func_decl.parameters, ret_types, resolved_params
-    )
-    num_defaults = sum(
-      1 for p in func_decl.parameters if p.default_expr is not None
-    )
-    param_defaults = [p.default_expr for p in func_decl.parameters]
+    self._check_coroutine_var_params(params, ret_types, resolved_params)
     self.current_function = FunctionType(
       resolved_params,
       ret_types,
-      param_mutabilities,
-      param_names=[p.name for p in func_decl.parameters],
-      num_defaults=num_defaults,
-      param_defaults=param_defaults,
+      [p.is_mutable for p in params],
+      param_names=[p.name for p in params],
+      num_defaults=sum(p.default_expr is not None for p in params),
+      param_defaults=[p.default_expr for p in params],
       ast_decl=func_decl,
     )
 

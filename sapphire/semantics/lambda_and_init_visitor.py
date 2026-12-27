@@ -360,6 +360,15 @@ class LambdaAndInitMixin(_TypeCheckerBase):
     self.symbol_table.exit_scope()
     post_lambda_arena = self._snapshot_arena_state()
     self._merge_arena_states([pre_lambda_arena, post_lambda_arena])
+    self._record_lambda_closure_captures(node)
+    return FunctionType(
+      resolved_param_types,
+      ret_type,
+      param_names=[p.name for p in node.parameters],
+    )
+
+  def _record_lambda_closure_captures(self, node: LambdaNode) -> None:
+    """Scans and records closure captures and field paths for *node*."""
     self.context.stack_borrow_symbols[node] = self._scan_lambda_stack_borrows(
       node
     )
@@ -394,11 +403,6 @@ class LambdaAndInitMixin(_TypeCheckerBase):
         captured_types=cap_types,
         shared_ref_captures=sref_caps,
       ),
-    )
-    return FunctionType(
-      resolved_param_types,
-      ret_type,
-      param_names=[p.name for p in node.parameters],
     )
 
   def visit_ArrayLiteralNode(self, node: ArrayLiteralNode) -> Type:

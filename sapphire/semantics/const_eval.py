@@ -95,6 +95,123 @@ def eval_const_int(
   return None
 
 
+def _const_decl_init_expr(sym: VariableSymbol) -> ASTNode | None:
+  """Returns the unique initializer AST for a module-level constant symbol."""
+  decl = sym.ast_decl
+  exprs = getattr(decl, "exprs", None)
+  names = getattr(decl, "names", None)
+  if (
+    isinstance(exprs, list)
+    and isinstance(names, list)
+    and len(exprs) == len(names)
+    and sym.name in names
+  ):
+    return exprs[names.index(sym.name)]
+  return None
+
+
+def eval_const_index_int(
+  symbol_table: SymbolTable,
+  node: ASTNode,
+  _seen: set[int] | None = None,
+) -> int | None:
+  """Evaluates a compile-time constant integer expression for indexing."""
+  if (
+    isinstance(node, LiteralNode)
+    and node.lit_type == "int"
+    and isinstance(node.value, int)
+    and not isinstance(node.value, bool)
+  ):
+    return node.value
+  if isinstance(node, UnaryOpNode) and node.op in ("+", "-"):
+    val = eval_const_index_int(symbol_table, node.expr, _seen)
+    return None if val is None else (-val if node.op == "-" else +val)
+  if isinstance(node, BinaryOpNode) and node.op in ("+", "-", "*", "/", "%"):
+    left = eval_const_index_int(symbol_table, node.left, _seen)
+    right = eval_const_index_int(symbol_table, node.right, _seen)
+    if left is None or right is None:
+      return None
+    if node.op == "+":
+      return left + right
+    if node.op == "-":
+      return left - right
+    if node.op == "*":
+      return left * right
+    if right == 0:
+      return None
+    if node.op == "/":
+      return int(left / right)
+    return left - int(left / right) * right
+  if isinstance(node, IdentifierNode):
+    sym = symbol_table.lookup(node.name)
+    if isinstance(sym, VariableSymbol) and not sym.is_mutable:
+      tok = sym.const_index_token
+      if tok is not None and tok.startswith("[#int:") and tok.endswith("]"):
+        return int(tok[6:-1])
+      if sym.is_constant_expr and sym.ast_decl is not None:
+        seen = _seen if _seen is not None else set()
+        if id(sym) in seen:
+          return None
+        seen.add(id(sym))
+        init_expr = _const_decl_init_expr(sym)
+        if init_expr is not None and init_expr is not node:
+          return eval_const_index_int(symbol_table, init_expr, seen)
+  return None
+
+
+def const_index_segment(
+  symbol_table: SymbolTable,
+  index_node: ASTNode,
+  _seen: set[int] | None = None,
+) -> str:
+  """Returns a constant index token for provably constant indices, or '[]'."""
+  int_val = eval_const_index_int(symbol_table, index_node, _seen)
+  if int_val is not None:
+    # Negative array indices wrap from the end and may alias non-negative
+    # indices (e.g., `arr[-1]` == `arr[0]` when `len == 1`).
+    return f"[#int:{int_val}]" if int_val >= 0 else "[]"
+
+  if (
+    isinstance(index_node, LiteralNode)
+    and index_node.lit_type == "string"
+    and isinstance(index_node.value, str)
+  ):
+    from sapphire.common.string_escapes import decode_sapphire_string
+
+    decoded = decode_sapphire_string(index_node.value)
+    return f"[#str:{decoded!r}]"
+
+  if isinstance(index_node, MemberAccessNode):
+    enum_t: object = None
+    if isinstance(index_node.receiver, IdentifierNode):
+      enum_t = symbol_table.lookup_type(index_node.receiver.name)
+    elif isinstance(index_node.receiver, MemberAccessNode) and isinstance(
+      index_node.receiver.receiver, IdentifierNode
+    ):
+      mod_sym = symbol_table.lookup(index_node.receiver.receiver.name)
+      if isinstance(mod_sym, ModuleSymbol):
+        exp = mod_sym.lookup_export(index_node.receiver.member)
+        enum_t = getattr(exp, "symbol_type", exp)
+    if isinstance(enum_t, EnumType) and index_node.member in enum_t.variants:
+      return f"[#enum:{enum_t.name}.{index_node.member}]"
+    return "[]"
+
+  if isinstance(index_node, IdentifierNode):
+    sym = symbol_table.lookup(index_node.name)
+    if isinstance(sym, VariableSymbol) and not sym.is_mutable:
+      if sym.const_index_token is not None:
+        return sym.const_index_token
+      if sym.is_constant_expr and sym.ast_decl is not None:
+        seen = _seen if _seen is not None else set()
+        if id(sym) in seen:
+          return "[]"
+        seen.add(id(sym))
+        init_expr = _const_decl_init_expr(sym)
+        if init_expr is not None and init_expr is not index_node:
+          return const_index_segment(symbol_table, init_expr, seen)
+  return "[]"
+
+
 _DISALLOWED_CONST_NODES = {
   CallNode: (
     "Function calls cannot be evaluated in a compile-time constant expression."

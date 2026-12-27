@@ -745,25 +745,9 @@ class BorrowStackMixin:
       )
       if val_ancestors:
         recv_sym.proto_ancestors.update(val_ancestors)
-      if BorrowStackMixin.type_can_hold_stack_borrow(
-        recv_sym.symbol_type,
-        symbol_table=checker.symbol_table,
-        checker=checker,
-      ):
-        caps = BorrowChecker.collect_expr_closure_captures(checker, val_expr)
-        if caps.mutated:
-          recv_sym.closure_mutated_captures.update(caps.mutated)
-        if caps.read:
-          recv_sym.closure_read_captures.update(caps.read)
-        if caps.mutated_paths:
-          recv_sym.closure_mutated_paths.update(caps.mutated_paths)
-        if caps.read_paths:
-          recv_sym.closure_read_paths.update(caps.read_paths)
-        if caps.captured_types:
-          if recv_sym.closure_captured_types is None:
-            recv_sym.closure_captured_types = dict(caps.captured_types)
-          else:
-            recv_sym.closure_captured_types.update(caps.captured_types)
+      BorrowStackMixin._propagate_val_closure_captures(
+        checker, recv_sym, val_expr
+      )
 
       can_transfer_arena = True
       if include_arena_args and recv_can_hold:
@@ -1018,3 +1002,31 @@ class BorrowStackMixin:
           error_node=node,
           include_arena_args=True,
         )
+
+  @staticmethod
+  def _propagate_val_closure_captures(
+    checker: Any, recv_sym: VariableSymbol, val_expr: ASTNode
+  ) -> None:
+    """Propagates closure captures into *recv_sym* when it can hold closures."""
+    if not BorrowStackMixin.type_can_hold_stack_borrow(
+      recv_sym.symbol_type,
+      symbol_table=checker.symbol_table,
+      checker=checker,
+    ):
+      return
+    from sapphire.semantics.borrow_checker import BorrowChecker
+
+    caps = BorrowChecker.collect_expr_closure_captures(checker, val_expr)
+    if caps.mutated:
+      recv_sym.closure_mutated_captures.update(caps.mutated)
+    if caps.read:
+      recv_sym.closure_read_captures.update(caps.read)
+    if caps.mutated_paths:
+      recv_sym.closure_mutated_paths.update(caps.mutated_paths)
+    if caps.read_paths:
+      recv_sym.closure_read_paths.update(caps.read_paths)
+    if caps.captured_types:
+      if recv_sym.closure_captured_types is None:
+        recv_sym.closure_captured_types = dict(caps.captured_types)
+      else:
+        recv_sym.closure_captured_types.update(caps.captured_types)

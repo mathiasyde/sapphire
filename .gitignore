@@ -7,8 +7,9 @@ tools/vscode-extension/sapphire-*.vsix
 .antlr/
 .coverage
 
-# Ignore machine-specific files and directories.
-.vscode/
+# Ignore machine-specific VS Code files, keeping shared extension recommendations.
+.vscode/*
+!.vscode/extensions.json
 
 *__pycache__*
 

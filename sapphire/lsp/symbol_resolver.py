@@ -26,6 +26,7 @@ from sapphire.lsp.symbol_target import (
   is_readonly_uri,
   resolve_module_export_target,
   target_from_top_level_decl,
+  targets_match,
   unwrap_receiver_type,
   uri_for_decl,
 )
@@ -81,7 +82,9 @@ __all__ = [
   "SymbolTarget",
   "is_readonly_uri",
   "resolve_call_target_decl",
+  "resolve_member_access_target",
   "resolve_symbol_at_position",
+  "targets_match",
 ]
 
 _BUILTIN_MEMBER_FLAGS: tuple[str, ...] = (
@@ -259,7 +262,7 @@ def _resolve_typed_member(
   return None
 
 
-def _resolve_member_access(
+def resolve_member_access_target(
   ls: Any,
   ast: ProgramNode,
   sym_table: Any,
@@ -350,8 +353,8 @@ def resolve_call_target_decl(
   uri: str,
   call_node: CallNode,
   path: list[ASTNode] | None = None,
-) -> tuple[FuncDeclNode | TraitMemberNode, str] | None:
-  """Resolves the callable declaration for *call_node* (for named args)."""
+) -> tuple[FuncDeclNode | TraitMemberNode, str, str | None] | None:
+  """Resolves `(decl, defining_uri, enclosing_type_name)` for *call_node*."""
   callee = call_node.callee
   if isinstance(callee, IdentifierNode):
     # Base initializers (`mod.Base(...)`) encode qualified callees as a dotted
@@ -367,26 +370,28 @@ def resolve_call_target_decl(
       if target is None:
         return None
       if isinstance(target.decl_node, FuncDeclNode):
-        return target.decl_node, target.defining_uri
+        return target.decl_node, target.defining_uri, None
       if isinstance(target.decl_node, StructDeclNode):
-        return _find_struct_init_decl(
+        found = _find_struct_init_decl(
           ls, sym_table, target.decl_node, target.defining_uri
         )
+        return (found[0], found[1], target.decl_node.name) if found else None
       return None
 
     decl = extract_decl_ast(sym_table.lookup(callee.name))
     if isinstance(decl, FuncDeclNode):
-      return decl, uri_for_decl(ls, decl, uri)
+      return decl, uri_for_decl(ls, decl, uri), None
     struct_type = sym_table.lookup_type(callee.name)
     if isinstance(struct_type, StructType) and isinstance(
       struct_type.ast_decl, StructDeclNode
     ):
       s_uri = uri_for_decl(ls, struct_type.ast_decl, uri)
-      return _find_struct_init_decl(ls, sym_table, struct_type.ast_decl, s_uri)
+      found = _find_struct_init_decl(ls, sym_table, struct_type.ast_decl, s_uri)
+      return (found[0], found[1], struct_type.name) if found else None
     return None
 
   if isinstance(callee, MemberAccessNode) and callee.member_span is not None:
-    m_target = _resolve_member_access(
+    m_target = resolve_member_access_target(
       ls,
       ast,
       sym_table,
@@ -400,11 +405,12 @@ def resolve_call_target_decl(
     if m_target is None:
       return None
     if isinstance(m_target.decl_node, FuncDeclNode | TraitMemberNode):
-      return m_target.decl_node, m_target.defining_uri
+      return m_target.decl_node, m_target.defining_uri, m_target.owner_name
     if isinstance(m_target.decl_node, StructDeclNode):
-      return _find_struct_init_decl(
+      found = _find_struct_init_decl(
         ls, sym_table, m_target.decl_node, m_target.defining_uri
       )
+      return (found[0], found[1], m_target.decl_node.name) if found else None
   return None
 
 
@@ -443,7 +449,7 @@ def _resolve_argument_node(
     )
     if resolved is None:
       return None
-    fn_decl, fn_uri = resolved
+    fn_decl, fn_uri, enc_type = resolved
     if has_extern_annotation(fn_decl):
       return None
     for param in fn_decl.parameters:
@@ -456,6 +462,7 @@ def _resolve_argument_node(
           cursor_span=node.name_span,
           owner_name=fn_decl.name,
           owner_decl=fn_decl,
+          enclosing_type_name=enc_type,
         )
   return None
 
@@ -493,6 +500,7 @@ def _resolve_identifier_or_move(
       cursor_span=span,
       owner_name=getattr(local.owner_decl, "name", None),
       owner_decl=local.owner_decl,
+      enclosing_type_name=local.enclosing_type_name,
     )
 
   imp_decl = _find_import_alias_decl(ast, node.name)
@@ -704,6 +712,52 @@ def _resolve_func_decl(
   return target_from_top_level_decl(ls, node, uri, node.name_span)
 
 
+def _resolve_param_decl(
+  path: list[ASTNode],
+  node: ParameterNode | LambdaParamNode,
+  norm_uri: str,
+  line: int,
+  col: int,
+) -> SymbolTarget | None:
+  """Resolves parameter and lambda-parameter declaration tokens."""
+  if (
+    node.name_span is None
+    or not node.name_span.contains(line, col)
+    or node.name in NON_RENAMEABLE_NAMES
+  ):
+    return None
+  if isinstance(node, LambdaParamNode):
+    return SymbolTarget(
+      kind=SymbolKind.LAMBDA_PARAM,
+      name=node.name,
+      defining_uri=norm_uri,
+      decl_node=node,
+      cursor_span=node.name_span,
+      owner_decl=_find_enclosing_decl(path, LambdaNode),
+    )
+  owner_fn = _find_enclosing_decl(path, (FuncDeclNode, TraitMemberNode))
+  if owner_fn is None or has_extern_annotation(owner_fn):
+    return None
+  enc_type: str | None = None
+  enclosing_impl = _find_enclosing_decl(path, ImplBlockNode)
+  if enclosing_impl is not None:
+    enc_type = enclosing_impl.trait_name or enclosing_impl.struct_name
+  else:
+    enclosing_trait = _find_enclosing_decl(path, TraitDeclNode)
+    if enclosing_trait is not None:
+      enc_type = enclosing_trait.name
+  return SymbolTarget(
+    kind=SymbolKind.PARAMETER,
+    name=node.name,
+    defining_uri=norm_uri,
+    decl_node=node,
+    cursor_span=node.name_span,
+    owner_name=owner_fn.name,
+    owner_decl=owner_fn,
+    enclosing_type_name=enc_type,
+  )
+
+
 def _resolve_member_or_param_decl(
   path: list[ASTNode], node: ASTNode, norm_uri: str, line: int, col: int
 ) -> SymbolTarget | None:
@@ -752,33 +806,7 @@ def _resolve_member_or_param_decl(
         owner_decl=owner,
       )
     case ParameterNode() | LambdaParamNode():
-      if (
-        node.name_span is None
-        or not node.name_span.contains(line, col)
-        or node.name in NON_RENAMEABLE_NAMES
-      ):
-        return None
-      if isinstance(node, LambdaParamNode):
-        return SymbolTarget(
-          kind=SymbolKind.LAMBDA_PARAM,
-          name=node.name,
-          defining_uri=norm_uri,
-          decl_node=node,
-          cursor_span=node.name_span,
-          owner_decl=_find_enclosing_decl(path, LambdaNode),
-        )
-      owner_fn = _find_enclosing_decl(path, (FuncDeclNode, TraitMemberNode))
-      if owner_fn is None or has_extern_annotation(owner_fn):
-        return None
-      return SymbolTarget(
-        kind=SymbolKind.PARAMETER,
-        name=node.name,
-        defining_uri=norm_uri,
-        decl_node=node,
-        cursor_span=node.name_span,
-        owner_name=owner_fn.name,
-        owner_decl=owner_fn,
-      )
+      return _resolve_param_decl(path, node, norm_uri, line, col)
   return None
 
 
@@ -905,7 +933,7 @@ def _resolve_at_codepoint(
         ls, ast, sym_table, uri, path, node, line, col
       )
     case MemberAccessNode():
-      return _resolve_member_access(
+      return resolve_member_access_target(
         ls, ast, sym_table, node_types, uri, path, node, line, col
       )
     case ArgumentNode():

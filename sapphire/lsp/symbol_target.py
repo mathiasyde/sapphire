@@ -138,6 +138,19 @@ class SymbolTarget:
   cursor_span: SourceSpan
   owner_name: str | None = None
   owner_decl: ASTNode | None = None
+  enclosing_type_name: str | None = None
+
+
+def targets_match(candidate: SymbolTarget | None, target: SymbolTarget) -> bool:
+  """Returns True when *candidate* refers to the same canonical symbol."""
+  if candidate is None or candidate.kind != target.kind:
+    return False
+  return (
+    candidate.name == target.name
+    and candidate.defining_uri == target.defining_uri
+    and candidate.owner_name == target.owner_name
+    and candidate.enclosing_type_name == target.enclosing_type_name
+  )
 
 
 def has_extern_annotation(node: ASTNode) -> bool:
@@ -243,6 +256,7 @@ class LocalBinding:
   name: str
   decl_node: ASTNode
   owner_decl: ASTNode | None
+  enclosing_type_name: str | None = None
 
 
 class _LocalLookupWalker(ScopedASTWalker[list[dict[str, LocalBinding]]]):
@@ -314,6 +328,15 @@ def find_local_binding_for_node(
   if enclosing_fn is None:
     return None
 
+  enclosing_type_name: str | None = None
+  for anc in reversed(path):
+    if isinstance(anc, ImplBlockNode):
+      enclosing_type_name = anc.trait_name or anc.struct_name
+      break
+    if isinstance(anc, TraitDeclNode):
+      enclosing_type_name = anc.name
+      break
+
   param_frame: dict[str, LocalBinding] = {}
   for param in enclosing_fn.parameters:
     if param.name and param.name != "self":
@@ -322,6 +345,7 @@ def find_local_binding_for_node(
         name=param.name,
         decl_node=param,
         owner_decl=enclosing_fn,
+        enclosing_type_name=enclosing_type_name,
       )
   state: list[dict[str, LocalBinding]] = [param_frame, {}]
   walker = _LocalLookupWalker(target, name)

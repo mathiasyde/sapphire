@@ -281,7 +281,9 @@ class LambdaAndInitMixin(_TypeCheckerBase):
           from sapphire.semantics.symbol_table import CoroutineType
 
           if isinstance(check_ret, CoroutineType):
-            self._check_coroutine_var_params(node.parameters, [check_ret])
+            self._check_coroutine_var_params(
+              node.parameters, [check_ret], param_types
+            )
           else:
             if not self._block_always_returns(node.body):
               self.error(

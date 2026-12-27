@@ -578,8 +578,9 @@ explicit smart references:
 * **`Ref<T>` (unique heap owner):** Owns one `T` on the heap. Move-only
   (Tier 3)—transfer ownership with `move r` (or promote to `SharedRef(move r)`).
   Member access (`r.field`), method calls (`r.foo()`), and passing `r` to a
-  function expecting `T` or `var T` auto-borrow the inner value without moving
-  `r`. Mutating the inner value requires `var r = Ref(...)`.
+  function expecting `T`, `var T`, `Ref<T>`, `Ref<T>?`, or `var Ref<T>` borrow
+  without moving `r` (while explicit `move r` still transfers ownership to a
+  call-scoped temporary). Mutating the inner value requires `var r = Ref(...)`.
 * **`SharedRef<T>` (shared immutable owner):** Reference-counted heap wrapper.
   Contents are **deeply immutable** so sharing never causes data races or
   aliasing bugs. Create another handle explicitly with `s.share()`, or transfer

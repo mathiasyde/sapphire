@@ -673,12 +673,15 @@ class DeclVisitorMixin(_TypeCheckerBase):
     self,
     parameters: list[ParameterNode],
     ret_types: list[Type],
+    param_types: list[Type] | None = None,
   ) -> None:
-    """Rejects mutable 'var' parameters on Coroutine<T>-returning callables."""
+    """Rejects mutable 'var' and move-only RAII parameters on coroutines."""
     if not (len(ret_types) == 1 and isinstance(ret_types[0], CoroutineType)):
       return
-    for p in parameters:
-      if getattr(p, "is_mutable", False) and p.name != "self":
+    for idx, p in enumerate(parameters):
+      if p.name == "self":
+        continue
+      if getattr(p, "is_mutable", False):
         self.error(
           f"Coroutine parameter '{p.name}' cannot be declared 'var' because "
           "mutations inside a suspended coroutine cannot write back to the "
@@ -690,6 +693,25 @@ class DeclVisitorMixin(_TypeCheckerBase):
             "yields, or yield updated values back to the caller."
           ),
         )
+        continue
+      if param_types is not None and idx < len(param_types):
+        ptype = param_types[idx]
+        # Coroutines suspend at entry and capture parameters into a heap frame,
+        # so move-only RAII parameters (`Ref<T>`, `Arena`, `__del__()` structs)
+        # cannot be safely borrowed or copied across coroutine suspension.
+        if ptype.is_move_only_type(self.symbol_table):
+          self.error(
+            f"Coroutine parameter '{p.name}' of move-only RAII type "
+            f"'{ptype}' cannot be captured by a coroutine.",
+            node=p,
+            code="E_INVALID_COROUTINE",
+            hint=(
+              f"Parameter '{p.name}' is borrowed for the whole coroutine and "
+              "cannot be held across suspension. Extract the needed data "
+              "before starting the coroutine, or pass a non-RAII value or "
+              "'SharedRef<T>'."
+            ),
+          )
 
   def visit_ImplMemberNode(self, node: ImplMemberNode) -> None:
     func_decl = node.func_decl
@@ -868,7 +890,9 @@ class DeclVisitorMixin(_TypeCheckerBase):
     # Save function signature context
     param_mutabilities = [p.is_mutable for p in func_decl.parameters]
     ret_types = self._resolve_return_types(func_decl)
-    self._check_coroutine_var_params(func_decl.parameters, ret_types)
+    self._check_coroutine_var_params(
+      func_decl.parameters, ret_types, resolved_params
+    )
     num_defaults = sum(
       1 for p in func_decl.parameters if p.default_expr is not None
     )
@@ -934,7 +958,7 @@ class DeclVisitorMixin(_TypeCheckerBase):
         )
         self._check_parameter_defaults(member.parameters, checked_param_types)
         self._check_coroutine_var_params(
-          member.parameters, fn_type.return_types
+          member.parameters, fn_type.return_types, checked_param_types
         )
         if member.body is None:
           continue
@@ -1012,7 +1036,9 @@ class DeclVisitorMixin(_TypeCheckerBase):
         ]
         self._check_non_void_params(node.parameters, resolved_generic_params)
         self._check_coroutine_var_params(
-          node.parameters, self._resolve_return_types(node)
+          node.parameters,
+          self._resolve_return_types(node),
+          resolved_generic_params,
         )
       finally:
         self.symbol_table.exit_scope()
@@ -1041,7 +1067,9 @@ class DeclVisitorMixin(_TypeCheckerBase):
 
     param_mutabilities = [p.is_mutable for p in node.parameters]
     ret_types = self._resolve_return_types(node)
-    self._check_coroutine_var_params(node.parameters, ret_types)
+    self._check_coroutine_var_params(
+      node.parameters, ret_types, resolved_params
+    )
     num_defaults = sum(1 for p in node.parameters if p.default_expr is not None)
     param_defaults = [p.default_expr for p in node.parameters]
     self.current_function = FunctionType(

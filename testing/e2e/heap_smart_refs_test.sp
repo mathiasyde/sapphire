@@ -104,3 +104,81 @@ func test_shared_ref_in_maps_with_trait_fields_and_aliases(): int {
   // 3 aliases * (32 + 5) = 111
   return total;
 }
+
+struct RefHolder {
+  var item: Ref<Node>;
+}
+
+func read_ref_node(r: Ref<Node>): int {
+  return r.val;
+}
+
+func read_opt_ref_node(r: Ref<Node>?): int {
+  if let inner ?= r {
+    return inner.val;
+  }
+  return 0;
+}
+
+@test
+func test_ref_non_owning_param_borrows(): int {
+  let r = Ref(Node { val = 10 });
+  let h = RefHolder { item = Ref(Node { val = 20 }) };
+  let arr: [Ref<Node>] = [Ref(Node { val = 30 })];
+
+  // Local, struct field, and array element all borrow cleanly without moving.
+  let a = read_ref_node(r) + read_opt_ref_node(r);
+  let b = read_ref_node(h.item) + read_opt_ref_node(h.item);
+  let c = read_ref_node(arr[0]) + read_opt_ref_node(arr[0]);
+  // r remains live after non-owning calls.
+  return a + b + c + r.val;
+}
+
+var ref_drops = 0;
+
+struct DropNode {
+  var tag: int;
+}
+
+impl DropNode {
+  func __del__() {
+    ref_drops += self.tag;
+  }
+}
+
+func inspect_drop_ref(r: Ref<DropNode>): int {
+  return r.tag;
+}
+
+func inspect_opt_drop_ref(r: Ref<DropNode>?): int {
+  if let inner ?= r {
+    return inner.tag;
+  }
+  return 0;
+}
+
+@test
+func test_ref_param_borrow_vs_move_drop_timing(): int {
+  ref_drops = 0;
+  var score = 0;
+  {
+    var r = Ref(DropNode { tag = 7 });
+    score += inspect_drop_ref(r);
+    score += inspect_opt_drop_ref(r);
+    // Borrowed calls must NOT drop `r`.
+    if ref_drops == 0 {
+      score += 100;
+    }
+    // Explicit move consumes `r` into a call-scoped temporary dropped on exit.
+    score += inspect_drop_ref(move r);
+    if ref_drops == 7 {
+      score += 1000;
+    }
+  }
+  // Scope exit must NOT double-drop `r`.
+  if ref_drops == 7 {
+    score += 10000;
+  }
+  // 7 + 7 + 100 + 7 + 1000 + 10000 = 11121
+  return score;
+}

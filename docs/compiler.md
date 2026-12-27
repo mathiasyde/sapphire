@@ -289,6 +289,12 @@ IR (`.ll`), and links against `libsapphire_runtime.a`:
 - **`-t llvm`**: Emits standalone textual LLVM 18 IR (`.ll`) without linking.
 - **MIR inspection**: `sapphire dump-mir <file.sp> [--json]` prints canonical
   textual MIR or `.smir.json` directly from Stage 2.
+- **Non-owning optional borrow views**: When an immutable `borrow T?` parameter
+  receives a non-optional lvalue `T` (including `Ref<T>` or RAII structs),
+  `sapphire/mir/lowerer_refs.py` takes an intermediate `borrow T` local and
+  constructs a stack `Optional<T>` view (`needs_drop=False`,
+  `is_borrowed_local=True`) via `MoveOperand(*ptr)` so payload bits copy with
+  zero RC retains, zero drops, and without marking the caller's binding moved.
 
 See [native_compiler.md](native_compiler.md) for the staged architecture and
 verification pyramid, and [mir_design.md](mir_design.md) for the full IR and

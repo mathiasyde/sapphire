@@ -495,38 +495,106 @@ class TestTypeCheckerOwnership(TypeCheckerTestBase, unittest.TestCase):
     self.assertIn("Use of moved variable 'a'.", str(ctx.exception))
 
   def test_ref_function_passing_move_vs_borrow(self):
-    """Verifies that passing Ref<T> to T borrows, but passing to Ref<T> requires move."""
+    """Verifies Ref<T> borrows cleanly into T, Ref<T>, and Ref<T>? while explicit move still consumes."""
     self._check("""
     struct Point {
       var x: int;
     }
-    func read_point(p: Point) {
-      let v = p.x;
+    struct Holder {
+      var r: Ref<Point>;
     }
-    func take_ref(r: Ref<Point>) {
-      let v = r.x;
+    func read_point(p: Point): int {
+      return p.x;
     }
-    func test() {
+    func read_ref(r: Ref<Point>): int {
+      return r.x;
+    }
+    func read_opt_ref(r: Ref<Point>?): int {
+      if let inner ?= r {
+        return inner.x;
+      }
+      return 0;
+    }
+    func test(): int {
       var a = Ref(Point { x = 10 });
-      read_point(a); // Safe auto-borrow; 'a' is not moved!
-      take_ref(move a); // Explicit move transfers ownership
+      let v1 = read_point(a); // Auto-borrow as Point
+      let v2 = read_ref(a); // Non-owning borrow as Ref<Point>
+      let v3 = read_opt_ref(a); // Non-owning borrow as Ref<Point>?
+      let v4 = a.x; // 'a' remains live and usable!
+
+      let h = Holder { r = Ref(Point { x = 20 }) };
+      let v5 = read_ref(h.r) + read_opt_ref(h.r);
+
+      var arr: [Ref<Point>] = [Ref(Point { x = 30 })];
+      let v6 = read_ref(arr[0]) + read_opt_ref(arr[0]);
+
+      // Explicit move still transfers ownership to a call-scoped temporary.
+      let v7 = read_ref(move a);
+      return v1 + v2 + v3 + v4 + v5 + v6 + v7;
     }
     """)
 
-  def test_ref_function_passing_lvalue_without_move_rejected(self):
-    """Verifies that passing an lvalue Ref<T> by value without 'move' is rejected."""
-    with self.assertRaises(SemanticError) as ctx:
+  def test_ref_function_passing_non_owning_restrictions(self):
+    """Verifies borrowed Ref<T> parameters remain non-owning inside callees and respect aliasing/coroutines."""
+    # 1. Explicit move still consumes caller's Ref<T>
+    with self.assertRaises(SemanticError) as ctx1:
       self._check("""
-      struct Point {
-        var x: int;
-      }
-      func take_ref(r: Ref<Point>) {}
+      struct Point { var x: int; }
+      func read_ref(r: Ref<Point>): int { return r.x; }
       func test() {
         var a = Ref(Point { x = 10 });
-        take_ref(a); // Error: must use move
+        let _ = read_ref(move a);
+        let _ = a.x;
       }
       """)
-    self.assertIn("Cannot pass move-only type 'Ref<Point>' by value; use explicit 'move a' to transfer ownership.", str(ctx.exception))
+    self.assertIn("Use of moved variable 'a'.", str(ctx1.exception))
+
+    # 2. Callee cannot move out of borrowed Ref<T> parameter
+    with self.assertRaises(SemanticError) as ctx2:
+      self._check("""
+      struct Point { var x: int; }
+      func steal(r: Ref<Point>): Ref<Point> {
+        return move r;
+      }
+      """)
+    self.assertIn("borrowed parameter", str(ctx2.exception))
+
+    # 3. Callee cannot mutate through non-var Ref<T> parameter
+    with self.assertRaises(SemanticError) as ctx3:
+      self._check("""
+      struct Point { var x: int; }
+      func bad_mut(r: Ref<Point>) {
+        r.x = 5;
+      }
+      """)
+    self.assertIn(
+      "Cannot mutate field 'x' of constant Ref variable 'r'.",
+      str(ctx3.exception),
+    )
+
+    # 4. Call-site aliasing rejects var Ref<T> + borrowed Ref<T> on same variable
+    with self.assertRaises(SemanticError) as ctx4:
+      self._check("""
+      struct Point { var x: int; }
+      func alias(var dst: Ref<Point>, src: Ref<Point>) {
+        dst.x = src.x;
+      }
+      func test() {
+        var a = Ref(Point { x = 10 });
+        alias(a, a);
+      }
+      """)
+    self.assertIn("Aliasing conflict", str(ctx4.exception))
+
+    # 5. Coroutine cannot capture move-only Ref<T> parameter (even without yield)
+    with self.assertRaises(SemanticError) as ctx5:
+      self._check("""
+      struct Point { var x: int; }
+      func bad_coro(r: Ref<Point>): Coroutine<int> {
+        return;
+      }
+      """)
+    self.assertIn("cannot be captured by a coroutine", str(ctx5.exception))
 
   def test_shared_ref_direct_and_from_moved_ref(self):
     """Verifies SharedRef() constructor from value and from moved Ref."""
@@ -1550,14 +1618,15 @@ class TestTypeCheckerOwnership(TypeCheckerTestBase, unittest.TestCase):
     }
     """)
 
-    with self.assertRaises(SemanticError):
-      self._check("""
-      func take_opt(x: Ref<int>?) {}
-      func test() {
-        let b = Ref(1);
-        take_opt(b);
-      }
-      """)
+    # Non-owning borrow into `Ref<int>?` keeps `b` live and usable.
+    self._check("""
+    func take_opt(x: Ref<int>?) {}
+    func test() {
+      let b = Ref(1);
+      take_opt(b);
+      take_opt(b);
+    }
+    """)
 
     with self.assertRaises(SemanticError):
       self._check("""

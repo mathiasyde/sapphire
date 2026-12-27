@@ -974,6 +974,7 @@ class StmtVisitorMixin(LvalueCheckerMixin):
           and not sym.is_moved
           and sym not in self.moved_symbols
           and sym not in self.uninitialized_symbols
+          and not (sym.is_parameter and sym.name != "self")
           and sym.symbol_type
           and sym.symbol_type.is_move_only_type(self.symbol_table)
         ):

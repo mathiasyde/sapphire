@@ -1593,11 +1593,13 @@ For long-lived objects, recursive data structures (trees, graphs), or instances
 that must outlive lexical scopes, Sapphire provides first-class smart pointers:
 
 * **Unique heap allocation (`Ref<T>`)**: Instantiated via `Ref(value)`.
-  Exclusive owner of underlying heap memory. Strictly move-only (`let b = move
-  a;`). Bypasses arena escape analysis, allowing instances to be returned
-  freely from functions. Mutating the inner payload (`r.field = x` or calling
-  `var func` methods) requires `r` to be declared with `var` (`var r =
-  Ref(value)`).
+  Exclusive owner of underlying heap memory. Strictly move-only in owning
+  contexts (`let b = move a;`), while passing a `Ref<T>` lvalue to a non-`var`
+  `Ref<T>` / `Ref<T>?` parameter (or auto-borrowing to `T` / `var T`) borrows
+  without consuming the caller's binding. Bypasses arena escape analysis,
+  allowing instances to be returned freely from functions. Mutating the inner
+  payload (`r.field = x` or calling `var func` methods) requires `r` to be
+  declared with `var` (`var r = Ref(value)`).
 * **Shared heap allocation (`SharedRef<T>`)**: Instantiated via `SharedRef(val)`
   or `SharedRef(move r)`. Reference-counted within the current isolate.
   Duplicate handles are created explicitly via `s.share()`. `SharedRef<T>` is

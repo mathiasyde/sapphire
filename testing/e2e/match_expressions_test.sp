@@ -123,3 +123,69 @@ func test_nested_match(): int {
     ... -> 0,
   };
 }
+
+enum DispatchKind {
+  Direct,
+  OptionalCall,
+  TernaryCall,
+  NestedDispatch,
+  LazyAssert,
+}
+
+var stmt_match_acc: int = 0;
+
+struct PingItem {
+  var delta: int = 0;
+}
+
+impl PingItem {
+  func ping() {
+    stmt_match_acc += self.delta;
+  }
+}
+
+func add_acc(amount: int): int {
+  stmt_match_acc += amount;
+  return stmt_match_acc;
+}
+
+func add_acc_void(amount: int) {
+  stmt_match_acc += amount;
+}
+
+func unreachable_msg(): String {
+  stmt_match_acc += 1000;
+  return "unreachable";
+}
+
+func dispatch_stmt(
+  kind: DispatchKind,
+  items: [String: PingItem],
+  key: String,
+  flag: bool
+) {
+  match kind {
+    DispatchKind.Direct -> add_acc_void(1),
+    DispatchKind.OptionalCall -> items.get(key)?.ping(),
+    DispatchKind.TernaryCall -> flag ? add_acc(10) : add_acc(20),
+    DispatchKind.NestedDispatch -> match flag {
+      true -> items.get(key)?.ping(),
+      ... -> add_acc_void(4),
+    },
+    DispatchKind.LazyAssert -> assert(true, unreachable_msg()),
+  };
+}
+
+@test
+func test_statement_match_optional_chain_and_lifted_arms(): int {
+  stmt_match_acc = 0;
+  let items: [String: PingItem] = { "hit": PingItem { delta = 7 } };
+  dispatch_stmt(DispatchKind.Direct, items, "hit", true);
+  dispatch_stmt(DispatchKind.OptionalCall, items, "hit", true);
+  dispatch_stmt(DispatchKind.OptionalCall, items, "miss", true);
+  dispatch_stmt(DispatchKind.TernaryCall, items, "hit", false);
+  dispatch_stmt(DispatchKind.NestedDispatch, items, "hit", true);
+  dispatch_stmt(DispatchKind.NestedDispatch, items, "hit", false);
+  dispatch_stmt(DispatchKind.LazyAssert, items, "hit", true);
+  return stmt_match_acc;
+}

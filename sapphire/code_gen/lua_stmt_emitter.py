@@ -16,6 +16,7 @@ from sapphire.code_gen.lua_stmt_lifting import LuaStmtLiftingMixin
 from sapphire.parser.ast import (
   ArrayLiteralNode,
   AssignmentNode,
+  ASTNode,
   BlockNode,
   BreakNode,
   CallNode,
@@ -851,44 +852,53 @@ class LuaStmtMixin(LuaStmtLiftingMixin, LuaControlFlowMixin):
         self.emit("end")
     return True
 
-  def visit_ExprStmtNode(self, node: ExprStmtNode) -> None:
-    if isinstance(node.expr, MatchExprNode):
+  def _emit_expr_stmt(self, expr: ASTNode) -> None:
+    """Emits an expression evaluated for side effects as a Lua statement."""
+    if isinstance(expr, MatchExprNode):
       self.newline()
       self.emit("do")
       self.indent()
-      self._emit_match_statement(node.expr, target_var=None)
+      self._emit_match_statement(expr, target_var=None)
       self.dedent()
       self.newline()
       self.emit("end")
       return
-    if self._try_emit_lazy_assert_stmt(node.expr):
+    if self._try_emit_lazy_assert_stmt(expr):
       return
-    has_lifts = self._contains_liftable_expr(node.expr, include_moves=False)
+    has_lifts = self._contains_liftable_expr(expr, include_moves=False)
     if has_lifts:
       self.newline()
       self.emit("do")
       self.indent()
     try:
-      self._lift_match_expressions(node.expr)
-      self.newline()
+      self._lift_match_expressions(expr)
+      # Lifted expressions already executed their side effects into a temp;
+      # emitting the bare temp identifier is invalid Lua syntax, and discarding
+      # it (or unpacking a lifted multi-return call) is a no-op.
       if (
-        isinstance(node.expr, CallNode)
-        and id(node.expr) not in self._lifted_short_circuits
+        id(expr) in self._lifted_short_circuits
+        or id(expr) in self._lifted_multi_calls
       ):
-        expr_out = self.capture_expr(node.expr)
+        return
+      self.newline()
+      if isinstance(expr, CallNode):
+        expr_out = self.capture_expr(expr)
         if expr_out.startswith("(") or not expr_out.endswith(")"):
           self.emit(f"do local _ = {expr_out} end")
         else:
           self.emit(expr_out)
       else:
         self.emit("do local _ = ")
-        self.visit(node.expr)
+        self.visit(expr)
         self.emit(" end")
     finally:
       if has_lifts:
         self.dedent()
         self.newline()
         self.emit("end")
+
+  def visit_ExprStmtNode(self, node: ExprStmtNode) -> None:
+    self._emit_expr_stmt(node.expr)
 
   def visit_ReturnNode(self, node: ReturnNode) -> None:
     all_active_destructors = [

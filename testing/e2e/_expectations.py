@@ -96,6 +96,7 @@ EXPECTATIONS: dict[str, dict[str, object]] = {
         "test_match_block_arm_multi_yield": 9,
         "test_match_block_arm_with_if_mutation": 153,
         "test_nested_match": 21,
+        "test_statement_match_optional_chain_and_lifted_arms": 39,
     },
     "optionals_test.sp": {
         "test_coalesce_none": 42,

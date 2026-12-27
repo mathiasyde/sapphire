@@ -132,16 +132,15 @@ class PythonControlFlowMixin(_PythonTranspilerBase):
               self.emit("pass")
             else:
               self.visit(case.body)
-          else:
+          elif target_var:
             self._lift_match_expressions(case.body)
             self.newline()
-            if target_var:
-              self.emit(f"{target_var} = ")
-              self._emit_nested_opt_wrapped_py(
-                case.body, match_t, copy_fixed_array=True
-              )
-            else:
-              self.visit(case.body)
+            self.emit(f"{target_var} = ")
+            self._emit_nested_opt_wrapped_py(
+              case.body, match_t, copy_fixed_array=True
+            )
+          else:
+            self._emit_expr_stmt(case.body)
           self._drain_pending_null_vars("None")
         finally:
           self._branch_depth -= 1

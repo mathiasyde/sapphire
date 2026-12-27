@@ -253,6 +253,67 @@ class TestPythonStmtEmitter(unittest.TestCase):
     self.assertEqual(child.box, [1, 2, 3])
     self.assertEqual(base.box, [1, 2])
 
+  def test_statement_match_arm_expr_stmt_forms(self):
+    """Statement-position match arms share expr-stmt lowering (lazy assert, etc.)."""
+    code = """
+    enum Kind {
+      OptCall,
+      NestedMatch,
+      LazyAssert,
+      Push,
+    }
+
+    var trace: [int] = [];
+
+    struct Item {
+      var value: int = 0;
+    }
+
+    impl Item {
+      func ping() {
+        trace.push(self.value);
+      }
+    }
+
+    func record_void(val: int) {
+      trace.push(val);
+    }
+
+    func fail_msg(): String {
+      trace.push(999);
+      return "should not run";
+    }
+
+    func dispatch(kind: Kind, items: [String: Item], key: String, inner: int) {
+      match kind {
+        Kind.OptCall -> items.get(key)?.ping(),
+        Kind.NestedMatch -> match inner {
+          1 -> items.get(key)?.ping(),
+          ... -> record_void(8),
+        },
+        Kind.LazyAssert -> assert(true, fail_msg()),
+        Kind.Push -> trace.push(5),
+      };
+    }
+
+    func run(): String {
+      trace = [];
+      let items: [String: Item] = { "x": Item { value = 2 } };
+      dispatch(Kind.OptCall, items, "x", 0);
+      dispatch(Kind.OptCall, items, "missing", 0);
+      dispatch(Kind.NestedMatch, items, "x", 1);
+      dispatch(Kind.NestedMatch, items, "x", 2);
+      dispatch(Kind.LazyAssert, items, "x", 0);
+      dispatch(Kind.Push, items, "x", 0);
+      var out = "";
+      for val in trace {
+        out += f"{val},";
+      }
+      return out;
+    }
+    """
+    self.assertEqual(self._transpile_and_run(code, "run()"), "2,2,8,5,")
+
 
 if __name__ == "__main__":
   unittest.main()

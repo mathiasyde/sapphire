@@ -499,6 +499,57 @@ def resolve_module_export_target(
   )
 
 
+def _lookup_trait_for_struct(
+  ls: Any, struct_type: StructType, trait_name: str, sym_table: Any
+) -> TraitType | None:
+  """Resolves *trait_name* implemented by *struct_type*, including cross-file
+  module-qualified impl blocks (`impl mod.Trait for Struct`).
+  """
+  direct = sym_table.lookup_type(trait_name)
+  if isinstance(direct, TraitType):
+    return direct
+
+  # Check the struct's defining module for `impl mod.Trait for Struct` so
+  # module-qualified trait impls resolve accurately even when the caller did
+  # not import the trait directly.
+  struct_decl = struct_type.ast_decl
+  if struct_decl is not None:
+    def_uri = uri_for_decl(ls, struct_decl, "")
+    def_ast = ls.ast_cache.get(def_uri) if def_uri else None
+    def_sym = ls.symbol_table_cache.get(def_uri) if def_uri else None
+    if isinstance(def_ast, ProgramNode) and def_sym is not None:
+      for decl in def_ast.declarations:
+        if (
+          isinstance(decl, ImplBlockNode)
+          and decl.struct_name == struct_type.name
+          and decl.trait_name
+        ):
+          resolved = _lookup_qualified_trait(def_sym, decl.trait_name)
+          if isinstance(resolved, TraitType) and resolved.name == trait_name:
+            return resolved
+
+  # Fall back to cached symbol tables in the workspace.
+  for cached_sym in ls.symbol_table_cache.values():
+    cand = cached_sym.lookup_type(trait_name)
+    if isinstance(cand, TraitType):
+      return cand
+  return None
+
+
+def _lookup_qualified_trait(sym_table: Any, name: str) -> TraitType | None:
+  if "." in name:
+    mod_name, sym_name = name.split(".", 1)
+    mod_sym = sym_table.lookup(mod_name)
+    if isinstance(mod_sym, ModuleSymbol):
+      exp = mod_sym.lookup_export(sym_name)
+      if isinstance(exp, TraitType):
+        return exp
+      if isinstance(exp, Symbol) and isinstance(exp.symbol_type, TraitType):
+        return exp.symbol_type
+  typ = sym_table.lookup_type(name)
+  return typ if isinstance(typ, TraitType) else None
+
+
 def resolve_trait_method_for_struct(
   ls: Any,
   struct_type: StructType,
@@ -511,7 +562,9 @@ def resolve_trait_method_for_struct(
   declaring *method_name*, keeping trait and impl methods synchronized.
   """
   for trait_name in getattr(struct_type, "implemented_traits", ()):
-    trait_type = sym_table.lookup_type(trait_name)
+    trait_type = _lookup_trait_for_struct(
+      ls, struct_type, trait_name, sym_table
+    )
     if not isinstance(trait_type, TraitType) or not isinstance(
       trait_type.ast_decl, TraitDeclNode
     ):
@@ -528,6 +581,26 @@ def resolve_trait_method_for_struct(
           owner_decl=trait_type.ast_decl,
         )
   return None
+
+
+def _iter_parent_structs(
+  struct_type: StructType, sym_table: Any
+) -> list[StructType]:
+  """Returns parent `StructType`s using resolved `parent_types` first."""
+  parents: list[StructType] = [
+    p
+    for p in getattr(struct_type, "parent_types", ())
+    if isinstance(p, StructType)
+  ]
+  seen_names = {p.name for p in parents}
+  for parent_name in struct_type.parent_names:
+    if parent_name in seen_names:
+      continue
+    parent_type = sym_table.lookup_type(parent_name)
+    if isinstance(parent_type, StructType):
+      parents.append(parent_type)
+      seen_names.add(parent_type.name)
+  return parents
 
 
 def find_root_struct_method(
@@ -562,10 +635,7 @@ def find_root_struct_method(
         if isinstance(method.ast_decl, ImplMemberNode)
         else method.ast_decl
       )
-    for parent_name in cur.parent_names:
-      parent_type = sym_table.lookup_type(parent_name)
-      if isinstance(parent_type, StructType):
-        queue.append(parent_type)
+    queue.extend(_iter_parent_structs(cur, sym_table))
 
   if (
     best_struct is None
@@ -613,8 +683,5 @@ def find_struct_field_target(
             owner_name=cur.name,
             owner_decl=cur.ast_decl,
           )
-    for parent_name in cur.parent_names:
-      parent_type = sym_table.lookup_type(parent_name)
-      if isinstance(parent_type, StructType):
-        queue.append(parent_type)
+    queue.extend(_iter_parent_structs(cur, sym_table))
   return None

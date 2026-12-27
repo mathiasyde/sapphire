@@ -126,6 +126,32 @@ class WorkspaceStoreTest(unittest.TestCase):
     store.evict(enc_uri)
     self.assertFalse(store.has_syntax_errors(raw_uri))
 
+  def test_iter_workspace_sp_paths_prunes_ignored_dirs_and_caps_limit(self):
+    import tempfile
+    from pathlib import Path
+
+    from sapphire.lsp.workspace_store import iter_workspace_sp_paths
+
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      (root / "src").mkdir()
+      (root / "src" / "a.sp").write_text("func a() {}\n", encoding="utf-8")
+      (root / "src" / "b.sp").write_text("func b() {}\n", encoding="utf-8")
+      (root / "src" / "notes.txt").write_text("ignore", encoding="utf-8")
+      for ignored in (".git", "node_modules", "target", "bazel-out"):
+        d = root / ignored
+        d.mkdir()
+        (d / "skip.sp").write_text("func skip() {}\n", encoding="utf-8")
+
+      found = iter_workspace_sp_paths([root])
+      names = [p.name for p in found]
+      self.assertEqual(names, ["a.sp", "b.sp"])
+
+      capped = iter_workspace_sp_paths([root], max_files=1)
+      self.assertEqual(len(capped), 1)
+      # Filesystem root must never be crawled.
+      self.assertEqual(iter_workspace_sp_paths([Path(root.anchor)]), [])
+
 
 if __name__ == "__main__":
   unittest.main()

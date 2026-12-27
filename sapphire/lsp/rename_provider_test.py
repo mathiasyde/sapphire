@@ -711,5 +711,326 @@ class TestSingleFileRename(unittest.TestCase):
           )
 
 
+class TestWorkspaceCrossFileRename(unittest.TestCase):
+  """Tests cross-file rename across open buffers and closed workspace files."""
+
+  def _write_files(
+    self, root: Path, files: dict[str, str]
+  ) -> dict[str, tuple[Path, str]]:
+    written: dict[str, tuple[Path, str]] = {}
+    for rel, content in files.items():
+      path = (root / rel).resolve()
+      path.parent.mkdir(parents=True, exist_ok=True)
+      path.write_text(content, encoding="utf-8")
+      written[rel] = (path, path.as_uri())
+    return written
+
+  def test_rename_struct_and_field_updates_open_and_closed_importers(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      files = {
+        "models.sp": "\n".join(
+          [
+            "export { Player, boost }",
+            "struct Player {",
+            "  var hp: int;",
+            "}",
+            "func boost(amount: int): int {",
+            "  return amount + 1;",
+            "}",
+          ]
+        )
+        + "\n",
+        "open_caller.sp": "\n".join(
+          [
+            "import models;",
+            "func heal(p: models.Player): int {",
+            "  return p.hp + models.boost(amount = 5);",
+            "}",
+          ]
+        )
+        + "\n",
+        "closed_caller.sp": "\n".join(
+          [
+            "import models as m;",
+            "func spawn(): int {",
+            "  let hero = m.Player { hp = 20 };",
+            "  return hero.hp + m.boost(amount = 3);",
+            "}",
+          ]
+        )
+        + "\n",
+      }
+      written = self._write_files(root, files)
+      models_uri = written["models.sp"][1]
+      open_uri = written["open_caller.sp"][1]
+      closed_uri = written["closed_caller.sp"][1]
+
+      # Only models.sp and open_caller.sp are open; closed_caller.sp stays closed!
+      ls = _make_server(
+        {models_uri: files["models.sp"], open_uri: files["open_caller.sp"]},
+        root_uri=root.resolve().as_uri(),
+      )
+
+      # 1. Rename `Player` -> `Hero` from models.sp updates all 3 files.
+      edit = RenameProvider.provide_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=models_uri),
+          position=_pos_of(files["models.sp"], "struct Player", offset=7),
+          new_name="Hero",
+        ),
+      )
+      all_docs = {
+        models_uri: files["models.sp"],
+        open_uri: files["open_caller.sp"],
+        closed_uri: files["closed_caller.sp"],
+      }
+      updated = _apply_workspace_edit(all_docs, edit)
+      self.assertIn("export { Hero, boost }", updated[models_uri])
+      self.assertIn("struct Hero {", updated[models_uri])
+      self.assertIn("func heal(p: models.Hero): int", updated[open_uri])
+      self.assertIn("let hero = m.Hero { hp = 20 };", updated[closed_uri])
+
+      # 2. Rename field `hp` -> `health` starting from open_caller.sp updates all 3!
+      edit_field = RenameProvider.provide_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=open_uri),
+          position=_pos_of(files["open_caller.sp"], "p.hp", offset=2),
+          new_name="health",
+        ),
+      )
+      updated_f = _apply_workspace_edit(all_docs, edit_field)
+      self.assertIn("var health: int;", updated_f[models_uri])
+      self.assertIn("return p.health +", updated_f[open_uri])
+      self.assertIn("m.Player { health = 20 }", updated_f[closed_uri])
+      self.assertIn("return hero.health +", updated_f[closed_uri])
+
+      # 3. Rename parameter `amount` -> `delta` updates body + cross-file named args!
+      edit_param = RenameProvider.provide_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=open_uri),
+          position=_pos_of(files["open_caller.sp"], "amount = 5"),
+          new_name="delta",
+        ),
+      )
+      updated_p = _apply_workspace_edit(all_docs, edit_param)
+      self.assertIn("func boost(delta: int): int {", updated_p[models_uri])
+      self.assertIn("return delta + 1;", updated_p[models_uri])
+      self.assertIn("models.boost(delta = 5)", updated_p[open_uri])
+      self.assertIn("m.boost(delta = 3)", updated_p[closed_uri])
+
+  def test_unsaved_open_buffer_takes_precedence_over_disk(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      disk_mod = "export { calc }\nfunc calc(): int { return 1; }\n"
+      disk_caller = (
+        "import mod;\nfunc run(): int { return mod.calc(); }\n"
+      )
+      written = self._write_files(
+        root, {"mod.sp": disk_mod, "caller.sp": disk_caller}
+      )
+      mod_uri = written["mod.sp"][1]
+      caller_uri = written["caller.sp"][1]
+
+      # Unsaved in-memory edit in caller.sp adds a second `mod.calc()` call.
+      unsaved_caller = (
+        "import mod;\nfunc run(): int { return mod.calc() + mod.calc(); }\n"
+      )
+      ls = _make_server(
+        {mod_uri: disk_mod, caller_uri: unsaved_caller},
+        root_uri=root.resolve().as_uri(),
+      )
+      edit = RenameProvider.provide_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=mod_uri),
+          position=_pos_of(disk_mod, "func calc", offset=5),
+          new_name="compute",
+        ),
+      )
+      updated = _apply_workspace_edit(
+        {mod_uri: disk_mod, caller_uri: unsaved_caller}, edit
+      )
+      self.assertEqual(
+        updated[caller_uri],
+        "import mod;\nfunc run(): int { return mod.compute() + mod.compute(); }\n",
+      )
+
+  def test_reexport_chain_export_alias_and_import_alias_boundaries(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      files = {
+        "base.sp": (
+          "export { Widget, helper as pub_helper }\n"
+          "struct Widget { var id: int; }\n"
+          "func helper(): int { return 7; }\n"
+        ),
+        "middle.sp": (
+          "import base as b;\n"
+          "export { b.Widget, b.pub_helper }\n"
+        ),
+        "app.sp": (
+          "import middle as mid;\n"
+          "func run(): int {\n"
+          "  let w = mid.Widget { id = 1 };\n"
+          "  return w.id + mid.pub_helper();\n"
+          "}\n"
+        ),
+      }
+      written = self._write_files(root, files)
+      base_uri = written["base.sp"][1]
+      middle_uri = written["middle.sp"][1]
+      app_uri = written["app.sp"][1]
+      all_docs = {
+        base_uri: files["base.sp"],
+        middle_uri: files["middle.sp"],
+        app_uri: files["app.sp"],
+      }
+
+      ls = _make_server(
+        {base_uri: files["base.sp"], app_uri: files["app.sp"]},
+        root_uri=root.resolve().as_uri(),
+      )
+
+      # 1. Transitive re-export: renaming `Widget` updates base, middle, app!
+      edit_w = RenameProvider.provide_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=base_uri),
+          position=_pos_of(files["base.sp"], "struct Widget", offset=7),
+          new_name="Gadget",
+        ),
+      )
+      upd_w = _apply_workspace_edit(all_docs, edit_w)
+      self.assertIn("export { Gadget, helper as pub_helper }", upd_w[base_uri])
+      self.assertIn("export { b.Gadget, b.pub_helper }", upd_w[middle_uri])
+      self.assertIn("mid.Gadget { id = 1 }", upd_w[app_uri])
+
+      # 2. Internal name `helper` in `export { helper as pub_helper }`:
+      # renames internal `helper` only, leaving `pub_helper` and importers intact!
+      edit_int = RenameProvider.provide_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=base_uri),
+          position=_pos_of(files["base.sp"], "func helper", offset=5),
+          new_name="internal_helper",
+        ),
+      )
+      upd_int = _apply_workspace_edit(all_docs, edit_int)
+      self.assertIn("internal_helper as pub_helper", upd_int[base_uri])
+      self.assertIn("func internal_helper(): int", upd_int[base_uri])
+      self.assertEqual(upd_int[middle_uri], files["middle.sp"])
+      self.assertEqual(upd_int[app_uri], files["app.sp"])
+
+      # 3. Export alias `pub_helper`: updates export alias + middle + app,
+      # leaving internal `func helper` untouched!
+      edit_pub = RenameProvider.provide_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=app_uri),
+          position=_pos_of(files["app.sp"], "mid.pub_helper", offset=4),
+          new_name="public_fn",
+        ),
+      )
+      upd_pub = _apply_workspace_edit(all_docs, edit_pub)
+      self.assertIn("helper as public_fn", upd_pub[base_uri])
+      self.assertIn("func helper(): int", upd_pub[base_uri])
+      self.assertIn("b.public_fn", upd_pub[middle_uri])
+      self.assertIn("mid.public_fn()", upd_pub[app_uri])
+
+      # 4. Local import alias `mid` in app.sp: updates only app.sp!
+      edit_alias = RenameProvider.provide_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=app_uri),
+          position=_pos_of(files["app.sp"], "as mid;", offset=3),
+          new_name="m_alias",
+        ),
+      )
+      upd_alias = _apply_workspace_edit(all_docs, edit_alias)
+      self.assertIn("import middle as m_alias;", upd_alias[app_uri])
+      self.assertIn("m_alias.Widget", upd_alias[app_uri])
+      self.assertIn("m_alias.pub_helper()", upd_alias[app_uri])
+      self.assertEqual(upd_alias[middle_uri], files["middle.sp"])
+
+  def test_cross_file_trait_impl_and_struct_inheritance_rename(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      files = {
+        "contracts.sp": (
+          "export { Drawable, Base }\n"
+          "trait Drawable {\n"
+          "  func draw(): int;\n"
+          "}\n"
+          "struct Base {\n"
+          "  var x: int;\n"
+          "}\n"
+          "impl Base {\n"
+          "  func score(): int { return self.x; }\n"
+          "}\n"
+        ),
+        "entities.sp": (
+          "import contracts;\n"
+          "export { Sprite }\n"
+          "struct Sprite : contracts.Base {}\n"
+          "impl contracts.Drawable for Sprite {\n"
+          "  func draw(): int { return self.x + self.score(); }\n"
+          "}\n"
+        ),
+        "scene.sp": (
+          "import entities;\n"
+          "func render(): int {\n"
+          "  let s = entities.Sprite { x = 4 };\n"
+          "  return s.draw() + s.score();\n"
+          "}\n"
+        ),
+      }
+      written = self._write_files(root, files)
+      c_uri = written["contracts.sp"][1]
+      e_uri = written["entities.sp"][1]
+      s_uri = written["scene.sp"][1]
+      all_docs = {
+        c_uri: files["contracts.sp"],
+        e_uri: files["entities.sp"],
+        s_uri: files["scene.sp"],
+      }
+
+      # Open only scene.sp — contracts.sp and entities.sp are closed!
+      ls = _make_server(
+        {s_uri: files["scene.sp"]}, root_uri=root.resolve().as_uri()
+      )
+
+      # Rename trait method `draw` -> `paint` from scene.sp!
+      edit_draw = RenameProvider.provide_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=s_uri),
+          position=_pos_of(files["scene.sp"], "s.draw()", offset=2),
+          new_name="paint",
+        ),
+      )
+      upd_draw = _apply_workspace_edit(all_docs, edit_draw)
+      self.assertIn("func paint(): int;", upd_draw[c_uri])
+      self.assertIn("func paint(): int { return self.x", upd_draw[e_uri])
+      self.assertIn("return s.paint() + s.score();", upd_draw[s_uri])
+
+      # Rename inherited method `score` -> `points` from scene.sp!
+      edit_score = RenameProvider.provide_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=s_uri),
+          position=_pos_of(files["scene.sp"], "s.score()", offset=2),
+          new_name="points",
+        ),
+      )
+      upd_score = _apply_workspace_edit(all_docs, edit_score)
+      self.assertIn("func points(): int { return self.x; }", upd_score[c_uri])
+      self.assertIn("self.points()", upd_score[e_uri])
+      self.assertIn("s.points()", upd_score[s_uri])
+
+
 if __name__ == "__main__":
   unittest.main()

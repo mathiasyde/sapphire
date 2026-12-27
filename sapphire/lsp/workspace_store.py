@@ -3,12 +3,82 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from pathlib import Path
 from typing import Any, override
 from urllib.parse import unquote
 
 from pygls.uris import from_fs_path, to_fs_path
 
 from sapphire.parser.ast import ProgramNode
+from sapphire.semantics.module_resolver import find_sapphire_lib_dir
+
+_IGNORED_WORKSPACE_DIRS: frozenset[str] = frozenset(
+  {
+    ".git",
+    ".hg",
+    ".jj",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".venv",
+    "__pycache__",
+    "build",
+    "dist",
+    "node_modules",
+    "target",
+    "venv",
+  }
+)
+
+
+def iter_workspace_sp_paths(
+  roots: Iterable[Path], *, max_files: int = 2000, max_dirs: int = 5000
+) -> list[Path]:
+  """Discovers `.sp` files under *roots*, pruning build/VCS and stdlib dirs."""
+  lib_dir = find_sapphire_lib_dir()
+  lib_root = Path(lib_dir).resolve() if lib_dir else None
+
+  discovered: list[Path] = []
+  seen_dirs: set[Path] = set()
+  seen_files: set[Path] = set()
+
+  for root in roots:
+    resolved_root = root.resolve()
+    # Never crawl an entire filesystem root (e.g. `/` or `C:\`).
+    if not resolved_root.is_dir() or resolved_root == resolved_root.parent:
+      continue
+    stack: list[Path] = [resolved_root]
+    while stack and len(discovered) < max_files and len(seen_dirs) < max_dirs:
+      current = stack.pop()
+      if current in seen_dirs:
+        continue
+      if lib_root is not None and current.is_relative_to(lib_root):
+        continue
+      seen_dirs.add(current)
+      try:
+        entries = sorted(current.iterdir(), key=lambda p: p.name)
+      except OSError:
+        continue
+      subdirs: list[Path] = []
+      for entry in entries:
+        if entry.is_symlink():
+          continue
+        if entry.is_dir():
+          name = entry.name
+          if name in _IGNORED_WORKSPACE_DIRS or name.startswith("bazel-"):
+            continue
+          subdirs.append(entry)
+        elif entry.suffix == ".sp" and entry.is_file():
+          resolved_file = entry.resolve()
+          if resolved_file not in seen_files:
+            seen_files.add(resolved_file)
+            discovered.append(resolved_file)
+            if len(discovered) >= max_files:
+              break
+      # Push reversed so sorted traversal pops alphabetically.
+      stack.extend(reversed(subdirs))
+
+  return discovered
 
 
 def normalize_uri(uri: str) -> str:

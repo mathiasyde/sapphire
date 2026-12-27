@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
 from pathlib import Path
 from typing import Any
 
+from antlr4 import CommonTokenStream, InputStream
 from lsprotocol.types import (
   Position,
   PrepareRenameParams,
@@ -16,13 +18,18 @@ from lsprotocol.types import (
   WorkspaceEdit,
 )
 from pygls.exceptions import JsonRpcInvalidParams
-from pygls.uris import to_fs_path
+from pygls.uris import from_fs_path, to_fs_path
 
 from sapphire.lsp.reference_collector import (
+  LOCAL_ONLY_KINDS,
   collect_references_in_doc,
   find_enclosing_callable,
 )
-from sapphire.lsp.semantic_tokens import codepoint_span_to_utf16, get_doc_line
+from sapphire.lsp.semantic_tokens import (
+  SemanticTokensTypeChecker,
+  codepoint_span_to_utf16,
+  get_doc_line,
+)
 from sapphire.lsp.symbol_resolver import (
   BUILTIN_TYPE_NAMES,
   RESERVED_SPECIAL_NAMES,
@@ -31,7 +38,8 @@ from sapphire.lsp.symbol_resolver import (
   SymbolTarget,
   resolve_symbol_at_position,
 )
-from sapphire.lsp.workspace_store import normalize_uri
+from sapphire.lsp.symbol_target import workspace_root_paths
+from sapphire.lsp.workspace_store import iter_workspace_sp_paths, normalize_uri
 from sapphire.parser.ast import (
   ASTNode,
   BlockNode,
@@ -49,10 +57,14 @@ from sapphire.parser.ast import (
   TraitMemberNode,
   VarDeclNode,
 )
+from sapphire.parser.ast_builder import ASTBuilder
 from sapphire.parser.ast_walker import iter_child_nodes
+from sapphire.parser.gen.SapphireLexer import SapphireLexer
+from sapphire.parser.gen.SapphireParser import SapphireParser
 from sapphire.semantics.symbol_table import StructType
 
 _IDENTIFIER_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+_MAX_SCAN_FILE_BYTES = 1_048_576
 
 
 def validate_new_name(new_name: str) -> None:
@@ -457,12 +469,137 @@ class RenameProvider:
     return WorkspaceEdit(changes=changes)
 
   @classmethod
+  def _analyze_closed_file(
+    cls,
+    ls: Any,
+    file_uri: str,
+    fs_path: Path,
+    source: str,
+    mtime_key: tuple[int, int] | None,
+  ) -> bool:
+    """Parses and type-checks a closed workspace `.sp` file into `ls.store`.
+
+    Always honors open editor buffers via `source_overrides` and never
+    overwrites open buffers from disk.
+    """
+    from sapphire.lsp.server import (
+      _collect_open_source_overrides,
+      _mark_file_uri,
+      _preload_module_dependencies,
+    )
+
+    if ls.store.is_open(file_uri):
+      return not ls.store.has_syntax_errors(file_uri)
+
+    try:
+      stream = InputStream(source)
+      lexer = SapphireLexer(stream)
+      lexer.removeErrorListeners()
+      parser = SapphireParser(CommonTokenStream(lexer))
+      parser.removeErrorListeners()
+      tree = parser.program()
+      if parser.getNumberOfSyntaxErrors() > 0:
+        return False
+      ast = ASTBuilder().visit(tree)
+      if not isinstance(ast, ProgramNode):
+        return False
+      _mark_file_uri(ast, file_uri)
+      checker = SemanticTokensTypeChecker(
+        source,
+        source_file_path=str(fs_path),
+        source_overrides=_collect_open_source_overrides(ls) or None,
+      )
+      with contextlib.suppress(Exception):
+        checker.check(ast)
+      ls.store.update_analysis(
+        file_uri,
+        ast,
+        checker.node_types,
+        checker.symbol_table,
+        mtime_key=mtime_key,
+      )
+      ws_root = (
+        getattr(ls.workspace, "root_uri", None)
+        if ls.workspace is not None
+        else None
+      )
+      _preload_module_dependencies(ls, file_uri, ast, ws_root)
+      return True
+    except Exception:  # pragma: no cover
+      return False
+
+  @classmethod
   def _candidate_uris_for_target(
-    cls, ls: Any, request_uri: str, target: Any
+    cls, ls: Any, request_uri: str, target: SymbolTarget
   ) -> list[str]:
     """Returns normalized URIs to scan for references to *target*."""
-    uris: list[str] = [normalize_uri(target.defining_uri)]
-    norm_req = normalize_uri(request_uri)
-    if norm_req not in uris:
-      uris.append(norm_req)
+    defining_uri = normalize_uri(target.defining_uri)
+    if target.kind in LOCAL_ONLY_KINDS:
+      return [defining_uri]
+
+    token_re = re.compile(
+      rf"(?<![a-zA-Z0-9_]){re.escape(target.name)}(?![a-zA-Z0-9_])"
+    )
+    uris: list[str] = [defining_uri]
+    seen: set[str] = {defining_uri}
+
+    def _add(uri: str) -> None:
+      norm = normalize_uri(uri)
+      if norm not in seen:
+        seen.add(norm)
+        uris.append(norm)
+
+    _add(request_uri)
+
+    # 1. Inspect all currently open workspace buffers (skipping broken ones).
+    workspace = getattr(ls, "workspace", None)
+    open_docs = (
+      getattr(workspace, "text_documents", None)
+      if workspace is not None
+      else None
+    )
+    if isinstance(open_docs, dict):
+      for key, doc in open_docs.items():
+        doc_uri = getattr(doc, "uri", None) or key
+        source = getattr(doc, "source", None)
+        if not isinstance(doc_uri, str) or not isinstance(source, str):
+          continue
+        if ls.store.has_syntax_errors(doc_uri):
+          continue
+        if token_re.search(source):
+          _add(doc_uri)
+
+    # 2. Scan workspace `.sp` files on disk for closed reverse-importers.
+    roots = workspace_root_paths(ls)
+    if not roots and defining_uri.startswith("file://"):
+      def_fs = to_fs_path(defining_uri)
+      if def_fs:
+        def_path = Path(def_fs)
+        # Only fall back to the file's directory when the file actually exists
+        # on disk and is not directly under a filesystem root.
+        if def_path.is_file():
+          def_parent = def_path.resolve().parent
+          if def_parent.is_dir() and def_parent != def_parent.parent:
+            roots = [def_parent]
+
+    for sp_path in iter_workspace_sp_paths(roots):
+      cand_uri = from_fs_path(str(sp_path))
+      if not cand_uri:
+        continue
+      norm_cand = normalize_uri(cand_uri)
+      if norm_cand in seen or ls.store.is_open(norm_cand):
+        continue
+      try:
+        stat_res = sp_path.stat()
+        if stat_res.st_size > _MAX_SCAN_FILE_BYTES:
+          continue
+        text = sp_path.read_text(encoding="utf-8")
+      except (OSError, UnicodeDecodeError):  # pragma: no cover
+        continue
+      if not token_re.search(text):
+        continue
+      mtime_key = (stat_res.st_mtime_ns, stat_res.st_size)
+      if cls._analyze_closed_file(ls, norm_cand, sp_path, text, mtime_key):
+        _add(norm_cand)
+
     return uris

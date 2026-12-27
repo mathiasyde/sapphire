@@ -732,17 +732,21 @@ class PythonStmtMixin(PythonStmtLiftingMixin, PythonControlFlowMixin):
     self.dedent()
     return True
 
-  def visit_ExprStmtNode(self, node: ExprStmtNode) -> None:
-    if isinstance(node.expr, MatchExprNode):
-      self._emit_match_statement(node.expr, target_var=None)
+  def _emit_expr_stmt(self, expr: ASTNode, line: int | None = None) -> None:
+    """Emits an expression evaluated for side effects as a Python statement."""
+    if isinstance(expr, MatchExprNode):
+      self._emit_match_statement(expr, target_var=None)
       return
-    if self._try_emit_lazy_assert_stmt(node.expr):
+    if self._try_emit_lazy_assert_stmt(expr):
       return
-    self._lift_match_expressions(node.expr)
+    self._lift_match_expressions(expr)
     self.newline()
-    self.record_line(node.start_line)
-    if not self._try_emit_plain_container_stmt(node.expr):
-      self.visit(node.expr)
+    self.record_line(line if line is not None else expr.start_line)
+    if not self._try_emit_plain_container_stmt(expr):
+      self.visit(expr)
+
+  def visit_ExprStmtNode(self, node: ExprStmtNode) -> None:
+    self._emit_expr_stmt(node.expr, line=node.start_line)
 
   def visit_ReturnNode(self, node: ReturnNode) -> None:
     self._lift_match_expressions(node.expressions)

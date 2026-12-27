@@ -951,6 +951,121 @@ print("ORDER=" .. table.concat(order, ","))
       self.assertEqual(proc.returncode, 0, proc.stderr)
       self.assertIn("ORDER=dep,main", proc.stdout)
 
+  def test_statement_match_arm_lifted_and_non_call_expressions(self):
+    """Statement-position match arms emit valid Lua for lifted & non-call exprs."""
+    code = """
+    enum Kind {
+      Call,
+      OptCall,
+      OptField,
+      Ternary,
+      Coalesce,
+      VarCall,
+      MultiVarCall,
+      NamedOrder,
+      NestedMatch,
+      LazyAssert,
+      IifeCall,
+      LiteralExpr,
+    }
+
+    var trace: [int] = [];
+
+    struct Item {
+      var value: int = 0;
+    }
+
+    impl Item {
+      func ping() {
+        trace.push(self.value);
+      }
+    }
+
+    func record(val: int): int {
+      trace.push(val);
+      return val;
+    }
+
+    func record_void(val: int) {
+      trace.push(val);
+    }
+
+    func bump(var count: int): int {
+      count += 10;
+      return count;
+    }
+
+    func pair_bump(var count: int): int, int {
+      count += 20;
+      return count, count + 1;
+    }
+
+    func ordered(first: int, second: int): int {
+      return first * 10 + second;
+    }
+
+    func fail_msg(): String {
+      trace.push(999);
+      return "should not run";
+    }
+
+    func dispatch(
+      kind: Kind,
+      items: [String: Item],
+      key: String,
+      flag: bool,
+      opt: int?,
+      var count: int,
+      inner: int
+    ) {
+      match kind {
+        Kind.Call -> record(1),
+        Kind.OptCall -> items.get(key)?.ping(),
+        Kind.OptField -> items.get(key)?.value,
+        Kind.Ternary -> flag ? record(3) : record(4),
+        Kind.Coalesce -> opt ?? record(5),
+        Kind.VarCall -> bump(count),
+        Kind.MultiVarCall -> pair_bump(count),
+        Kind.NamedOrder -> ordered(second = record(7), first = record(6)),
+        Kind.NestedMatch -> match inner {
+          1 -> items.get(key)?.ping(),
+          ... -> record_void(8),
+        },
+        Kind.LazyAssert -> assert(true, fail_msg()),
+        Kind.IifeCall -> ((n: int) -> n + 1)(5),
+        Kind.LiteralExpr -> 123,
+      };
+    }
+
+    func run(): String {
+      trace = [];
+      let items: [String: Item] = { "x": Item { value = 2 } };
+      var count = 0;
+      dispatch(Kind.Call, items, "x", true, none, count, 0);
+      dispatch(Kind.OptCall, items, "x", true, none, count, 0);
+      dispatch(Kind.OptCall, items, "missing", true, none, count, 0);
+      dispatch(Kind.OptField, items, "x", true, none, count, 0);
+      dispatch(Kind.Ternary, items, "x", false, none, count, 0);
+      dispatch(Kind.Coalesce, items, "x", true, none, count, 0);
+      dispatch(Kind.Coalesce, items, "x", true, 42, count, 0);
+      dispatch(Kind.VarCall, items, "x", true, none, count, 0);
+      dispatch(Kind.MultiVarCall, items, "x", true, none, count, 0);
+      dispatch(Kind.NamedOrder, items, "x", true, none, count, 0);
+      dispatch(Kind.NestedMatch, items, "x", true, none, count, 1);
+      dispatch(Kind.NestedMatch, items, "x", true, none, count, 2);
+      dispatch(Kind.LazyAssert, items, "x", true, none, count, 0);
+      dispatch(Kind.IifeCall, items, "x", true, none, count, 0);
+      dispatch(Kind.LiteralExpr, items, "x", true, none, count, 0);
+      var out = f"count={count};";
+      for val in trace {
+        out += f"{val},";
+      }
+      return out;
+    }
+    """
+    out = self._transpile_and_run_lua(code, "print(run())")
+    self.assertEqual(out, "count=30;1,2,4,5,7,6,2,8,")
+
 
 if __name__ == "__main__":
   unittest.main()

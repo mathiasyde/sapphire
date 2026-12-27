@@ -217,16 +217,15 @@ class LuaControlFlowMixin(_LuaTranspilerBase):
         try:
           if isinstance(case.body, BlockNode):
             self.visit(case.body)
-          else:
+          elif target_var:
             self._lift_match_expressions(case.body)
             self.newline()
-            if target_var:
-              self.emit(f"{target_var} = ")
-              self._emit_nested_opt_wrapped_lua(
-                case.body, match_res_t, copy_fixed_array=True
-              )
-            else:
-              self.visit(case.body)  # pragma: no cover
+            self.emit(f"{target_var} = ")
+            self._emit_nested_opt_wrapped_lua(
+              case.body, match_res_t, copy_fixed_array=True
+            )
+          else:
+            self._emit_expr_stmt(case.body)
           self._drain_pending_null_vars("nil")
         finally:
           self._branch_depth -= 1

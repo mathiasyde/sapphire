@@ -24,6 +24,7 @@ from sapphire.lsp.symbol_target import (
   find_struct_field_target,
   has_extern_annotation,
   is_readonly_uri,
+  lookup_qualified_type,
   resolve_module_export_target,
   target_from_top_level_decl,
   targets_match,
@@ -45,7 +46,6 @@ from sapphire.parser.ast import (
   HeaderBindingNode,
   IdentifierNode,
   ImplBlockNode,
-  ImplMemberNode,
   ImportStmtNode,
   LambdaNode,
   LambdaParamNode,
@@ -66,9 +66,7 @@ from sapphire.semantics.symbol_table import (
   EnumType,
   ModuleSymbol,
   ModuleType,
-  StructMethod,
   StructType,
-  Symbol,
   TraitType,
   Type,
 )
@@ -128,20 +126,6 @@ def _is_unaliased_import_name(ast: ProgramNode, name: str) -> bool:
   return any(
     imp.alias is None and imp.path.split(".")[-1] == name for imp in ast.imports
   )
-
-
-def _lookup_named_type(sym_table: Any, name: str, expected_cls: Any) -> Any:
-  if "." in name:
-    mod_name, sym_name = name.split(".", 1)
-    mod_sym = sym_table.lookup(mod_name)
-    if isinstance(mod_sym, ModuleSymbol):
-      exp = mod_sym.lookup_export(sym_name)
-      if isinstance(exp, Symbol) and isinstance(exp.symbol_type, expected_cls):
-        return exp.symbol_type
-      if isinstance(exp, expected_cls):
-        return exp
-  typ = sym_table.lookup_type(name)
-  return typ if isinstance(typ, expected_cls) else None
 
 
 def _resolve_qualified_path(
@@ -210,17 +194,6 @@ def _resolve_typed_member(
 ) -> SymbolTarget | None:
   """Resolves field, method, trait member, or enum member on *unwrapped*."""
   if isinstance(unwrapped, StructType):
-    # Check intermediate `self.Base` qualifier before field/method lookup.
-    if (
-      isinstance(node.receiver, IdentifierNode)
-      and node.receiver.name == "self"
-      and node.member in unwrapped.parent_names
-    ):
-      parent_type = sym_table.lookup_type(node.member)
-      if isinstance(parent_type, StructType) and parent_type.ast_decl:
-        return target_from_top_level_decl(
-          ls, parent_type.ast_decl, uri, m_span
-        )
     field_target = find_struct_field_target(
       ls, unwrapped, node.member, sym_table, uri, m_span
     )
@@ -317,7 +290,7 @@ def resolve_member_access_target(
 
 
 def _find_struct_init_decl(
-  ls: Any, sym_table: Any, struct_decl: StructDeclNode, struct_uri: str
+  ls: Any, struct_decl: StructDeclNode, struct_uri: str
 ) -> tuple[FuncDeclNode, str] | None:
   """Finds `__init__` on *struct_decl* for constructor named arguments."""
   mod_ast = ls.ast_cache.get(struct_uri)
@@ -331,17 +304,6 @@ def _find_struct_init_decl(
         for member in decl.members:
           if member.func_decl.name == "__init__":
             return member.func_decl, struct_uri
-  struct_type = sym_table.lookup_type(struct_decl.name)
-  if isinstance(struct_type, StructType):
-    init_m = struct_type.methods.get("__init__")
-    if isinstance(init_m, StructMethod) and init_m.ast_decl is not None:
-      fn = (
-        init_m.ast_decl.func_decl
-        if isinstance(init_m.ast_decl, ImplMemberNode)
-        else init_m.ast_decl
-      )
-      if isinstance(fn, FuncDeclNode):
-        return fn, uri_for_decl(ls, fn, struct_uri)
   return None
 
 
@@ -373,7 +335,7 @@ def resolve_call_target_decl(
         return target.decl_node, target.defining_uri, None
       if isinstance(target.decl_node, StructDeclNode):
         found = _find_struct_init_decl(
-          ls, sym_table, target.decl_node, target.defining_uri
+          ls, target.decl_node, target.defining_uri
         )
         return (found[0], found[1], target.decl_node.name) if found else None
       return None
@@ -386,7 +348,7 @@ def resolve_call_target_decl(
       struct_type.ast_decl, StructDeclNode
     ):
       s_uri = uri_for_decl(ls, struct_type.ast_decl, uri)
-      found = _find_struct_init_decl(ls, sym_table, struct_type.ast_decl, s_uri)
+      found = _find_struct_init_decl(ls, struct_type.ast_decl, s_uri)
       return (found[0], found[1], struct_type.name) if found else None
     return None
 
@@ -408,7 +370,7 @@ def resolve_call_target_decl(
       return m_target.decl_node, m_target.defining_uri, m_target.owner_name
     if isinstance(m_target.decl_node, StructDeclNode):
       found = _find_struct_init_decl(
-        ls, sym_table, m_target.decl_node, m_target.defining_uri
+        ls, m_target.decl_node, m_target.defining_uri
       )
       return (found[0], found[1], m_target.decl_node.name) if found else None
   return None
@@ -437,7 +399,9 @@ def _resolve_argument_node(
   if isinstance(parent, StructInitializerNode):
     init_type = unwrap_receiver_type(node_types.get(parent))
     if not isinstance(init_type, StructType):
-      init_type = _lookup_named_type(sym_table, parent.struct_name, StructType)
+      init_type = lookup_qualified_type(
+        sym_table, parent.struct_name, StructType
+      )
     if isinstance(init_type, StructType):
       return find_struct_field_target(
         ls, init_type, node.name, sym_table, uri, node.name_span
@@ -685,7 +649,7 @@ def _resolve_func_decl(
   impl_block = _find_enclosing_decl(path, ImplBlockNode)
   if impl_block is not None:
     if impl_block.trait_name:
-      trait_type = _lookup_named_type(
+      trait_type = lookup_qualified_type(
         sym_table, impl_block.trait_name, TraitType
       )
       if isinstance(trait_type, TraitType) and isinstance(
@@ -704,8 +668,21 @@ def _resolve_func_decl(
             )
     st = sym_table.lookup_type(impl_block.struct_name)
     if isinstance(st, StructType):
-      return find_root_struct_method(
+      found = find_root_struct_method(
         ls, st, node.name, sym_table, uri, node.name_span
+      )
+      if found is not None:
+        return found
+      # Un-instantiated generic impl methods are absent from
+      # `StructType.methods`.
+      return SymbolTarget(
+        kind=SymbolKind.STRUCT_METHOD,
+        name=node.name,
+        defining_uri=uri_for_decl(ls, st.ast_decl or node, uri),
+        decl_node=node,
+        cursor_span=node.name_span,
+        owner_name=st.name,
+        owner_decl=st.ast_decl,
       )
     return None
 

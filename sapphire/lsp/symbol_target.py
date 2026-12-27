@@ -16,7 +16,6 @@ from sapphire.lsp.workspace_store import normalize_uri
 from sapphire.parser.ast import (
   ASTNode,
   EnumDeclNode,
-  ExportSpecifierNode,
   FuncDeclNode,
   ImplBlockNode,
   ImplMemberNode,
@@ -379,37 +378,27 @@ def extract_decl_ast(sym: Symbol | Type | None) -> ASTNode | None:
   return sym.ast_decl if isinstance(sym, Type) else None
 
 
-def _ast_contains_decl(ast_node: ProgramNode, target: ASTNode) -> bool:
-  for decl in ast_node.declarations:
-    if decl is target:
-      return True
-    if isinstance(decl, StructDeclNode) and any(
-      f is target for f in decl.fields
-    ):
-      return True
-    if isinstance(decl, EnumDeclNode | TraitDeclNode) and any(
-      m is target for m in decl.members
-    ):
-      return True
-    if isinstance(decl, ImplBlockNode) and any(
-      m.func_decl is target for m in decl.members
-    ):
-      return True
-  if ast_node.export_block is not None and any(
-    s is target for s in ast_node.export_block.specifiers
-  ):
-    return True
-  return any(imp is target for imp in ast_node.imports)
-
-
 def uri_for_decl(ls: Any, decl: ASTNode, fallback_uri: str) -> str:
   """Returns the canonical defining URI for *decl*."""
-  if decl.file_uri:
-    return normalize_uri(decl.file_uri)
-  for cached_uri, cached_ast in ls.ast_cache.items():
-    if _ast_contains_decl(cached_ast, decl):
-      return normalize_uri(cached_ast.file_uri or cached_uri)
-  return normalize_uri(fallback_uri)
+  del ls
+  return normalize_uri(decl.file_uri or fallback_uri)
+
+
+def lookup_qualified_type(
+  sym_table: Any, name: str, expected_cls: Any
+) -> Any:
+  """Resolves a local or module-qualified type name matching *expected_cls*."""
+  if "." in name:
+    mod_name, sym_name = name.split(".", 1)
+    mod_sym = sym_table.lookup(mod_name)
+    if isinstance(mod_sym, ModuleSymbol):
+      exp = mod_sym.lookup_export(sym_name)
+      if isinstance(exp, expected_cls):
+        return exp
+      if isinstance(exp, Symbol) and isinstance(exp.symbol_type, expected_cls):
+        return exp.symbol_type
+  typ = sym_table.lookup_type(name)
+  return typ if isinstance(typ, expected_cls) else None
 
 
 def resolve_module_ast_and_uri(
@@ -449,9 +438,6 @@ def target_from_top_level_decl(
     case VarDeclNode():
       name = name_override or decl.name
       kind = SymbolKind.GLOBAL_VAR
-    case ExportSpecifierNode(alias=alias) if alias:
-      name = alias
-      kind = SymbolKind.EXPORT_ALIAS
     case _:
       return None
   if not name or name in NON_RENAMEABLE_NAMES:
@@ -499,11 +485,6 @@ def resolve_module_export_target(
       break
 
   decl = extract_decl_ast(mod_sym.lookup_export(member_name))
-  if decl is None and mod_sym_table is not None:
-    fallback = mod_sym_table.lookup(member_name) or mod_sym_table.lookup_type(
-      member_name
-    )
-    decl = extract_decl_ast(fallback)
   if decl is None:
     return None
   return target_from_top_level_decl(
@@ -536,30 +517,10 @@ def _lookup_trait_for_struct(
           and decl.struct_name == struct_type.name
           and decl.trait_name
         ):
-          resolved = _lookup_qualified_trait(def_sym, decl.trait_name)
+          resolved = lookup_qualified_type(def_sym, decl.trait_name, TraitType)
           if isinstance(resolved, TraitType) and resolved.name == trait_name:
             return resolved
-
-  # Fall back to cached symbol tables in the workspace.
-  for cached_sym in ls.symbol_table_cache.values():
-    cand = cached_sym.lookup_type(trait_name)
-    if isinstance(cand, TraitType):
-      return cand
   return None
-
-
-def _lookup_qualified_trait(sym_table: Any, name: str) -> TraitType | None:
-  if "." in name:
-    mod_name, sym_name = name.split(".", 1)
-    mod_sym = sym_table.lookup(mod_name)
-    if isinstance(mod_sym, ModuleSymbol):
-      exp = mod_sym.lookup_export(sym_name)
-      if isinstance(exp, TraitType):
-        return exp
-      if isinstance(exp, Symbol) and isinstance(exp.symbol_type, TraitType):
-        return exp.symbol_type
-  typ = sym_table.lookup_type(name)
-  return typ if isinstance(typ, TraitType) else None
 
 
 def resolve_trait_method_for_struct(

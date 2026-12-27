@@ -488,9 +488,6 @@ class RenameProvider:
       _preload_module_dependencies,
     )
 
-    if ls.store.is_open(file_uri):
-      return not ls.store.has_syntax_errors(file_uri)
-
     try:
       stream = InputStream(source)
       lexer = SapphireLexer(stream)

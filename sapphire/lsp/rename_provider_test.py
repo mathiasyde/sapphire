@@ -1031,6 +1031,706 @@ class TestWorkspaceCrossFileRename(unittest.TestCase):
       self.assertIn("self.points()", upd_score[e_uri])
       self.assertIn("s.points()", upd_score[s_uri])
 
+  def test_server_handlers_constructors_base_init_and_full_alias_sites(self):
+    from sapphire.lsp.server import (
+      prepare_rename as server_prepare_rename,
+    )
+    from sapphire.lsp.server import (
+      rename as server_rename,
+    )
+
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      files = {
+        "lib_mod.sp": (
+          "export { LIMIT, Base, Paintable, Point }\n"
+          "let LIMIT: int = 2;\n"
+          "trait Paintable {\n"
+          "  func paint<U>(x: U): int;\n"
+          "}\n"
+          "struct Base { var seed: int; }\n"
+          "impl Base {\n"
+          "  func __init__(seed: int) { self.seed = seed; }\n"
+          "}\n"
+          "struct Point { var x: int; }\n"
+          "impl Point {\n"
+          "  func __init__(x: int) { self.x = x; }\n"
+          "}\n"
+        ),
+        "consumer.sp": (
+          "import lib_mod as lm;\n"
+          "export { lm.Point as ExportedPoint }\n"
+          "struct Child<T> : lm.Base {\n"
+          "  var buf: [int; lm.LIMIT];\n"
+          "  var pt: lm.Point;\n"
+          "}\n"
+          "impl<T> lm.Paintable for Child<T> {\n"
+          "  func paint<U>(x: U): int { return self.seed; }\n"
+          "}\n"
+          "impl<T> Child<T> {\n"
+          "  func __init__(val: int) : lm.Base(seed = val) {\n"
+          "    self.buf = [0, 0];\n"
+          "    self.pt = lm.Point(x = val);\n"
+          "  }\n"
+          "}\n"
+          "func make<K>(k: K): K { return k; }\n"
+          "func use_dyn(d: lm.Paintable): int {\n"
+          "  let lm = 99;\n"
+          "  let _ = lm;\n"
+          "  let p = Point(x = 1);\n"
+          "  let _ = p;\n"
+          "  return d.paint(1);\n"
+          "}\n"
+          "struct Point { var x: int; }\n"
+          "impl Point {\n"
+          "  func __init__(x: int) { self.x = x; }\n"
+          "}\n"
+        ),
+      }
+      written = self._write_files(root, files)
+      lib_uri = written["lib_mod.sp"][1]
+      cons_uri = written["consumer.sp"][1]
+      all_docs = {
+        lib_uri: files["lib_mod.sp"],
+        cons_uri: files["consumer.sp"],
+      }
+      ls = _make_server(
+        {lib_uri: files["lib_mod.sp"], cons_uri: files["consumer.sp"]},
+        root_uri=root.resolve().as_uri(),
+      )
+
+      # Exercise server.py entrypoints directly in-process.
+      prep = server_prepare_rename(
+        ls,
+        PrepareRenameParams(
+          text_document=TextDocumentIdentifier(uri=cons_uri),
+          position=_pos_of(files["consumer.sp"], "lm.Base"),
+        ),
+      )
+      self.assertIsNotNone(prep)
+      assert prep is not None
+      self.assertEqual(prep.placeholder, "lm")
+
+      # Rename import alias `lm` -> `core`: updates export, parent, array size,
+      # BasicTypeNode, impl trait, base initializer, constructor call, Dynamic<>,
+      # while NOT renaming the shadowed local `let lm = 99; let _ = lm;`!
+      edit_alias = server_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=cons_uri),
+          position=_pos_of(files["consumer.sp"], "lm.LIMIT"),
+          new_name="core",
+        ),
+      )
+      upd_alias = _apply_workspace_edit(all_docs, edit_alias)[cons_uri]
+      self.assertIn("import lib_mod as core;", upd_alias)
+      self.assertIn("export { core.Point as ExportedPoint }", upd_alias)
+      self.assertIn("struct Child<T> : core.Base {", upd_alias)
+      self.assertIn("var buf: [int; core.LIMIT];", upd_alias)
+      self.assertIn("var pt: core.Point;", upd_alias)
+      self.assertIn("impl<T> core.Paintable for Child<T> {", upd_alias)
+      self.assertIn(": core.Base(seed = val)", upd_alias)
+      self.assertIn("self.pt = core.Point(x = val);", upd_alias)
+      self.assertIn("d: core.Paintable", upd_alias)
+      self.assertIn("let lm = 99;", upd_alias)
+      self.assertIn("let _ = lm;", upd_alias)
+
+      # Rename `Base.__init__` param `seed` from base initializer named arg!
+      edit_seed = server_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=cons_uri),
+          position=_pos_of(files["consumer.sp"], "seed = val"),
+          new_name="init_seed",
+        ),
+      )
+      upd_seed = _apply_workspace_edit(all_docs, edit_seed)
+      self.assertIn("func __init__(init_seed: int)", upd_seed[lib_uri])
+      self.assertIn("self.seed = init_seed;", upd_seed[lib_uri])
+      self.assertIn("lm.Base(init_seed = val)", upd_seed[cons_uri])
+
+      # Rename `lib_mod.Point.__init__` param `x` -> leaves local `Point(x = 1)` alone!
+      edit_px = server_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=cons_uri),
+          position=_pos_of(files["consumer.sp"], "lm.Point(x = val)", offset=9),
+          new_name="coord_x",
+        ),
+      )
+      upd_px = _apply_workspace_edit(all_docs, edit_px)
+      self.assertIn("func __init__(coord_x: int)", upd_px[lib_uri])
+      self.assertIn("lm.Point(coord_x = val);", upd_px[cons_uri])
+      self.assertIn("let p = Point(x = 1);", upd_px[cons_uri])
+
+      # Rename local `Point.__init__` param `x` -> updates `Point(x = 1)` only!
+      edit_lpx = server_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=cons_uri),
+          position=_pos_of(files["consumer.sp"], "Point(x = 1)", offset=6),
+          new_name="local_x",
+        ),
+      )
+      upd_lpx = _apply_workspace_edit(all_docs, edit_lpx)
+      self.assertIn("Point(local_x = 1);", upd_lpx[cons_uri])
+      self.assertIn("func __init__(x: int) { self.x = x; }", upd_lpx[lib_uri])
+
+      # Resolve cursors on ExportSpecifierNode, TraitMemberNode <U>, ImplBlockNode
+      # <T>/trait/struct, FuncDeclNode <K>, Dynamic<lm.Paintable>.paint(), and
+      # qualified type/array-size leaf segments.
+      probe_cases = [
+        (cons_uri, "lm.Point as ExportedPoint", 3, "Point"),
+        (cons_uri, "lm.Point as ExportedPoint", 12, "ExportedPoint"),
+        (cons_uri, "lm.Base {", 3, "Base"),
+        (cons_uri, "lm.LIMIT]", 3, "LIMIT"),
+        (cons_uri, "lm.Point;", 3, "Point"),
+        (cons_uri, "impl<T> lm.Paintable", 5, "T"),
+        (cons_uri, "lm.Paintable for Child", 3, "Paintable"),
+        (cons_uri, "for Child<T>", 4, "Child"),
+        (cons_uri, "func make<K>", 10, "K"),
+        (cons_uri, "d.paint(1)", 2, "paint"),
+        (lib_uri, "func paint<U>", 11, "U"),
+      ]
+      for target_uri, needle, off, expected in probe_cases:
+        with self.subTest(needle=needle, expected=expected):
+          p = server_prepare_rename(
+            ls,
+            PrepareRenameParams(
+              text_document=TextDocumentIdentifier(uri=target_uri),
+              position=_pos_of(all_docs[target_uri], needle, offset=off),
+            ),
+          )
+          self.assertIsNotNone(p)
+          assert p is not None
+          self.assertEqual(p.placeholder, expected)
+
+  def test_single_var_for_loop_extra_collisions_and_readonly_boundaries(self):
+    from sapphire.lsp.rename_provider import (
+      _build_verified_edits,
+      span_to_utf16_range,
+    )
+    from sapphire.lsp.symbol_target import is_readonly_uri
+    from sapphire.parser.ast import SourceSpan
+
+    src = "\n".join(
+      [
+        "struct Calc { var n: int; }",
+        "impl Calc {",
+        "  func alpha(): int { return self.n; }",
+        "  func beta(): int { return self.n; }",
+        "}",
+        "func two(): int, int { return 1, 2; }",
+        "func demo(arr: [int], m: [String: int]): int {",
+        "  var sum = 0;",
+        "  for item in arr {",
+        "    sum += item;",
+        "  }",
+        "  for k, v in m {",
+        "    let _ = k;",
+        "    sum += v;",
+        "  }",
+        "  if let a, b = two(); a > 0 {",
+        "    sum += a + b;",
+        "  }",
+        "  return sum;",
+        "}",
+      ]
+    )
+    uri = "untitled:scratch.sp"
+    ls = _make_server({uri: src})
+
+    # Untitled buffer is writable and renames single-var `for item in arr`.
+    self.assertFalse(is_readonly_uri(ls, uri))
+    edit = RenameProvider.provide_rename(
+      ls,
+      RenameParams(
+        text_document=TextDocumentIdentifier(uri=uri),
+        position=_pos_of(src, "for item", offset=4),
+        new_name="elem",
+      ),
+    )
+    upd = _apply_workspace_edit({uri: src}, edit)[uri]
+    self.assertIn("for elem in arr {", upd)
+    self.assertIn("sum += elem;", upd)
+
+    # Extra collision checks: for-loop k->v, header multi-binding a->b, method alpha->beta.
+    for needle, off, target_name in (
+      ("for k, v", 4, "v"),
+      ("if let a, b", 7, "b"),
+      ("func alpha", 5, "beta"),
+    ):
+      with self.subTest(needle=needle, target_name=target_name):
+        with self.assertRaises(JsonRpcInvalidParams):
+          RenameProvider.provide_rename(
+            ls,
+            RenameParams(
+              text_document=TextDocumentIdentifier(uri=uri),
+              position=_pos_of(src, needle, offset=off),
+              new_name=target_name,
+            ),
+          )
+
+    # Non-renameable cursor returns None from provide_rename directly.
+    self.assertIsNone(
+      RenameProvider.provide_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=uri),
+          position=_pos_of(src, "func demo"),
+          new_name="other",
+        ),
+      )
+    )
+
+    # Multi-root workspace folders & external read-only boundary check.
+    with tempfile.TemporaryDirectory() as tmp1, tempfile.TemporaryDirectory() as tmp2:
+      root1 = Path(tmp1).resolve()
+      outside = (Path(tmp2) / "external.sp").resolve()
+      outside.write_text("func ext() {}\n", encoding="utf-8")
+      inside = (root1 / "inside.sp").resolve()
+      inside.write_text("func ok() {}\n", encoding="utf-8")
+      ls_multi = _make_server({inside.as_uri(): "func ok() {}\n"})
+      ls_multi.workspace.folders = {root1.as_uri(): object()}
+      self.assertFalse(is_readonly_uri(ls_multi, inside.as_uri()))
+      self.assertTrue(is_readonly_uri(ls_multi, outside.as_uri()))
+
+    # Direct edge-case coverage for span verification & UTF-16 conversion.
+    self.assertIsNone(span_to_utf16_range(SourceSpan(), None))
+    bad_spans = [
+      SourceSpan(),
+      SourceSpan(start_line=99, start_column=0, length=3),
+      SourceSpan(start_line=1, start_column=0, length=3),
+      SourceSpan(start_line=1, start_column=0, length=3),  # duplicate
+      SourceSpan(start_line=1, start_column=1, length=3),  # overlapping
+    ]
+    verified = _build_verified_edits(bad_spans, ["foo bar"], "foo", "baz")
+    self.assertEqual(len(verified), 1)
+    self.assertEqual(verified[0].new_text, "baz")
+
+  def test_remaining_navigation_and_workspace_edge_cases(self):
+    # 1. Nested generic shadowing, trait default method param, if-let & for-key
+    # rename, non-trait impl method declaration rename, and export specifiers.
+    src = "\n".join(
+      [
+        "export { Outer, Greeter }",
+        "trait Greeter<T> {",
+        "  func greet(who: T): T { return who; }",
+        "}",
+        "struct Outer<T> {",
+        "  var val: T;",
+        "}",
+        "impl<T> Outer<T> {",
+        "  func id<T>(x: T): T { return x; }",
+        "  func get_val(): T { return self.val; }",
+        "}",
+        "func demo(opt: int?, m: [String: int]): int {",
+        "  var acc = 0;",
+        "  if let v ?= opt {",
+        "    acc += v;",
+        "  }",
+        "  for key, val in m {",
+        "    let _ = key;",
+        "    acc += val;",
+        "  }",
+        "  return acc;",
+        "}",
+      ]
+    )
+    uri = "file:///edge_cases.sp"
+    ls = _make_server({uri: src})
+
+    # ExportSpecifierNode local symbol `Outer` resolves to STRUCT `Outer`.
+    prep_exp = RenameProvider.prepare_rename(
+      ls,
+      PrepareRenameParams(
+        text_document=TextDocumentIdentifier(uri=uri),
+        position=_pos_of(src, "export { Outer", offset=9),
+      ),
+    )
+    self.assertIsNotNone(prep_exp)
+    assert prep_exp is not None
+    self.assertEqual(prep_exp.placeholder, "Outer")
+
+    # Trait default method parameter `who` renames declaration + default body.
+    edit_who = RenameProvider.provide_rename(
+      ls,
+      RenameParams(
+        text_document=TextDocumentIdentifier(uri=uri),
+        position=_pos_of(src, "who: T"),
+        new_name="target_who",
+      ),
+    )
+    upd_who = _apply_workspace_edit({uri: src}, edit_who)[uri]
+    self.assertIn("func greet(target_who: T): T { return target_who; }", upd_who)
+
+    # Impl<T> type param rename skips nested `func id<T>(x: T): T` that shadows T!
+    edit_tp = RenameProvider.provide_rename(
+      ls,
+      RenameParams(
+        text_document=TextDocumentIdentifier(uri=uri),
+        position=_pos_of(src, "impl<T> Outer", offset=5),
+        new_name="ItemT",
+      ),
+    )
+    upd_tp = _apply_workspace_edit({uri: src}, edit_tp)[uri]
+    self.assertIn("impl<ItemT> Outer<ItemT> {", upd_tp)
+    self.assertIn("func get_val(): ItemT", upd_tp)
+    self.assertIn("func id<T>(x: T): T { return x; }", upd_tp)
+
+    # Non-trait impl method declaration `get_val` and `if let v` and `for key`.
+    edit_m = RenameProvider.provide_rename(
+      ls,
+      RenameParams(
+        text_document=TextDocumentIdentifier(uri=uri),
+        position=_pos_of(src, "func get_val", offset=5),
+        new_name="read_val",
+      ),
+    )
+    self.assertIn("func read_val()", _apply_workspace_edit({uri: src}, edit_m)[uri])
+
+    edit_if = RenameProvider.provide_rename(
+      ls,
+      RenameParams(
+        text_document=TextDocumentIdentifier(uri=uri),
+        position=_pos_of(src, "if let v", offset=7),
+        new_name="num",
+      ),
+    )
+    upd_if = _apply_workspace_edit({uri: src}, edit_if)[uri]
+    self.assertIn("if let num ?= opt {", upd_if)
+    self.assertIn("acc += num;", upd_if)
+
+    edit_key = RenameProvider.provide_rename(
+      ls,
+      RenameParams(
+        text_document=TextDocumentIdentifier(uri=uri),
+        position=_pos_of(src, "for key, val", offset=4),
+        new_name="entry_key",
+      ),
+    )
+    upd_key = _apply_workspace_edit({uri: src}, edit_key)[uri]
+    self.assertIn("for entry_key, val in m {", upd_key)
+    self.assertIn("let _ = entry_key;", upd_key)
+
+    # 2. Single-file directory fallback (root_uri=None) + broken sibling files +
+    # export specifier module prefix (aliased vs unaliased).
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      files = {
+        "defs.sp": "export { ping }\nfunc ping(): int { return 1; }\n",
+        "reexp.sp": "import defs;\nimport defs as d;\nexport { defs.ping, d.ping as p2 }\n",
+        "broken_closed.sp": "import defs;\nfunc bad( { defs.ping(); }\n",
+        "broken_open.sp": "import defs;\nfunc bad2( { defs.ping(); }\n",
+        "sibling.sp": "import defs;\nfunc ok(): int { return defs.ping(); }\n",
+      }
+      written = self._write_files(root, files)
+      defs_uri = written["defs.sp"][1]
+      reexp_uri = written["reexp.sp"][1]
+      broken_open_uri = written["broken_open.sp"][1]
+      sibling_uri = written["sibling.sp"][1]
+
+      # No root_uri configured: falls back to defining file's parent directory!
+      ls_no_root = _make_server(
+        {
+          defs_uri: files["defs.sp"],
+          reexp_uri: files["reexp.sp"],
+          broken_open_uri: files["broken_open.sp"],
+        },
+        root_uri=None,
+      )
+
+      # Cursor on `d` (explicit alias) in `export { defs.ping, d.ping as p2 }`
+      # is renameable, while unaliased `defs` in `defs.ping` is rejected.
+      self.assertIsNone(
+        RenameProvider.prepare_rename(
+          ls_no_root,
+          PrepareRenameParams(
+            text_document=TextDocumentIdentifier(uri=reexp_uri),
+            position=_pos_of(files["reexp.sp"], "defs.ping"),
+          ),
+        )
+      )
+      prep_d = RenameProvider.prepare_rename(
+        ls_no_root,
+        PrepareRenameParams(
+          text_document=TextDocumentIdentifier(uri=reexp_uri),
+          position=_pos_of(files["reexp.sp"], "d.ping"),
+        ),
+      )
+      self.assertIsNotNone(prep_d)
+      assert prep_d is not None
+      self.assertEqual(prep_d.placeholder, "d")
+
+      # Rename `ping` -> `pong` skips broken open/closed files and updates sibling.sp!
+      edit_ping = RenameProvider.provide_rename(
+        ls_no_root,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=defs_uri),
+          position=_pos_of(files["defs.sp"], "func ping", offset=5),
+          new_name="pong",
+        ),
+      )
+      all_docs = {
+        defs_uri: files["defs.sp"],
+        reexp_uri: files["reexp.sp"],
+        sibling_uri: files["sibling.sp"],
+        broken_open_uri: files["broken_open.sp"],
+      }
+      upd_ping = _apply_workspace_edit(all_docs, edit_ping)
+      self.assertIn("func pong(): int", upd_ping[defs_uri])
+      self.assertIn("export { defs.pong, d.pong as p2 }", upd_ping[reexp_uri])
+      self.assertIn("return defs.pong();", upd_ping[sibling_uri])
+      self.assertEqual(upd_ping[broken_open_uri], files["broken_open.sp"])
+
+  def test_struct_init_type_param_use_base_init_trait_rename_and_method_locals(
+    self,
+  ):
+    from sapphire.lsp.symbol_target import is_readonly_uri
+
+    with tempfile.TemporaryDirectory() as tmp1, tempfile.TemporaryDirectory() as tmp2:
+      root = Path(tmp1).resolve()
+      other_root = Path(tmp2).resolve()
+      files = {
+        "traits_mod.sp": (
+          "export { Shape, Base }\n"
+          "trait Shape {\n"
+          "  func label(tag: String): String {\n"
+          "    let prefix = tag;\n"
+          "    return prefix;\n"
+          "  }\n"
+          "}\n"
+          "struct Base { var n: int; }\n"
+          "impl Base {\n"
+          "  func __init__(n: int) { self.n = n; }\n"
+          "}\n"
+        ),
+        "box_mod.sp": (
+          "import traits_mod as tm;\n"
+          "struct Box<T> : tm.Base {\n"
+          "  var item: T;\n"
+          "}\n"
+          "impl<T> tm.Shape for Box<T> {\n"
+          "  func label(tag: String): String {\n"
+          "    let local_t = tag;\n"
+          "    return local_t;\n"
+          "  }\n"
+          "}\n"
+          "impl<T> Box<T> {\n"
+          "  func __init__(val: int, item: T) : tm.Base(n = val) {\n"
+          "    self.item = item;\n"
+          "  }\n"
+          "}\n"
+          "func build(): int {\n"
+          "  let b = Box<int> { n = 1, item = 2 };\n"
+          "  return b.n;\n"
+          "}\n"
+        ),
+      }
+      written = self._write_files(root, files)
+      t_uri = written["traits_mod.sp"][1]
+      b_uri = written["box_mod.sp"][1]
+      all_docs = {t_uri: files["traits_mod.sp"], b_uri: files["box_mod.sp"]}
+      ls = _make_server(
+        {t_uri: files["traits_mod.sp"], b_uri: files["box_mod.sp"]},
+        root_uri=root.as_uri(),
+      )
+
+      # 1. Cursor on StructInitializerNode name `Box` -> renames struct across file.
+      edit_box = RenameProvider.provide_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=b_uri),
+          position=_pos_of(files["box_mod.sp"], "Box<int> {"),
+          new_name="Crate",
+        ),
+      )
+      upd_box = _apply_workspace_edit(all_docs, edit_box)[b_uri]
+      self.assertIn("struct Crate<T> : tm.Base {", upd_box)
+      self.assertIn("let b = Crate<int> { n = 1, item = 2 };", upd_box)
+
+      # 2. Cursor on BasicTypeNode generic `T` usage (`var item: T;`) -> renames `<T>`.
+      edit_t = RenameProvider.provide_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=b_uri),
+          position=_pos_of(files["box_mod.sp"], "var item: T;", offset=10),
+          new_name="Elem",
+        ),
+      )
+      upd_t = _apply_workspace_edit(all_docs, edit_t)[b_uri]
+      self.assertIn("struct Box<Elem> : tm.Base {", upd_t)
+      self.assertIn("var item: Elem;", upd_t)
+
+      # 3. Cursor on base initializer `tm.Base(n = val)`:
+      #    - `Base` renames `struct Base` across both files
+      #    - `val` renames `__init__` param including inside base initializer!
+      edit_base = RenameProvider.provide_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=b_uri),
+          position=_pos_of(files["box_mod.sp"], "tm.Base(n = val)", offset=3),
+          new_name="Root",
+        ),
+      )
+      upd_base = _apply_workspace_edit(all_docs, edit_base)
+      self.assertIn("struct Root { var n: int; }", upd_base[t_uri])
+      self.assertIn("struct Box<T> : tm.Root {", upd_base[b_uri])
+      self.assertIn(": tm.Root(n = val)", upd_base[b_uri])
+
+      edit_val = RenameProvider.provide_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=b_uri),
+          position=_pos_of(files["box_mod.sp"], "n = val)", offset=4),
+          new_name="seed_val",
+        ),
+      )
+      upd_val = _apply_workspace_edit(all_docs, edit_val)[b_uri]
+      self.assertIn("func __init__(seed_val: int, item: T) : tm.Base(n = seed_val)", upd_val)
+
+      # 4. Cross-file trait rename `Shape` -> `Drawable` updates `impl<T> tm.Drawable`.
+      edit_shape = RenameProvider.provide_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=t_uri),
+          position=_pos_of(files["traits_mod.sp"], "trait Shape", offset=6),
+          new_name="Drawable",
+        ),
+      )
+      upd_shape = _apply_workspace_edit(all_docs, edit_shape)
+      self.assertIn("trait Drawable {", upd_shape[t_uri])
+      self.assertIn("impl<T> tm.Drawable for Box<T> {", upd_shape[b_uri])
+
+      # 5. Local variable inside trait default method (`prefix`), parameter use
+      #    inside trait default method (`tag`), and impl method local & param.
+      edit_prefix = RenameProvider.provide_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=t_uri),
+          position=_pos_of(files["traits_mod.sp"], "return prefix;", offset=7),
+          new_name="out_s",
+        ),
+      )
+      self.assertIn("return out_s;", _apply_workspace_edit(all_docs, edit_prefix)[t_uri])
+
+      edit_tag = RenameProvider.provide_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=t_uri),
+          position=_pos_of(files["traits_mod.sp"], "let prefix = tag;", offset=13),
+          new_name="name_tag",
+        ),
+      )
+      self.assertIn("func label(name_tag: String)", _apply_workspace_edit(all_docs, edit_tag)[t_uri])
+
+      edit_impl_loc = RenameProvider.provide_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=b_uri),
+          position=_pos_of(files["box_mod.sp"], "return local_t;", offset=7),
+          new_name="res_t",
+        ),
+      )
+      self.assertIn("return res_t;", _apply_workspace_edit(all_docs, edit_impl_loc)[b_uri])
+
+      edit_impl_param = RenameProvider.provide_rename(
+        ls,
+        RenameParams(
+          text_document=TextDocumentIdentifier(uri=b_uri),
+          position=_pos_of(files["box_mod.sp"], "func label(tag:", offset=11),
+          new_name="lbl",
+        ),
+      )
+      self.assertIn("let local_t = lbl;", _apply_workspace_edit(all_docs, edit_impl_param)[b_uri])
+
+      # 6. `is_readonly_uri` sibling-of-request-uri check (ad-hoc directory outside root_uri).
+      ls_other = _make_server({b_uri: files["box_mod.sp"]}, root_uri=other_root.as_uri())
+      self.assertFalse(is_readonly_uri(ls_other, t_uri, request_uri=b_uri))
+      self.assertTrue(is_readonly_uri(ls_other, t_uri))
+
+      # 7. Undefined symbols, whitespace on declarations, extern named args,
+      #    unaliased module prefix in types, and guard binding collisions.
+      bad_uri = "file:///undef.sp"
+      bad_src = "\n".join(
+        [
+          "import std.math;",
+          "@extern func ext_fn(p: int): int { return p; }",
+          "enum E { A }",
+          "trait Tr { func m(); }",
+          "struct S { var f: int; }",
+          "impl S { func k() {} }",
+          "func helper(a: int): int { return a; }",
+          "func f(opt: int?): int {",
+          "  let a = unknown_sym;",
+          "  let b = a.missing;",
+          "  let c: UnknownT = 0;",
+          "  let d: unknown_mod.T = 0;",
+          "  let e: math.T = 0;",
+          "  let _ = ext_fn(p = 1);",
+          "  let _ = helper(bogus = 1);",
+          "  let existing = 1;",
+          "  guard let g ?= opt else { return 0; }",
+          "  let _ = b + c + d + e + existing + g;",
+          "  return unknown_call(x = 1);",
+          "}",
+        ]
+      )
+      ls_bad = _make_server({bad_uri: bad_src})
+      for needle in (
+        "unknown_sym",
+        "missing",
+        "UnknownT",
+        "unknown_mod.T",
+        "math.T",
+        "p = 1",
+        "bogus = 1",
+        "x = 1",
+        "enum E",
+        "trait Tr",
+        "struct S",
+        "impl S",
+        "func k",
+        "var f",
+        "let existing",
+      ):
+        self.assertIsNone(
+          RenameProvider.prepare_rename(
+            ls_bad,
+            PrepareRenameParams(
+              text_document=TextDocumentIdentifier(uri=bad_uri),
+              position=_pos_of(bad_src, needle),
+            ),
+          )
+        )
+
+      # Guard binding colliding with sibling local in same block raises error.
+      with self.assertRaises(JsonRpcInvalidParams):
+        RenameProvider.provide_rename(
+          ls_bad,
+          RenameParams(
+            text_document=TextDocumentIdentifier(uri=bad_uri),
+            position=_pos_of(bad_src, "guard let g", offset=10),
+            new_name="existing",
+          ),
+        )
+
+      # Open file outside workspace root is still writable (is_readonly_uri == False).
+      ls_ext_open = _make_server(
+        {t_uri: files["traits_mod.sp"]}, root_uri=other_root.as_uri()
+      )
+      self.assertFalse(is_readonly_uri(ls_ext_open, t_uri))
+      # Uncached URI returns None cleanly.
+      self.assertIsNone(
+        RenameProvider.prepare_rename(
+          ls_ext_open,
+          PrepareRenameParams(
+            text_document=TextDocumentIdentifier(uri="file:///not_cached.sp"),
+            position=Position(line=0, character=0),
+          ),
+        )
+      )
+
 
 if __name__ == "__main__":
   unittest.main()

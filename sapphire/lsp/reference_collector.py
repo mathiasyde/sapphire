@@ -18,6 +18,7 @@ from sapphire.lsp.symbol_target import (
   SymbolTarget,
   find_root_struct_method,
   find_struct_field_target,
+  lookup_qualified_type,
   resolve_module_export_target,
   targets_match,
   unwrap_receiver_type,
@@ -54,7 +55,6 @@ from sapphire.parser.ast_walker import ScopedASTWalker, iter_child_nodes
 from sapphire.semantics.symbol_table import (
   ModuleSymbol,
   StructType,
-  Symbol,
   TraitType,
 )
 
@@ -468,7 +468,9 @@ class _SemanticDocRefWalker(ScopedASTWalker[list[set[str]]]):
     if kind == SymbolKind.STRUCT_FIELD:
       init_type = unwrap_receiver_type(self._node_types.get(node))
       if not isinstance(init_type, StructType):
-        init_type = _lookup_struct_type(self._sym_table, node.struct_name)
+        init_type = lookup_qualified_type(
+          self._sym_table, node.struct_name, StructType
+        )
       if isinstance(init_type, StructType):
         for arg in node.fields:
           if (
@@ -536,7 +538,9 @@ class _SemanticDocRefWalker(ScopedASTWalker[list[set[str]]]):
         node.trait_path_spans, allow_unqualified=kind == SymbolKind.TRAIT
       )
     if kind == SymbolKind.TRAIT_METHOD and node.trait_name:
-      trait_type = _lookup_trait_type(self._sym_table, node.trait_name)
+      trait_type = lookup_qualified_type(
+        self._sym_table, node.trait_name, TraitType
+      )
       if isinstance(trait_type, TraitType) and isinstance(
         trait_type.ast_decl, TraitDeclNode
       ):
@@ -559,7 +563,12 @@ class _SemanticDocRefWalker(ScopedASTWalker[list[set[str]]]):
           root = find_root_struct_method(
             self._ls, st, fn.name, self._sym_table, self._uri, fn.name_span
           )
-          if targets_match(root, self._target):
+          if targets_match(root, self._target) or (
+            root is None
+            and st.name == self._target.owner_name
+            and uri_for_decl(self._ls, st.ast_decl or fn, self._uri)
+            == self._target.defining_uri
+          ):
             self.spans.append(fn.name_span)
 
   def _check_top_level_decls(self, node: ASTNode) -> None:
@@ -734,34 +743,6 @@ class _SemanticDocRefWalker(ScopedASTWalker[list[set[str]]]):
     self.walk_children(node, state)
 
 
-def _lookup_struct_type(sym_table: Any, name: str) -> StructType | None:
-  if "." in name:
-    mod_name, sym_name = name.split(".", 1)
-    mod_sym = sym_table.lookup(mod_name)
-    if isinstance(mod_sym, ModuleSymbol):
-      exp = mod_sym.lookup_export(sym_name)
-      if isinstance(exp, StructType):
-        return exp
-      if isinstance(exp, Symbol) and isinstance(exp.symbol_type, StructType):
-        return exp.symbol_type
-  typ = sym_table.lookup_type(name)
-  return typ if isinstance(typ, StructType) else None
-
-
-def _lookup_trait_type(sym_table: Any, name: str) -> TraitType | None:
-  if "." in name:
-    mod_name, sym_name = name.split(".", 1)
-    mod_sym = sym_table.lookup(mod_name)
-    if isinstance(mod_sym, ModuleSymbol):
-      exp = mod_sym.lookup_export(sym_name)
-      if isinstance(exp, TraitType):
-        return exp
-      if isinstance(exp, Symbol) and isinstance(exp.symbol_type, TraitType):
-        return exp.symbol_type
-  typ = sym_table.lookup_type(name)
-  return typ if isinstance(typ, TraitType) else None
-
-
 def collect_references_in_doc(
   ls: Any, doc_uri: str, target: SymbolTarget
 ) -> list[SourceSpan]:
@@ -773,17 +754,13 @@ def collect_references_in_doc(
     return []
   node_types = ls.node_types_cache.get(norm_uri, {})
 
-  if target.kind in (SymbolKind.LOCAL_VAR, SymbolKind.LAMBDA_PARAM):
+  if target.kind in LOCAL_ONLY_KINDS:
     if norm_uri != target.defining_uri:
       return []
-    return _collect_local_or_param_body_refs(ast, target)
-  if target.kind == SymbolKind.TYPE_PARAM:
-    if norm_uri != target.defining_uri:
-      return []
-    return _collect_type_param_refs(target)
-  if target.kind == SymbolKind.IMPORT_ALIAS:
-    if norm_uri != target.defining_uri:
-      return []
+    if target.kind in (SymbolKind.LOCAL_VAR, SymbolKind.LAMBDA_PARAM):
+      return _collect_local_or_param_body_refs(ast, target)
+    if target.kind == SymbolKind.TYPE_PARAM:
+      return _collect_type_param_refs(target)
     return _collect_import_alias_refs(ast, target)
 
   spans: list[SourceSpan] = []

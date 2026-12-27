@@ -149,8 +149,13 @@ class WorkspaceStoreTest(unittest.TestCase):
 
       capped = iter_workspace_sp_paths([root], max_files=1)
       self.assertEqual(len(capped), 1)
-      # Filesystem root must never be crawled.
+      # Filesystem root and nonexistent roots must never be crawled.
       self.assertEqual(iter_workspace_sp_paths([Path(root.anchor)]), [])
+      self.assertEqual(iter_workspace_sp_paths([root / "does_not_exist"]), [])
+      # Symlinked files/dirs are skipped safely.
+      link_path = root / "src" / "link.sp"
+      link_path.symlink_to(root / "src" / "a.sp")
+      self.assertEqual([p.name for p in iter_workspace_sp_paths([root])], ["a.sp", "b.sp"])
 
 
 if __name__ == "__main__":

@@ -226,7 +226,9 @@ pipenv run check-samples
 
 Run the following to execute all Python unit tests in parallel with statement +
 branch coverage across `sapphire/`, `tools/`, and `testing/` (enforcing the
-`>=94%` CI coverage floor and generating an HTML report in `htmlcov/`):
+`>=94%` CI coverage floor and generating an HTML report in `htmlcov/`). Using
+Python 3.14 activates `coverage`'s PEP 669 `sysmon` core with full branch
+support, matching CI and cutting instrumentation overhead dramatically:
 
 ```bash
 pipenv run coverage
@@ -234,6 +236,8 @@ pipenv run coverage
 pipenv run coverage-ci
 # Verify >=95% line coverage on added/modified Python lines vs origin/main:
 pipenv run coverage-diff
+# Fast targeted per-phase check (runs only test modules matching the diff):
+pipenv run coverage-diff-fast
 ```
 
 To measure Lua 5.1 line coverage across `sapphire/lib/std/*.lua` while running

@@ -72,26 +72,17 @@ def parse_source(
   quiet: bool = True,
 ) -> Any:
   """Parses a Sapphire source string into an AST ProgramNode."""
-  from antlr4 import CommonTokenStream, InputStream
-
   from sapphire.common.errors import SapphireSyntaxError
   from sapphire.parser.ast_builder import ASTBuilder
   from sapphire.parser.error_listener import CustomErrorListener
-  from sapphire.parser.gen.SapphireLexer import SapphireLexer
-  from sapphire.parser.gen.SapphireParser import SapphireParser
+  from sapphire.parser.parse_utils import parse_source as _parse_sll_ll
 
-  input_stream = InputStream(source)
   error_listener = CustomErrorListener(
     file_path=file_path, source_content=source, quiet=quiet
   )
-  lexer = SapphireLexer(input_stream)
-  lexer.removeErrorListeners()
-  lexer.addErrorListener(error_listener)
-  stream = CommonTokenStream(lexer)
-  parser = SapphireParser(stream)
-  parser.removeErrorListeners()
-  parser.addErrorListener(error_listener)
-  tree = parser.program()
+  # Use the compiler's two-stage SLL -> LL parser so valid test snippets skip
+  # expensive full-LL ATN simulation while preserving exact LL diagnostics.
+  tree = _parse_sll_ll(source, error_listener=error_listener).tree
   if error_listener.errors > 0:
     err_text = (
       "\n".join(error_listener.error_messages)

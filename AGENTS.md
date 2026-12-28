@@ -48,10 +48,12 @@ pipenv run test
 # Lint, typecheck & coverage (Python statement+branch gate and Lua stdlib report)
 pipenv run lint
 pipenv run typecheck
-pipenv run coverage      # parallel unit tests + >=94% coverage + HTML report
-pipenv run coverage-ci   # same without HTML generation (used by CI)
-pipenv run coverage-diff # >=95% line coverage on changed Python lines vs main
+pipenv run coverage           # parallel unit tests + >=94% coverage + HTML report
+pipenv run coverage-ci        # same without HTML generation (used by CI)
+pipenv run coverage-diff      # >=95% line coverage on changed Python lines vs main
+pipenv run coverage-diff-fast # targeted parallel coverage + >=95% diff gate
 pipenv run coverage-lua
+pipenv run coverage-rust-diff # >=90% line coverage on changed Rust lines vs main
 # Note: invoke raw coverage CLI via `pipenv run python -m coverage ...`
 # (`pipenv run coverage` executes the Pipfile script above).
 
@@ -104,10 +106,11 @@ pipenv run sapphire samples/overview.sp -t lua
   Markdown compiles cleanly.
 * **Phased planning**: For cross-cutting compiler or specification initiatives
   spanning multiple subsystems, structure plans into small, independently
-  testable phases and pause after each phase for review unless asked to run
-  continuously. Prefer sequential single-agent execution (1 branch/PR per
-  phase, 1 commit per fix) for coupled compiler, semantics, and codegen phases;
-  only parallelize truly disjoint surfaces (e.g., `web/` vs. `sapphire/lsp/`).
+  testable phases (targeting 1–2 related proposals per PR when independent) and
+  pause after each phase for review unless asked to run continuously. Prefer
+  sequential single-agent execution (1 branch/PR per phase, 1 commit per fix)
+  for coupled compiler, semantics, and codegen phases; only parallelize truly
+  disjoint surfaces (e.g., `web/` vs. `sapphire/lsp/`).
 * **When to update `testing/`**:
   * Add or extend native `testing/e2e/*_test.sp` fixtures (registered in
     `testing/e2e/_expectations.py`) whenever adding or modifying any Sapphire
@@ -161,13 +164,12 @@ pipenv run sapphire samples/overview.sp -t lua
   * [ ] `pipenv run lint` (`sapphire/`, `tools/`, `testing/`) and
     `pipenv run typecheck` pass with zero errors (or run `pipenv run check-all`
     for Python + Rust + Web + VS Code together).
-  * [ ] `pipenv run test-fast` (including `tools/code_quality_test.py`) or
-    `pipenv run coverage-ci` passes with zero failures, zero errors, and no
-    unexpected skipped tests. When `coverage-ci` risks timing out on targeted
-    `tools/`-only changes, pair `pipenv run test-fast` with targeted
-    `pipenv run python -m coverage run --source=tools -m unittest ...` +
-    `tools/diff_coverage.py --base <base> --fail-under=95` (after committing,
-    then remove `.coverage`).
+  * [ ] `pipenv run coverage-diff-fast` passes per phase (and
+    `pipenv run coverage-rust` + `pipenv run coverage-rust-diff` whenever
+    `compiler/` changes), and `pipenv run coverage-ci` +
+    `pipenv run coverage-diff` pass before opening a PR with zero failures,
+    zero errors, and no unexpected skipped tests. Remove `.coverage` after
+    checking.
   * [ ] New or modified functions stay small, single-purpose, Python 3.12
     idiomatic, and include "why, not what" inline comments on nontrivial logic.
   * [ ] Affected e2e/integration tests pass across all relevant backends.

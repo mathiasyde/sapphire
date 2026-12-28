@@ -124,10 +124,10 @@ class SemanticParityTest(unittest.TestCase):
 
   def _execute_both(self, source: str, fn_name: str):
     """Executes fn_name in both Python and Lua backends and returns (py_result, lua_result)."""
+    from sapphire.parser.parse_utils import parse_source as parse_sll_ll
+
     # 1. Python execution
-    ast_py = ASTBuilder().visit(
-        SapphireParser(CommonTokenStream(SapphireLexer(InputStream(source)))).program()
-    )
+    ast_py = ASTBuilder().visit(parse_sll_ll(source).tree)
     TypeChecker().check(ast_py)
     py_code = PythonTranspiler(test_mode=True).transpile(ast_py)
     lib_path = str(pathlib.Path(__file__).parent.parent / "lib")
@@ -151,9 +151,7 @@ class SemanticParityTest(unittest.TestCase):
     if not lua_bin:
       self.skipTest("Lua interpreter not found in PATH.")
 
-    ast_lua = ASTBuilder().visit(
-        SapphireParser(CommonTokenStream(SapphireLexer(InputStream(source)))).program()
-    )
+    ast_lua = ASTBuilder().visit(parse_sll_ll(source).tree)
     TypeChecker().check(ast_lua)
     lua_code = LuaTranspiler(test_mode=True).transpile(ast_lua)
     lib_path = str(pathlib.Path(__file__).parent.parent / "lib")

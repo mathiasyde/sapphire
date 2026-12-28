@@ -438,10 +438,18 @@ preserve LuaJIT 2.1 trace compilation and minimize Love2D GC pressure:
   covering reference reads, mutations, and local value reads) hoist to
   module-level constants in both Lua and Python, and array sorting dispatches
   directly without allocating a per-call comparator wrapper closure.
-- **Shared lowering analysis**: Both the Lua and Python backends inherit the
-  shared `BaseTranspilerLoweringMixin` (`base_transpiler_lowering.py`) so
-  unboxed `var` container parameters, field-wise struct copy strategies, and
-  capture-free lambda hoisting never drift across backends.
+- **Shared lowering analysis and lifting plans**: Both the Lua and Python
+  backends inherit `BaseTranspilerLoweringMixin`
+  (`base_transpiler_lowering.py`) so unboxed `var` container parameters,
+  field-wise struct copy strategies, capture-free lambda hoisting, and
+  statement-lifting descriptors (`OptionalExtractPlan` for `opt.extract()` and
+  `MapGetOrInsertPlan` for `map.get_or_insert(k, default)`) stay aligned across
+  backends while preserving straight-line zero-`FNEW` Lua emission. In the
+  Python backend, all capture-bearing lambdas (explicit `[move]`/`[copy]`,
+  loop-variable snapshots, and retained `SharedRef` captures) route through
+  `_emit_lifted_lambda` rather than a duplicate inline double-IIFE path,
+  keeping inline `lambda` and module-scope hoisting strictly for capture-free
+  expression lambdas.
 - **Unboxed container `var` parameters**: For statically resolved non-trait
   functions and methods, non-optional container `var` parameters (structs,
   arrays, maps) that are never directly reassigned, moved, or captured pass

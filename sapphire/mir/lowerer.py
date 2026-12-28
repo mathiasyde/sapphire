@@ -60,10 +60,12 @@ from sapphire.semantics.types import WeakRefType as SemaWeakRefType
 from .lowerer_arenas import _MirArenasLoweringMixin
 from .lowerer_calls import _MirCallsLoweringMixin
 from .lowerer_closures import _MirClosuresLoweringMixin
+from .lowerer_collection_iter import _MirCollectionIterLoweringMixin
 from .lowerer_collections import _MirCollectionsLoweringMixin
 from .lowerer_coroutines import _MirCoroutinesLoweringMixin
 from .lowerer_expr import _MirExprLoweringMixin
 from .lowerer_hofs import _MirHofsLoweringMixin
+from .lowerer_lvalues import _MirLvalueBorrowLoweringMixin
 from .lowerer_maps import _MirMapsLoweringMixin
 from .lowerer_match import _MirMatchLoweringMixin
 from .lowerer_optionals import _MirOptionalsLoweringMixin
@@ -86,6 +88,7 @@ from .lowerer_stmt import _MirStmtLoweringMixin
 from .lowerer_strings import _MirStringsLoweringMixin
 from .lowerer_structs import _is_stdlib_file, _MirStructsLoweringMixin, _qualify
 from .lowerer_traits import _MirTraitsLoweringMixin
+from .lowerer_unwraps import _MirUnwrapLoweringMixin
 from .schema import (
   AggregateRvalue,
   ArenaType,
@@ -148,6 +151,7 @@ from .schema import (
 class _MirLowerer(
   _MirStructsLoweringMixin,
   _MirCallsLoweringMixin,
+  _MirLvalueBorrowLoweringMixin,
   _MirTraitsLoweringMixin,
   _MirHofsLoweringMixin,
   _MirCoroutinesLoweringMixin,
@@ -156,9 +160,11 @@ class _MirLowerer(
   _MirArenasLoweringMixin,
   _MirCollectionsLoweringMixin,
   _MirMapsLoweringMixin,
+  _MirCollectionIterLoweringMixin,
   _MirStdlibLoweringMixin,
   _MirStringsLoweringMixin,
   _MirOptionalsLoweringMixin,
+  _MirUnwrapLoweringMixin,
   _MirMatchLoweringMixin,
   _MirStmtLoweringMixin,
   _MirExprLoweringMixin,

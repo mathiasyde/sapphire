@@ -52,13 +52,9 @@ class TestLuaTranspiler(unittest.TestCase):
 
   def _transpile(self, code: str) -> str:
     """Helper to parse Sapphire code string and return transpiled Lua code."""
-    input_stream = InputStream(code)
-    lexer = SapphireLexer(input_stream)
-    lexer.removeErrorListeners()
-    stream = CommonTokenStream(lexer)
-    parser = SapphireParser(stream)
-    parser.removeErrorListeners()
-    tree = parser.program()
+    from sapphire.parser.parse_utils import parse_source as parse_sll_ll
+
+    tree = parse_sll_ll(code).tree
 
     builder = ASTBuilder()
     ast = builder.visit(tree)
@@ -3983,17 +3979,17 @@ class TestLuaPreReleaseBugFixes(unittest.TestCase):
   """Runtime regression tests for Phase 4 Wave 4A Lua codegen & runtime fixes."""
 
   def _transpile_checked(self, code: str) -> str:
-    lexer = SapphireLexer(InputStream(code))
-    stream = CommonTokenStream(lexer)
-    parser = SapphireParser(stream)
-    tree = parser.program()
-    ast = ASTBuilder().visit(tree)
+    from sapphire.parser.parse_utils import parse_source as parse_sll_ll
+
+    ast = ASTBuilder().visit(parse_sll_ll(code).tree)
     checker = TypeChecker()
     checker.check(ast)
     self.assertFalse(checker.errors, f"Semantic errors: {checker.errors}")
     return LuaTranspiler(semantic_context=checker.context).transpile(ast)
 
   def _run_sp(self, code: str) -> str:
+    from sapphire.parser.parse_utils import parse_source as parse_sll_ll
+
     lua_bin = (
       shutil.which("lua")
       or shutil.which("luajit")
@@ -4002,11 +3998,7 @@ class TestLuaPreReleaseBugFixes(unittest.TestCase):
     )
     if not lua_bin:
       self.skipTest("Lua interpreter not found on PATH")
-    lexer = SapphireLexer(InputStream(code))
-    stream = CommonTokenStream(lexer)
-    parser = SapphireParser(stream)
-    tree = parser.program()
-    ast = ASTBuilder().visit(tree)
+    ast = ASTBuilder().visit(parse_sll_ll(code).tree)
     checker = TypeChecker()
     checker.check(ast)
     self.assertFalse(checker.errors, f"Semantic errors: {checker.errors}")
@@ -5152,6 +5144,62 @@ func main() {
     }
     """
     self.assertEqual(self._run_sp(code), "4,5,5,8|3,2")
+
+  def test_lua_impl_emitter_fallback_base_init_and_export_alias(self):
+    """Covers AST-only base init fallback, method @export alias, and _MOD shadowing."""
+    fallback_code = """
+    struct Base {
+      var a: int = 0;
+      var b: int? = 5;
+      var c: int = 0;
+      var d: int = 0;
+    }
+    impl Base {
+      func __init__(var a: int, b: int? = 5, c: int = 9, d: int = 1) {
+        a = a + 1;
+        self.a = a;
+        self.b = b;
+        self.c = c;
+        self.d = d;
+      }
+      @export("run_alias")
+      func compute(x: int): int {
+        return x + 1;
+      }
+    }
+    struct Child: Base {}
+    impl Child {
+      func __init__(var v: int): Base(c = 7, a = v) {}
+    }
+    """
+    # `_transpile` skips semantic analysis so `: Base(...)` exercises the
+    # AST-only fallback path (`bi_res is None`) with var, named, optional
+    # default (`_SP_UNSET`), and omitted (`nil`) slots.
+    from sapphire.parser.parse_utils import parse_source as parse_sll_ll
+
+    ast_fallback = ASTBuilder().visit(parse_sll_ll(fallback_code).tree)
+    lua_fallback = LuaTranspiler().transpile(ast_fallback)
+    self.assertIn("Base._init_sapphire(self, ", lua_fallback)
+    self.assertIn("_SP_RT._SP_UNSET", lua_fallback)
+    self.assertIn(", nil)", lua_fallback)
+    self.assertIn("Base.run_alias = Base.compute", lua_fallback)
+
+    filler = "\n".join(f"func mf{i}(): int {{ return {i}; }}" for i in range(160))
+    ns_code = f"""
+    {filler}
+    let val: int = 100;
+    struct Box {{}}
+    impl Box {{
+      func echo(val: int): int {{
+        return val + 1;
+      }}
+    }}
+    func main() {{
+      let b = Box {{}};
+      print(f"{{b.echo(5)}}");
+    }}
+    """
+    self.assertEqual(self._run_sp(ns_code), "6")
 
 
 if __name__ == "__main__":

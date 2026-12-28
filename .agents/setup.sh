@@ -15,6 +15,7 @@ add_bashrc_line() {
 
 add_bashrc_line 'export LANG=C.UTF-8'
 add_bashrc_line 'export PATH="$HOME/.local/bin:$PATH"'
+add_bashrc_line 'export PIPENV_PYTHON="3.14"'
 add_bashrc_line 'export SAPPHIRE_BIN="$HOME/.local/bin/sapphire"'
 add_bashrc_line 'export LUA_PATH="./?.lua;./?/init.lua;$HOME/.local/share/lua/5.1/?.lua;$HOME/.local/share/lua/5.1/?/init.lua;;"'
 add_bashrc_line 'export LUA_CPATH="./?.so;$HOME/.local/lib/lua/5.1/?.so;;"'
@@ -25,6 +26,7 @@ echo "export SAPPHIRE_HOME=\"$REPO_ROOT\"" >> "$HOME/.bashrc"
 
 export LANG=C.UTF-8
 export PATH="$HOME/.local/bin:$PATH"
+export PIPENV_PYTHON="3.14"
 export SAPPHIRE_HOME="$REPO_ROOT"
 export SAPPHIRE_BIN="$HOME/.local/bin/sapphire"
 export LUA_PATH="./?.lua;./?/init.lua;$HOME/.local/share/lua/5.1/?.lua;$HOME/.local/share/lua/5.1/?/init.lua;;"
@@ -39,13 +41,15 @@ if [ ! -x "$HOME/.local/bin/pipenv" ]; then
   uv tool install pipenv
 fi
 
-# 2. ANTLR 4.13.2 CLI wrapper
+# 2. ANTLR 4.13.2 CLI wrapper (checksum-verified, matching ci.yml)
 ANTLR_JAR="$HOME/.local/lib/antlr-4.13.2-complete.jar"
+ANTLR_SHA256="eae2dfa119a64327444672aff63e9ec35a20180dc5b8090b7a6ab85125df4d76"
 if [ ! -f "$ANTLR_JAR" ]; then
   curl -fsSL \
     "https://www.antlr.org/download/antlr-4.13.2-complete.jar" \
     -o "$ANTLR_JAR"
 fi
+echo "${ANTLR_SHA256}  ${ANTLR_JAR}" | sha256sum -c -
 cat > "$HOME/.local/bin/antlr" << 'EOF'
 #!/bin/sh
 exec java -jar "$HOME/.local/lib/antlr-4.13.2-complete.jar" "$@"
@@ -95,10 +99,10 @@ if [ ! -f "$HOME/.local/lib/lua/5.1/lua-utf8.so" ]; then
   luarocks install luautf8
 fi
 
-# 4. Sapphire virtualenv & editable CLI
+# 4. Sapphire virtualenv (Python 3.14 for PEP 669 sysmon branch coverage) & CLI
 (
   cd "$REPO_ROOT"
-  pipenv install --dev --deploy || pipenv install --dev --skip-lock
+  pipenv --python "$HOME/.local/bin/python3.14" install --dev --deploy
   pipenv run pip install --no-deps -e .
   ln -sfn "$(pipenv --venv)/bin/sapphire" "$HOME/.local/bin/sapphire"
 )
@@ -129,6 +133,39 @@ if [ ! -x "$HOME/.local/bin/jj" ] || \
   mkdir -p "$tmpdir/jj-extract"
   tar -xzf "$tmpdir/jj.tar.gz" -C "$tmpdir/jj-extract"
   install -m 0755 "$tmpdir/jj-extract/jj" "$HOME/.local/bin/jj"
+fi
+
+# 6. Rust coverage tooling (llvm-tools-preview + pinned cargo-llvm-cov)
+if command -v rustup >/dev/null 2>&1; then
+  rustup component add llvm-tools-preview >/dev/null 2>&1 || \
+    rustup component add llvm-tools-preview
+fi
+CARGO_LLVM_COV_VERSION="0.9.4"
+if [ ! -x "$HOME/.local/bin/cargo-llvm-cov" ] || \
+   ! "$HOME/.local/bin/cargo-llvm-cov" --version 2>/dev/null | \
+     grep -qF "cargo-llvm-cov ${CARGO_LLVM_COV_VERSION}"; then
+  tmpdir="${tmpdir:-$(mktemp -d)}"
+  case "$(uname -m)" in
+    x86_64|amd64)
+      COV_TARGET="x86_64-unknown-linux-gnu"
+      COV_SHA256="d01fe75620737e7319bedcee93cd3a44d312ed0c0702cff6d4ea3e1a1f98b482"
+      ;;
+    aarch64|arm64)
+      COV_TARGET="aarch64-unknown-linux-gnu"
+      COV_SHA256="ec696360f94e7fca7ab941f4ac234edb5e6172c3132eff7fd6458b240f8d22b9"
+      ;;
+    *)
+      echo "Unsupported architecture for cargo-llvm-cov: $(uname -m)" >&2
+      exit 1
+      ;;
+  esac
+  COV_URL="https://github.com/taiki-e/cargo-llvm-cov/releases/download/v${CARGO_LLVM_COV_VERSION}/cargo-llvm-cov-${COV_TARGET}.tar.gz"
+  curl -fsSL "$COV_URL" -o "$tmpdir/cargo-llvm-cov.tar.gz"
+  echo "${COV_SHA256}  $tmpdir/cargo-llvm-cov.tar.gz" | sha256sum -c -
+  mkdir -p "$tmpdir/cargo-llvm-cov-extract"
+  tar -xzf "$tmpdir/cargo-llvm-cov.tar.gz" -C "$tmpdir/cargo-llvm-cov-extract"
+  install -m 0755 "$tmpdir/cargo-llvm-cov-extract/cargo-llvm-cov" \
+    "$HOME/.local/bin/cargo-llvm-cov"
 fi
 
 # Seed jj author identity from Git config when unset so commits can be pushed.

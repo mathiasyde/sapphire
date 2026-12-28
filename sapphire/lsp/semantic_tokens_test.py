@@ -538,6 +538,8 @@ class TestSemanticTokens(unittest.TestCase):
     """Ensures every .sp sample parses and checks cleanly with zero LSP errors."""
     import pathlib
 
+    from sapphire.parser.parse_utils import parse_source as parse_sll_ll
+
     samples_dir = pathlib.Path(__file__).resolve().parents[2] / "samples"
     sample_files = sorted(samples_dir.glob("**/*.sp"))
     self.assertTrue(sample_files)
@@ -545,11 +547,9 @@ class TestSemanticTokens(unittest.TestCase):
     for sample_path in sample_files:
       with self.subTest(sample=sample_path.name):
         code = sample_path.read_text(encoding="utf-8")
-        input_stream = InputStream(code)
-        lexer = SapphireLexer(input_stream)
-        stream = CommonTokenStream(lexer)
-        parser = SapphireParser(stream)
-        tree = parser.program()
+        # Match production LSP parsing (two-stage SLL -> LL) to avoid paying
+        # full-LL ATN overhead across all 75 sample files.
+        tree = parse_sll_ll(code).tree
         ast = ASTBuilder().visit(tree)
 
         checker = SemanticTokensTypeChecker(

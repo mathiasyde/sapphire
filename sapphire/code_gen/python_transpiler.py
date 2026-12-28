@@ -16,6 +16,7 @@ from sapphire.code_gen.base_transpiler import (
 )
 from sapphire.code_gen.python_decl_emitter import PythonDeclMixin
 from sapphire.code_gen.python_expr_emitter import PythonExprMixin
+from sapphire.code_gen.python_impl_emitter import PythonImplMixin
 from sapphire.code_gen.python_runtime import (
   PYTHON_RESERVED_WORDS,
   PYTHON_RUNTIME_MODULE_IMPORT,
@@ -79,8 +80,6 @@ _PYTHON_RESERVED_INTERNAL_STEMS = frozenset(
 )
 
 
-
-
 @TranspilerRegistry.register(
   aliases=["python", "py"], display_name="Python", default_extension=".py"
 )
@@ -88,6 +87,7 @@ class PythonTranspiler(
   PythonStmtMixin,  # pyright: ignore[reportGeneralTypeIssues]
   PythonExprMixin,  # pyright: ignore[reportGeneralTypeIssues]
   PythonDeclMixin,  # pyright: ignore[reportGeneralTypeIssues]
+  PythonImplMixin,  # pyright: ignore[reportGeneralTypeIssues]
   BaseTranspiler,
 ):
   """AST visitor to transpile Sapphire code to Python."""

@@ -289,47 +289,48 @@ class LuaStmtLiftingMixin(LuaMatchLiftingMixin):
 
   def _emit_lifted_optional_extract(self, node: CallNode) -> None:
     """Lifts `opt.extract()` into a read + nil writeback without RAII drop."""
-    assert isinstance(node.callee, MemberAccessNode)
-    recv = node.callee.receiver
+    from sapphire.code_gen.base_transpiler_lowering import OptionalExtractKind
+
+    plan = self._plan_optional_extract(node)
+    if plan is None:
+      return
     res_var = self._next_temp_name("_ext")
-    if isinstance(recv, IdentifierNode):
-      target = self._identifier_map.get(recv.name, self._mangle_name(recv.name))
+    if plan.kind is OptionalExtractKind.IDENT:
+      assert isinstance(plan.receiver, IdentifierNode)
+      target = self._identifier_map.get(
+        plan.receiver.name, self._mangle_name(plan.receiver.name)
+      )
       self.newline()
       self.emit(f"local {res_var} = {target}")
       self.newline()
       self.emit(f"{target} = nil")
-    elif isinstance(recv, MemberAccessNode):
-      self._lift_match_expressions(recv.receiver)
+    elif plan.kind is OptionalExtractKind.MEMBER:
+      assert plan.member_name is not None
+      self._lift_match_expressions(plan.receiver)
       obj_tmp = self._next_temp_name("_ext_obj")
-      m_res = self.get_member_resolution(recv)
-      member_name = (
-        m_res.target_name
-        if m_res is not None and m_res.target_name
-        else self._mangle_name(recv.member)
-      )
       self.newline()
       self.emit(f"local {obj_tmp} = ")
-      self.visit(recv.receiver)
+      self.visit(plan.receiver)
       self.newline()
-      self.emit(f"local {res_var} = {obj_tmp}.{member_name}")
+      self.emit(f"local {res_var} = {obj_tmp}.{plan.member_name}")
       self.newline()
-      self.emit(f"{obj_tmp}.{member_name} = nil")
-    elif isinstance(recv, IndexExprNode):
-      self._lift_sequence_ltr([recv.array, recv.index])
+      self.emit(f"{obj_tmp}.{plan.member_name} = nil")
+    else:
+      assert plan.container_expr is not None and plan.index_expr is not None
+      self._lift_sequence_ltr([plan.container_expr, plan.index_expr])
       c_tmp = self._next_temp_name("_ext_c")
       i_tmp = self._next_temp_name("_ext_i")
-      is_map = self._is_map_expr(recv.array)
       helper = (
         "_SP_RT._sapphire_map_extract"
-        if is_map
+        if plan.kind is OptionalExtractKind.MAP_INDEX
         else "_SP_RT._sapphire_array_extract"
       )
       self.newline()
       self.emit(f"local {c_tmp} = ")
-      self.visit(recv.array)
+      self.visit(plan.container_expr)
       self.newline()
       self.emit(f"local {i_tmp} = ")
-      self.visit(recv.index)
+      self.visit(plan.index_expr)
       self.newline()
       self.emit(f"local {res_var} = {helper}({c_tmp}, {i_tmp})")
     self._lifted_short_circuits[id(node)] = res_var
@@ -342,22 +343,21 @@ class LuaStmtLiftingMixin(LuaMatchLiftingMixin):
     `_SP_NONE` sentinels for `T?`/`T??` values, and tracks conditional RAII
     moves via `_branch_depth` so locals are dropped on cache hits.
     """
-    parts = self._resolve_map_get_or_insert_parts(node)
-    if parts is None:
+    plan = self._plan_map_get_or_insert(node)
+    if plan is None:
       return
-    recv, key_expr, default_expr, val_t = parts
-    self._lift_sequence_ltr([recv, key_expr])
+    self._lift_sequence_ltr([plan.receiver, plan.key_expr])
     m_tmp = self._next_temp_name("_goi_m")
     k_tmp = self._next_temp_name("_goi_k")
     raw_tmp = self._next_temp_name("_goi_raw")
     v_tmp = self._next_temp_name("_goi_v")
     self.newline()
     self.emit(f"local {m_tmp} = _SP_RT._unwrap_write(")
-    self.visit(recv)
+    self.visit(plan.receiver)
     self.emit(")")
     self.newline()
     self.emit(f"local {k_tmp} = ")
-    self.visit(key_expr)
+    self.visit(plan.key_expr)
     self.newline()
     self.emit(f"local {raw_tmp} = {m_tmp}[{k_tmp}]")
     self.newline()
@@ -373,11 +373,11 @@ class LuaStmtLiftingMixin(LuaMatchLiftingMixin):
     self.indent()
     self._branch_depth += 1
     try:
-      self._lift_match_expressions(default_expr)
+      self._lift_match_expressions(plan.default_expr)
       self.newline()
       self.emit(f"{v_tmp} = _SP_RT._unwrap_cow(")
       self._emit_nested_opt_wrapped_lua(
-        default_expr, val_t, copy_fixed_array=True
+        plan.default_expr, plan.value_type, copy_fixed_array=True
       )
       self.emit(")")
       self.newline()

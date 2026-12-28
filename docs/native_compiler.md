@@ -197,6 +197,8 @@ and spot-check equivalence with Alive2 (`alive-tv`) where applicable:
   Python/Lua transpilers, source maps, and LSP.
 * [MIR design specification](mir_design.md) — Normative MIR data model, pass
   pipeline, native runtime ABI, and ADRs 1–5.
+* [Rust frontend and emitter design](rust_frontend_design.md) — Stage 2 Rust
+  frontend, optional Stage 3 Lua/Python emitters, and ADRs 6–10.
 * [Native workspace README](../compiler/README.md) — Crate map, LLVM 18 IR
   primer, and worked Sapphire-to-`.ll` walkthrough.
 * [Core design ideas](design.md) — Sapphire's language pillars, prior-art

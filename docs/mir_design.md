@@ -948,6 +948,9 @@ Rust), we evaluated four wire formats:
 
 ## Related documentation
 
+* [Rust frontend and emitter design](rust_frontend_design.md) — Stage 2 Rust
+  frontend, optional Stage 3 Lua/Python emitters, differential oracle, and
+  ADRs 6–10.
 * [Native compiler and verification](native_compiler.md) — Staged Python-oracle
   architecture, five-layer LLVM verification strategy, and known limits.
 * [Compiler architecture](compiler.md) — Current compiler pipeline (ANTLR4,

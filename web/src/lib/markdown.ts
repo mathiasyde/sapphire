@@ -27,6 +27,7 @@ export const DOC_LINK_MAP: Record<string, string> = {
   'compiler.md': '/docs/compiler/',
   'native_compiler.md': '/docs/native-compiler/',
   'mir_design.md': '/docs/mir-design/',
+  'rust_frontend_design.md': '/docs/rust-frontend-design/',
   'roadmap.md': '/docs/roadmap/',
   'proposals.md': '/docs/proposals/',
   'development.md': '/docs/development/',

@@ -178,11 +178,14 @@ When modifying `grammar/Sapphire.g4`:
   `docs/proposals.md` (for deferred/rejected features), and
   `.agents/skills/sapphire-lang/SKILL.md` when syntax, semantics, or built-ins
   change.
-* Run full verification:
+* During multi-phase work, run fast targeted diff-coverage per phase
+  (`pipenv run coverage-diff-fast` for Python; `pipenv run coverage-rust` +
+  `pipenv run coverage-rust-diff` whenever `compiler/` changes), then run full
+  verification once before opening a PR:
 
   ```bash
   pipenv run lint && pipenv run typecheck
-  pipenv run coverage-ci
+  pipenv run coverage-ci && pipenv run coverage-diff
   pipenv run sapphire test -j 0
   pipenv run coverage-lua
   ```

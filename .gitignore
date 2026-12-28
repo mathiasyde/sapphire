@@ -6,6 +6,7 @@ tools/vscode-extension/sapphire-*.vsix
 .DS_Store
 .antlr/
 .coverage
+.venv
 
 # Ignore machine-specific VS Code files, keeping shared extension recommendations.
 .vscode/*

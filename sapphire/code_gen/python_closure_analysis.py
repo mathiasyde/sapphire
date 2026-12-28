@@ -462,6 +462,28 @@ class PythonClosureAnalysisMixin(_PythonTranspilerBase):
     )
     return bound_caps, cap_arg_str, set(explicit_arg_map.keys())
 
+  def _lambda_needs_py_lifting(self, node: LambdaNode) -> bool:
+    """Returns True when *node* should lower via `_emit_lifted_lambda`.
+
+    Routing all block-bodied, liftable-bodied, and capture-bearing lambdas
+    (explicit `[move]`/`[copy]` captures, loop-variable snapshots, and
+    implicitly retained `SharedRef` captures) through `_emit_lifted_lambda`
+    eliminates the duplicate double-IIFE capture path in `visit_LambdaNode`
+    while keeping module-scope hoisting and inline `lambda` for capture-free
+    expression lambdas.
+    """
+    if (
+      isinstance(node.body, BlockNode)
+      or bool(node.captures)
+      or self._contains_liftable_expr(node.body, include_moves=False)
+    ):
+      return True
+    param_raw_names = {p.name for p in node.parameters}
+    return bool(
+      self._find_captured_loop_vars(node.body, param_raw_names)
+      or self._find_captured_shared_refs(node)
+    )
+
   def _emit_lifted_lambda(self, node: LambdaNode) -> str:
     params = [self._mangle_name(p.name) for p in node.parameters]
     explicit_cap_raws = {c.name for c in node.captures}

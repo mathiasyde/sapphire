@@ -64,9 +64,7 @@ class PythonStmtLiftingMixin(PythonClosureAnalysisMixin):
     if isinstance(node, CloneNode) and node.initializer_block:
       return True
     if isinstance(node, LambdaNode):
-      if isinstance(node.body, BlockNode):
-        return True
-      return self._contains_liftable_expr(node.body, include_moves=False)
+      return self._lambda_needs_py_lifting(node)
     if isinstance(node, FuncDeclNode):
       return False
     if isinstance(node, list):
@@ -168,60 +166,48 @@ class PythonStmtLiftingMixin(PythonClosureAnalysisMixin):
 
   def _emit_lifted_optional_extract(self, node: CallNode) -> None:
     """Lifts `opt.extract()` into a read + None writeback without RAII drop."""
-    from sapphire.semantics.types import (
-      ArrayType,
-      OptionalType,
-      RefType,
-      SharedRefType,
-    )
+    from sapphire.code_gen.base_transpiler_lowering import OptionalExtractKind
 
-    assert isinstance(node.callee, MemberAccessNode)
-    recv = node.callee.receiver
+    plan = self._plan_optional_extract(node)
+    if plan is None:
+      return
     res_var = self._next_temp_name("_ext")
-    if isinstance(recv, IdentifierNode):
-      target = self._identifier_map.get(recv.name, self._mangle_name(recv.name))
+    if plan.kind is OptionalExtractKind.IDENT:
+      assert isinstance(plan.receiver, IdentifierNode)
+      target = self._identifier_map.get(
+        plan.receiver.name, self._mangle_name(plan.receiver.name)
+      )
       self.newline()
       self.emit(f"{res_var} = {target}")
       self.newline()
       self.emit(f"{target} = None")
-    elif isinstance(recv, MemberAccessNode):
-      self._lift_match_expressions(recv.receiver)
+    elif plan.kind is OptionalExtractKind.MEMBER:
+      assert plan.member_name is not None
+      self._lift_match_expressions(plan.receiver)
       obj_tmp = self._next_temp_name("_ext_obj")
-      m_res = self.get_member_resolution(recv)
-      member_name = (
-        m_res.target_name
-        if m_res is not None and m_res.target_name
-        else self._mangle_name(recv.member)
-      )
       self.newline()
       self.emit(f"{obj_tmp} = ")
-      self.visit(recv.receiver)
+      self.visit(plan.receiver)
       self.newline()
-      self.emit(f"{res_var} = {obj_tmp}.{member_name}")
+      self.emit(f"{res_var} = {obj_tmp}.{plan.member_name}")
       self.newline()
-      self.emit(f"{obj_tmp}.{member_name} = None")
-    elif isinstance(recv, IndexExprNode):
-      self._lift_ordered_exprs([recv.array, recv.index])
+      self.emit(f"{obj_tmp}.{plan.member_name} = None")
+    else:
+      assert plan.container_expr is not None and plan.index_expr is not None
+      self._lift_ordered_exprs([plan.container_expr, plan.index_expr])
       c_tmp = self._next_temp_name("_ext_c")
       i_tmp = self._next_temp_name("_ext_i")
       self.newline()
       self.emit(f"{c_tmp} = ")
-      self.visit(recv.array)
-      arr_t = self.get_inferred_type(recv.array)
-      while isinstance(arr_t, (OptionalType, RefType, SharedRefType)):
-        arr_t = (
-          arr_t.base_type
-          if isinstance(arr_t, OptionalType)
-          else arr_t.inner_type
-        )
+      self.visit(plan.container_expr)
       self.newline()
       self.emit(f"{i_tmp} = ")
-      if isinstance(arr_t, ArrayType):
+      if plan.kind is OptionalExtractKind.ARRAY_INDEX:
         self.emit("_sapphire_array_idx(")
-        self.visit(recv.index)
+        self.visit(plan.index_expr)
         self.emit(")")
       else:
-        self.visit(recv.index)
+        self.visit(plan.index_expr)
       self.newline()
       self.emit(f"{res_var} = {c_tmp}[{i_tmp}]")
       self.newline()
@@ -234,21 +220,20 @@ class PythonStmtLiftingMixin(PythonClosureAnalysisMixin):
     Evaluates `default` only on a cache miss without closure thunks, and tracks
     conditional moves via `_branch_depth` so RAII locals are dropped on hits.
     """
-    parts = self._resolve_map_get_or_insert_parts(node)
-    if parts is None:
+    plan = self._plan_map_get_or_insert(node)
+    if plan is None:
       return
-    recv, key_expr, default_expr, val_t = parts
-    self._lift_ordered_exprs([recv, key_expr])
+    self._lift_ordered_exprs([plan.receiver, plan.key_expr])
     m_tmp = self._next_temp_name("_goi_m")
     k_tmp = self._next_temp_name("_goi_k")
     v_tmp = self._next_temp_name("_goi_v")
     self.newline()
     self.emit(f"{m_tmp} = _sapphire_unwrap_write(")
-    self.visit(recv)
+    self.visit(plan.receiver)
     self.emit(")")
     self.newline()
     self.emit(f"{k_tmp} = ")
-    self.visit(key_expr)
+    self.visit(plan.key_expr)
     self.newline()
     self.emit(f"if {k_tmp} in {m_tmp}:")
     self.indent()
@@ -260,11 +245,11 @@ class PythonStmtLiftingMixin(PythonClosureAnalysisMixin):
     self.indent()
     self._branch_depth += 1
     try:
-      self._lift_match_expressions(default_expr)
+      self._lift_match_expressions(plan.default_expr)
       self.newline()
       self.emit(f"{v_tmp} = _sapphire_unwrap_cow(")
       self._emit_nested_opt_wrapped_py(
-        default_expr, val_t, copy_fixed_array=True
+        plan.default_expr, plan.value_type, copy_fixed_array=True
       )
       self.emit(")")
       self.newline()
@@ -699,9 +684,9 @@ class PythonStmtLiftingMixin(PythonClosureAnalysisMixin):
 
     if isinstance(node, LambdaNode):
       if (
-        isinstance(node.body, BlockNode)
-        or self._contains_liftable_expr(node.body)
-      ) and id(node) not in self._lifted_lambdas:
+        self._lambda_needs_py_lifting(node)
+        and id(node) not in self._lifted_lambdas
+      ):
         self._lifted_lambdas[id(node)] = self._emit_lifted_lambda(node)
       return
 

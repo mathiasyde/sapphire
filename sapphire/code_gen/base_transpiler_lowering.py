@@ -18,17 +18,26 @@ aligned across backends:
 3. **Non-capturing lambda hoisting eligibility**: Determines when a `LambdaNode`
    inside a function or method body can be hoisted to module scope based on
    `ClosureCaptures.has_local_captures`.
+4. **Shared statement-lifting plans**: Produces backend-agnostic
+   `OptionalExtractPlan` and `MapGetOrInsertPlan` descriptors for
+   `opt.extract()` and `map.get_or_insert(k, default)` so Python and Lua
+   emitters share receiver classification and argument resolution while
+   retaining target-specific straight-line emission.
 """
 
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from sapphire.parser.ast import (
   ASTNode,
+  CallNode,
   FuncDeclNode,
   IdentifierNode,
   ImplMemberNode,
+  IndexExprNode,
   LambdaNode,
+  MemberAccessNode,
   ProgramNode,
   StructDeclNode,
 )
@@ -42,6 +51,36 @@ class FieldCopyStrategy(StrEnum):
   FLAT_ARRAY = "flat_array"
   FLAT_MAP = "flat_map"
   DEEP_COPY = "deep_copy"
+
+
+class OptionalExtractKind(StrEnum):
+  """Receiver target shape for a lifted `opt.extract()` call."""
+
+  IDENT = "ident"
+  MEMBER = "member"
+  ARRAY_INDEX = "array_index"
+  MAP_INDEX = "map_index"
+
+
+@dataclass(frozen=True, slots=True)
+class OptionalExtractPlan:
+  """Backend-agnostic lowering plan for a lifted `opt.extract()` call."""
+
+  kind: OptionalExtractKind
+  receiver: ASTNode
+  member_name: str | None = None
+  container_expr: ASTNode | None = None
+  index_expr: ASTNode | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MapGetOrInsertPlan:
+  """Backend-agnostic lowering plan for a lifted `map.get_or_insert(...)`."""
+
+  receiver: ASTNode
+  key_expr: ASTNode
+  default_expr: ASTNode
+  value_type: Any
 
 
 class BaseTranspilerLoweringMixin:
@@ -623,3 +662,82 @@ class BaseTranspilerLoweringMixin:
       for name in sorted(caps.shared_ref_captures)
       if name not in param_names
     ]
+
+  # ==========================================
+  # Shared Statement-Lifting Plans
+  # ==========================================
+
+  def _plan_optional_extract(
+    self, node: CallNode
+  ) -> OptionalExtractPlan | None:
+    """Produces a backend-agnostic lowering plan for `opt.extract()`.
+
+    Centralizes receiver target classification (`IDENT`, `MEMBER`,
+    `ARRAY_INDEX`, `MAP_INDEX`), member target resolution, and smart-pointer
+    unwrapping so Python and Lua emitters stay aligned without sharing target
+    syntax or introducing closure thunks.
+    """
+    from sapphire.semantics.types import (
+      MapType,
+      OptionalType,
+      RefType,
+      SharedRefType,
+    )
+
+    if not isinstance(node.callee, MemberAccessNode):
+      return None
+    recv = node.callee.receiver
+    if isinstance(recv, IdentifierNode):
+      return OptionalExtractPlan(kind=OptionalExtractKind.IDENT, receiver=recv)
+    if isinstance(recv, MemberAccessNode):
+      m_res = self.get_member_resolution(recv)  # type: ignore[attr-defined]
+      member_name = (
+        m_res.target_name
+        if m_res is not None and m_res.target_name
+        else self._mangle_name(recv.member)
+      )
+      return OptionalExtractPlan(
+        kind=OptionalExtractKind.MEMBER,
+        receiver=recv.receiver,
+        member_name=member_name,
+      )
+    if isinstance(recv, IndexExprNode):
+      cont_t = self.get_inferred_type(recv.array)  # type: ignore[attr-defined]
+      while isinstance(cont_t, (OptionalType, RefType, SharedRefType)):
+        cont_t = (
+          cont_t.base_type
+          if isinstance(cont_t, OptionalType)
+          else cont_t.inner_type
+        )
+      kind = (
+        OptionalExtractKind.MAP_INDEX
+        if isinstance(cont_t, MapType)
+        else OptionalExtractKind.ARRAY_INDEX
+      )
+      return OptionalExtractPlan(
+        kind=kind,
+        receiver=recv,
+        container_expr=recv.array,
+        index_expr=recv.index,
+      )
+    return None
+
+  def _plan_map_get_or_insert(
+    self, node: CallNode
+  ) -> MapGetOrInsertPlan | None:
+    """Produces a backend-agnostic lowering plan for `map.get_or_insert(...)`.
+
+    Wraps `_resolve_map_get_or_insert_parts` in a typed descriptor so Python
+    and Lua emitters share receiver/key/default/value-type unpacking while
+    keeping target-specific lazy straight-line emission (zero LuaJIT `FNEW`).
+    """
+    parts = self._resolve_map_get_or_insert_parts(node)  # type: ignore[attr-defined]
+    if parts is None:
+      return None
+    recv, key_expr, default_expr, val_t = parts
+    return MapGetOrInsertPlan(
+      receiver=recv,
+      key_expr=key_expr,
+      default_expr=default_expr,
+      value_type=val_t,
+    )

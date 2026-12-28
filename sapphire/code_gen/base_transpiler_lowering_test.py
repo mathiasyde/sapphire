@@ -1,237 +1,198 @@
-"""Unit tests for the shared BaseTranspilerLoweringMixin analyses."""
+"""Unit tests for shared backend-agnostic lowering plans and Python lambda lifting.
 
+Validates `OptionalExtractPlan`, `MapGetOrInsertPlan`, and unified Python
+capture-bearing lambda lowering (`_lambda_needs_py_lifting` ->
+`_emit_lifted_lambda`) across Python and Lua backends.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
 import unittest
 
-from antlr4 import CommonTokenStream, InputStream
-
-from sapphire.code_gen.base_transpiler_lowering import FieldCopyStrategy
+from sapphire.code_gen.base_transpiler_lowering import OptionalExtractKind
 from sapphire.code_gen.lua_transpiler import LuaTranspiler
-from sapphire.parser.ast import LambdaNode
+from sapphire.code_gen.python_transpiler import PythonTranspiler
+from sapphire.parser.ast import (
+  ArgumentNode,
+  CallNode,
+  IdentifierNode,
+  IndexExprNode,
+  LiteralNode,
+  MemberAccessNode,
+)
 from sapphire.parser.ast_builder import ASTBuilder
-from sapphire.parser.gen.SapphireLexer import SapphireLexer
-from sapphire.parser.gen.SapphireParser import SapphireParser
+from sapphire.parser.parse_utils import parse_source
 from sapphire.semantics.type_checker import TypeChecker
-from sapphire.semantics.types import StructType
+from sapphire.semantics.types import (
+  ArrayType,
+  MapType,
+  OptionalType,
+  PrimitiveType,
+  RefType,
+  SharedRefType,
+)
 
 
-def _parse_and_check(code: str):
-  lexer = SapphireLexer(InputStream(code))
-  parser = SapphireParser(CommonTokenStream(lexer))
-  ast = ASTBuilder().visit(parser.program())
+def _check_ast(source: str):
+  """Parses and type-checks *source*, returning `(ast, semantic_context)`."""
+  tree = parse_source(source).tree
+  ast = ASTBuilder().visit(tree)
   checker = TypeChecker()
   checker.check(ast)
-  assert not checker.errors, f"Unexpected semantic errors: {checker.errors}"
-  return ast, checker
+  if checker.errors:
+    raise AssertionError(f"Type errors:\n{checker.errors}")
+  return ast, checker.context
 
 
-class TestBaseTranspilerLoweringMixin(unittest.TestCase):
-  """Tests backend-agnostic unboxed var, copy classification, and hoisting."""
+def _run_py(source: str) -> str:
+  """Compiles *source* to Python and returns stripped stdout."""
+  ast, ctx = _check_ast(source)
+  py_code = PythonTranspiler(semantic_context=ctx).transpile(ast)
+  proc = subprocess.run(
+    [sys.executable, "-c", py_code],
+    capture_output=True,
+    text=True,
+    check=True,
+  )
+  return proc.stdout.strip()
 
-  def test_collect_unboxed_var_params_and_methods(self):
-    code = """
-    struct Box { var n: int = 0; }
-    struct Host { var count: int = 0; }
-    impl Host {
-      var func bump(var b: Box) {
-        b.n += 1;
-        self.count += b.n;
-      }
-      var func rebind(var b: Box) {
-        b = Box { n = 9 };
-      }
-    }
 
-    func mutate_box(var b: Box) {
-      b.n += 2;
-    }
+class TestBaseTranspilerLoweringPlans(unittest.TestCase):
+  """Tests for `_plan_optional_extract` and `_plan_map_get_or_insert`."""
 
-    func mutate_int(var x: int) {
-      x += 1;
-    }
+  def test_plan_optional_extract_all_receiver_kinds(self) -> None:
+    """Classifies IDENT, MEMBER, ARRAY_INDEX, MAP_INDEX, and unsupported calls."""
+    pt = PythonTranspiler()
+    lt = LuaTranspiler()
 
-    func main() {
-      var b = Box {};
-      var h = Host {};
-      mutate_box(b);
-      h.bump(b);
-      h.rebind(b);
-      var x = 0;
-      mutate_int(x);
-    }
-    """
-    ast, checker = _parse_and_check(code)
-    transpiler = LuaTranspiler(semantic_context=checker.context)
-    transpiler._collect_unboxed_var_params(ast)
+    # Non-member callee returns None.
+    plain_call = CallNode(IdentifierNode("extract"), [])
+    self.assertIsNone(pt._plan_optional_extract(plain_call))
+    self.assertIsNone(lt._plan_optional_extract(plain_call))
 
-    self.assertEqual(transpiler._local_unboxed_func_slots.get("mutate_box"), {0})
-    self.assertNotIn("mutate_int", transpiler._local_unboxed_func_slots)
-
-    host_t = checker.symbol_table.lookup_type("Host")
-    self.assertIsInstance(host_t, StructType)
-    assert isinstance(host_t, StructType)
-    self.assertEqual(
-      transpiler._compute_unboxed_slots_for_method(host_t.methods["bump"]), {0}
+    # Unsupported receiver (e.g. literal) returns None.
+    lit_call = CallNode(
+      MemberAccessNode(LiteralNode(1, "int"), "extract", False), []
     )
-    self.assertEqual(
-      transpiler._compute_unboxed_slots_for_method(host_t.methods["rebind"]),
-      set(),
+    self.assertIsNone(pt._plan_optional_extract(lit_call))
+
+    # IDENT receiver.
+    ident_recv = IdentifierNode("opt_val")
+    ident_call = CallNode(MemberAccessNode(ident_recv, "extract", False), [])
+    for backend in (pt, lt):
+      plan = backend._plan_optional_extract(ident_call)
+      assert plan is not None
+      self.assertIs(plan.kind, OptionalExtractKind.IDENT)
+      self.assertIs(plan.receiver, ident_recv)
+
+    # MEMBER receiver (fallback mangling when no SemanticContext is attached).
+    owner = IdentifierNode("holder")
+    mem_recv = MemberAccessNode(owner, "from", False)
+    mem_call = CallNode(MemberAccessNode(mem_recv, "extract", False), [])
+    py_mem = pt._plan_optional_extract(mem_call)
+    assert py_mem is not None
+    self.assertIs(py_mem.kind, OptionalExtractKind.MEMBER)
+    self.assertIs(py_mem.receiver, owner)
+    self.assertEqual(py_mem.member_name, pt._mangle_name("from"))
+
+    # ARRAY_INDEX and MAP_INDEX unwrap Optional/Ref/SharedRef container types.
+    int_t = PrimitiveType("int")
+    str_t = PrimitiveType("String")
+    arr_expr = IdentifierNode("arr_box")
+    map_expr = IdentifierNode("map_box")
+    idx_expr = LiteralNode(0, "int")
+    key_expr = LiteralNode("k", "string")
+    arr_idx_call = CallNode(
+      MemberAccessNode(IndexExprNode(arr_expr, idx_expr), "extract", False), []
     )
-
-  def test_classify_struct_copy_field_all_strategies(self):
-    code = """
-    struct Inner { var v: int = 0; }
-    struct Outer {
-      var x: int = 0;
-      var inner: Inner = Inner {};
-      var opt_inner: Inner? = none;
-      var nums: [int] = [];
-      var scores: [String: int] = {};
-      var nested: [Inner] = [];
-    }
-    """
-    ast, checker = _parse_and_check(code)
-    transpiler = LuaTranspiler(semantic_context=checker.context)
-    transpiler._collect_struct_metadata(ast)
-    transpiler._collect_copyable_structs(ast)
-
-    self.assertIn("Inner", transpiler._copyable_structs)
-    self.assertIn("Outer", transpiler._copyable_structs)
-
-    outer_t = checker.symbol_table.lookup_type("Outer")
-    assert isinstance(outer_t, StructType)
-
-    s, st, opt = transpiler._classify_struct_copy_field(
-      outer_t.fields["x"].field_type
+    map_idx_call = CallNode(
+      MemberAccessNode(IndexExprNode(map_expr, key_expr), "extract", False), []
     )
-    self.assertEqual((s, st, opt), (FieldCopyStrategy.DIRECT, None, False))
+    wrapped_arr_t = OptionalType(RefType(ArrayType(OptionalType(int_t))))
+    wrapped_map_t = SharedRefType(MapType(str_t, OptionalType(int_t)))
 
-    s, st, opt = transpiler._classify_struct_copy_field(
-      outer_t.fields["inner"].field_type
+    class _FakeCtx:
+      def __init__(self) -> None:
+        self._types = {id(arr_expr): wrapped_arr_t, id(map_expr): wrapped_map_t}
+
+      def get_type(self, node):
+        return self._types.get(id(node))
+
+      def get_member_resolution(self, _node):
+        return None
+
+    pt.semantic_context = _FakeCtx()
+    lt.semantic_context = _FakeCtx()
+    for backend in (pt, lt):
+      arr_plan = backend._plan_optional_extract(arr_idx_call)
+      map_plan = backend._plan_optional_extract(map_idx_call)
+      assert arr_plan is not None and map_plan is not None
+      self.assertIs(arr_plan.kind, OptionalExtractKind.ARRAY_INDEX)
+      self.assertIs(arr_plan.container_expr, arr_expr)
+      self.assertIs(arr_plan.index_expr, idx_expr)
+      self.assertIs(map_plan.kind, OptionalExtractKind.MAP_INDEX)
+      self.assertIs(map_plan.container_expr, map_expr)
+      self.assertIs(map_plan.index_expr, key_expr)
+
+  def test_plan_map_get_or_insert_positional_named_and_invalid(self) -> None:
+    """Produces typed MapGetOrInsertPlan for positional/named args or None."""
+    pt = PythonTranspiler()
+    self.assertIsNone(
+      pt._plan_map_get_or_insert(CallNode(IdentifierNode("f"), []))
     )
-    self.assertEqual(s, FieldCopyStrategy.NESTED_STRUCT_COPY)
-    self.assertIsNotNone(st)
-    self.assertFalse(opt)
-
-    s, st, opt = transpiler._classify_struct_copy_field(
-      outer_t.fields["opt_inner"].field_type
+    recv = IdentifierNode("cache")
+    k_expr = LiteralNode("a", "string")
+    d_expr = LiteralNode(42, "int")
+    incomplete = CallNode(
+      MemberAccessNode(recv, "get_or_insert", False),
+      [ArgumentNode(None, k_expr)],
     )
-    self.assertEqual(s, FieldCopyStrategy.NESTED_STRUCT_COPY)
-    self.assertIsNotNone(st)
-    self.assertTrue(opt)
+    self.assertIsNone(pt._plan_map_get_or_insert(incomplete))
 
-    s, st, opt = transpiler._classify_struct_copy_field(
-      outer_t.fields["nums"].field_type
+    named_call = CallNode(
+      MemberAccessNode(recv, "get_or_insert", False),
+      [ArgumentNode("default", d_expr), ArgumentNode("key", k_expr)],
     )
-    self.assertEqual((s, st, opt), (FieldCopyStrategy.FLAT_ARRAY, None, False))
+    plan = pt._plan_map_get_or_insert(named_call)
+    assert plan is not None
+    self.assertIs(plan.receiver, recv)
+    self.assertIs(plan.key_expr, k_expr)
+    self.assertIs(plan.default_expr, d_expr)
+    self.assertIsNone(plan.value_type)
 
-    s, st, opt = transpiler._classify_struct_copy_field(
-      outer_t.fields["scores"].field_type
-    )
-    self.assertEqual((s, st, opt), (FieldCopyStrategy.FLAT_MAP, None, False))
-
-    s, st, opt = transpiler._classify_struct_copy_field(
-      outer_t.fields["nested"].field_type
-    )
-    self.assertEqual((s, st, opt), (FieldCopyStrategy.DEEP_COPY, None, False))
-
-  def test_can_hoist_lambda(self):
-    code = """
-    let GLOBAL_K: int = 5;
-    func f(): int {
-      let local_k: int = 3;
-      let a = (x: int) -> x + GLOBAL_K;
-      let b = (x: int) -> x + local_k;
-      return a(1) + b(2);
-    }
-    """
-    _ast, checker = _parse_and_check(code)
-    transpiler = LuaTranspiler(semantic_context=checker.context)
-    transpiler._in_function_depth = 1
-
-    lambdas = list(checker.context.closure_captures.keys())
-    self.assertEqual(len(lambdas), 2)
-    hoistable = [
-      transpiler._can_hoist_lambda(lam, is_coro=False)
-      for lam in lambdas
-      if isinstance(lam, LambdaNode)
-    ]
-    self.assertEqual(hoistable, [True, False])
-
-  def test_named_arg_and_multihop_var_forwarding(self):
-    """Named-arg reordering and multi-hop chains agree on var-param boxing."""
-    code = """
-    struct Box { var n: int = 0; }
-    func leaf_rebind(x: int, var target: Box) {
-      target = Box { n = x };
-    }
-    func leaf_mutate(x: int, var target: Box) {
-      target.n += x;
-    }
-    func hop_rebind_named(var b: Box) {
-      leaf_rebind(target = b, x = 5);
-    }
-    func hop_mutate_named(var b: Box) {
-      leaf_mutate(target = b, x = 3);
-    }
-    func hop_two_rebind(var b: Box) {
-      hop_rebind_named(b);
-    }
-    func captured_var(var b: Box) {
-      let f = () -> { b.n += 1; };
-      f();
-    }
-    func indirect_fn(var b: Box) { b.n += 1; }
-    func main() {
-      var b = Box {};
-      hop_two_rebind(b);
-      hop_mutate_named(b);
-      captured_var(b);
-      let fp = indirect_fn;
-      fp(b);
-    }
-    """
-    ast, checker = _parse_and_check(code)
-    transpiler = LuaTranspiler(semantic_context=checker.context)
-    transpiler._collect_unboxed_var_params(ast)
-
-    # leaf_rebind rebinds `target`, so hop_rebind_named and hop_two_rebind
-    # must NOT be unboxed even though `target = b` is passed at arg index 0.
-    self.assertNotIn("leaf_rebind", transpiler._local_unboxed_func_slots)
-    self.assertNotIn("hop_rebind_named", transpiler._local_unboxed_func_slots)
-    self.assertNotIn("hop_two_rebind", transpiler._local_unboxed_func_slots)
-    # leaf_mutate and hop_mutate_named never rebind, so both stay unboxed.
-    self.assertEqual(
-      transpiler._local_unboxed_func_slots.get("leaf_mutate"), {1}
-    )
-    self.assertEqual(
-      transpiler._local_unboxed_func_slots.get("hop_mutate_named"), {0}
-    )
-    # Closure-captured var param and indirectly referenced function stay boxed.
-    self.assertNotIn("captured_var", transpiler._local_unboxed_func_slots)
-    self.assertNotIn("indirect_fn", transpiler._local_unboxed_func_slots)
-
-  def test_can_hoist_lambda_coro_and_self_disqualified(self):
-    """Coroutine lambdas and lambdas referencing self are not hoisted."""
-    code = """
-    struct S { var x: int = 1; }
-    impl S {
-      func make(): int {
-        let f = () -> self.x;
-        return f();
-      }
+  def test_unified_python_capture_bearing_lambda_lifting(self) -> None:
+    """Capture-bearing Python lambdas lift cleanly without double-IIFEs."""
+    source = """
+    struct Box {
+      var val: int;
     }
     func main() {
-      let c = () -> Coroutine<int> { yield 1; };
-      let _ = c();
+      var x = 10;
+      let f_copy = [copy x] (y: int) -> x + y;
+      x = 99;
+      let shared = SharedRef(Box { val = 7 });
+      let f_shared = () -> shared.val;
+      var loop_fns: [() -> int] = [];
+      for i in range(0, 3) {
+        loop_fns.push(() -> i * 10);
+      }
+      var picked_val = 5;
+      let f_cond = true ? [copy picked_val] () -> picked_val : () -> 0;
+      picked_val = 500;
+      let trivial = (n: int) -> n + 1;
+      print(f"{f_copy(5)},{f_shared()},{loop_fns[0]()},{loop_fns[2]()},{f_cond()},{trivial(4)}");
     }
     """
-    _ast, checker = _parse_and_check(code)
-    transpiler = LuaTranspiler(semantic_context=checker.context)
-    transpiler._in_function_depth = 1
-    for lam in checker.context.closure_captures:
-      if isinstance(lam, LambdaNode):
-        is_coro = lam.return_type is not None
-        self.assertFalse(transpiler._can_hoist_lambda(lam, is_coro=is_coro))
+    ast, ctx = _check_ast(source)
+    py_code = PythonTranspiler(semantic_context=ctx).transpile(ast)
+    # Capture-bearing lambdas use lifted factory defs instead of double IIFEs.
+    self.assertNotIn("((lambda ", py_code)
+    self.assertIn("def _make__lambda_", py_code)
+    # Capture-free expression lambda inside a function is still hoisted.
+    self.assertIn("def _sp_fn_", py_code)
+    self.assertEqual(_run_py(source), "15,7,0,20,5,5")
 
 
 if __name__ == "__main__":

@@ -11,7 +11,6 @@ from sapphire.parser.ast import (
   ASTNode,
   BasicTypeNode,
   BinaryOpNode,
-  BlockNode,
   CallNode,
   CastExprNode,
   CloneNode,
@@ -620,27 +619,13 @@ class PythonExprMixin(_PythonTranspilerBase):
     if id(node) in self._lifted_lambdas:
       self.emit(self._lifted_lambdas[id(node)])
       return
-    if isinstance(node.body, BlockNode) or self._contains_liftable_expr(
-      node.body
-    ):
+    if self._lambda_needs_py_lifting(node):
       fn_name = self._emit_lifted_lambda(node)
       self._lifted_lambdas[id(node)] = fn_name
       self.emit(fn_name)
       return
 
     params = [self._mangle_name(p.name) for p in node.parameters]
-    explicit_pairs = self._collect_explicit_py_captures(node)
-    explicit_arg_map = dict(explicit_pairs)
-    param_raw_names = {p.name for p in node.parameters} | {
-      c.name for c in node.captures
-    }
-    caps = self._find_captured_loop_vars(node.body, param_raw_names)
-    sref_caps = self._find_captured_shared_refs(node)
-    sref_cap_set = set(sref_caps)
-    bound_params = [name for name, _ in explicit_pairs]
-    for c_name in (*caps, *sref_caps):
-      if c_name not in bound_params:
-        bound_params.append(c_name)
     ret_types = self._resolve_func_return_types(node)
     ret_t = ret_types[0] if ret_types else None
 
@@ -655,7 +640,7 @@ class PythonExprMixin(_PythonTranspilerBase):
     # Hoist capture-free lambdas inside function/method bodies to module scope
     # so CPython performs a LOAD_GLOBAL instead of allocating a fresh function
     # object (MAKE_FUNCTION) on every call/iteration.
-    if not bound_params and self._can_hoist_lambda(node, is_coro=is_coro):
+    if self._can_hoist_lambda(node, is_coro=is_coro):
       hoist_idx = len(self._hoisted_lambdas) + 1
       hoist_sym = f"_sp_fn_{hoist_idx}"
       prev_indent = self.indent_level
@@ -679,29 +664,12 @@ class PythonExprMixin(_PythonTranspilerBase):
       self.emit(hoist_sym)
       return
 
-    with (
-      self.bind_var_param_boxes(node.parameters, "[0]", inherit_outer=True),
-      self.shadow_local_names([c.name for c in node.captures]),
-    ):
-      if bound_params:
-        cap_param_str = ", ".join(bound_params)
-        cap_arg_str = ", ".join(
-          explicit_arg_map[c]
-          if c in explicit_arg_map
-          else (f"_sapphire_retain_shared_ref({c})" if c in sref_cap_set else c)
-          for c in bound_params
-        )
-        self.emit(f"((lambda {cap_param_str}: (lambda {', '.join(params)}: ")
-        self._emit_nested_opt_wrapped_py(
-          node.body, ret_t, copy_fixed_array=True
-        )
-        self.emit(f"))({cap_arg_str}))")
-      else:
-        self.emit(f"(lambda {', '.join(params)}: ")
-        self._emit_nested_opt_wrapped_py(
-          node.body, ret_t, copy_fixed_array=True
-        )
-        self.emit(")")
+    with self.bind_var_param_boxes(node.parameters, "[0]", inherit_outer=True):
+      self.emit(f"(lambda {', '.join(params)}: ")
+      self._emit_nested_opt_wrapped_py(
+        node.body, ret_t, copy_fixed_array=True
+      )
+      self.emit(")")
 
   def _is_fixed_array_expr(self, expr: Any) -> bool:
     """Returns True if *expr*'s inferred type is a fixed-size array `[T; N]`

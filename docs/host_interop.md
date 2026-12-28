@@ -23,8 +23,10 @@ var love: LoveEngine;
 var wsgiref: WsgiModule;
 ```
 
-On the Python backend, passing a module path string (`@extern("pkg.mod")`)
-automatically imports that host module and binds it to the Sapphire identifier.
+Passing a module path string (`@extern("pkg.mod")`) automatically imports that
+host module and binds it to the Sapphire identifier on both Python
+(`import pkg.mod as name`) and Lua 5.1 (`require("pkg.mod")` via
+`_SP_RT._sapphire_require_extern`).
 
 ### Exporting callbacks and aliasing methods with `@export`
 
@@ -153,7 +155,10 @@ sapphire build samples/love2d_demo.sp -t lua -o main.lua --no-sourcemap
 > (`Image`, `Quad`, `Canvas`, `Font`, `Cursor`, `Joystick`) and subsystem
 > interfaces in `lib.love2d.*` are declared as `@extern trait`s—opaque `O(1)`
 > reference-semantics host handles that copy directly without requiring `copy`
-> and cannot be implemented by Sapphire `struct` or `proto` types.
+> and cannot be implemented by Sapphire `struct` or `proto` types. For headless
+> `sapphire test -t lua` suites running without Love2D, bind a lightweight Lua
+> mock module via `@extern("my_love_mock")` and assign it to
+> `@extern var love: love2d.LoveEngine;`.
 
 > **Note on headless testing with `@export("love.*")`**: In Lua 5.1,
 > `@export("love.load")` emits a fail-fast top-level `function love.load(...)`

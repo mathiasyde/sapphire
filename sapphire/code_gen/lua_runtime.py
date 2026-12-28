@@ -321,6 +321,24 @@ _LUA_RUNTIME_REFS_AND_CORO = """  local function _sapphire_del_proto_val(v, seen
     return res
   end
 
+  function _SP_RT._sapphire_require_extern(mod_path, fallback_name)
+    local ok, mod_or_err = _pcall(require, mod_path)
+    if ok then
+      return mod_or_err
+    end
+    local msg = _tostring(mod_or_err)
+    -- Only fall back to an ambient global on Lua's standard module-not-found
+    -- error (matching Python's `except ImportError: pass`); propagate syntax
+    -- or runtime errors inside an existing host Lua module immediately.
+    if _str_find(msg, "module '" .. mod_path .. "' not found:", 1, true) then
+      if fallback_name ~= nil then
+        return _G[fallback_name]
+      end
+      return nil
+    end
+    _error(mod_or_err, 2)
+  end
+
   local function _sapphire_string_from(v)
     v = _unwrap_read(v)
     -- Check structural __is_some flag rather than module-local _SOME_MT so

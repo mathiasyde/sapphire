@@ -236,6 +236,11 @@ class LuaTranspiler(
       self.current_line += 1
       self.current_column = len(indent_str)
 
+  @staticmethod
+  def _is_bare_extern_decl(decl: VarDeclNode) -> bool:
+    """Returns True for bare `@extern` globals (no module path argument)."""
+    return any(a.name == "extern" and not a.arg for a in decl.annotations)
+
   @override
   def transpile(
     self,
@@ -353,10 +358,10 @@ class LuaTranspiler(
           forward_raw_names.append(decl.name)
         elif isinstance(decl, EnumDeclNode):
           extra_top_raw_names.append(decl.name)
-        elif isinstance(decl, VarDeclNode):
-          is_extern = any(a.name == "extern" for a in decl.annotations)
-          if not is_extern:
-            extra_top_raw_names.extend(decl.names)
+        elif isinstance(decl, VarDeclNode) and not self._is_bare_extern_decl(
+          decl
+        ):
+          extra_top_raw_names.extend(decl.names)
       for decl in func_decls:
         anns = decl.annotations
         if any(a.name == "export" for a in anns):

@@ -539,7 +539,7 @@ class TestLuaTranspiler(unittest.TestCase):
     self.assertNotIn("local function update", lua_code)
 
   def test_extern_annotations_lua(self):
-    """Verifies that @extern var omits runtime initialization code."""
+    """Verifies bare @extern omits init while @extern('mod') emits require."""
     code = """
     trait Graphics {
       func setColor(r: float);
@@ -549,11 +549,158 @@ class TestLuaTranspiler(unittest.TestCase):
       var graphics: Graphics;
     }
 
-    @extern("love")
+    @extern
     var love: LoveEngine;
+
+    @extern("host.mod")
+    var host_mod: Graphics;
     """
     lua_code = self._transpile(code)
     self.assertNotIn("local love =", lua_code)
+    self.assertIn(
+      'local host_mod = _SP_RT._sapphire_require_extern("host.mod", "host_mod")',
+      lua_code,
+    )
+
+  def test_extern_module_import_lua_runtime(self):
+    """Verifies @extern('mod') loads a Lua host module and falls back cleanly."""
+    lua_bin = (
+      shutil.which("lua5.1") or shutil.which("luajit") or shutil.which("lua")
+    )
+    if not lua_bin:
+      self.skipTest("No Lua 5.1 / LuaJIT binary installed")
+
+    code = """
+    @extern
+    trait HostHelper {
+      func answer(): int;
+    }
+
+    @extern("my_host_mock")
+    var host_mock: HostHelper;
+
+    @extern("missing_ambient")
+    var ambient_obj: HostHelper;
+
+    func run_checks(): int {
+      return host_mock.answer() + ambient_obj.answer();
+    }
+    """
+    lua_code = self._transpile(code)
+    with tempfile.TemporaryDirectory() as tmpdir:
+      pathlib.Path(tmpdir, "my_host_mock.lua").write_text(
+        "return { answer = function(_) return 40 end }\n",
+        encoding="utf-8",
+      )
+      mod_path = pathlib.Path(tmpdir, "entry.lua")
+      mod_path.write_text(
+        lua_code + "\nprint(run_checks())\n",
+        encoding="utf-8",
+      )
+      harness = (
+        f"package.path = {tmpdir!r} .. '/?.lua;' .. package.path\n"
+        f"_G.ambient_obj = {{ answer = function(_) return 2 end }}\n"
+        f"dofile({str(mod_path)!r})\n"
+      )
+      proc = subprocess.run(
+        [lua_bin, "-e", harness],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=True,
+      )
+      self.assertEqual(proc.stdout.strip(), "42")
+
+  def test_extern_module_import_lua_propagates_module_error(self):
+    """Verifies syntax/runtime errors inside a real host Lua module fail fast."""
+    import pathlib
+    import shutil
+    import subprocess
+
+    lua_bin = (
+      shutil.which("lua5.1") or shutil.which("luajit") or shutil.which("lua")
+    )
+    if not lua_bin:
+      self.skipTest("No Lua 5.1 / LuaJIT binary installed")
+
+    code = """
+    @extern
+    trait BrokenHost {
+      func ping(): int;
+    }
+
+    @extern("broken_host_mod")
+    var broken_host: BrokenHost;
+    """
+    lua_code = self._transpile(code)
+    with tempfile.TemporaryDirectory() as tmpdir:
+      pathlib.Path(tmpdir, "broken_host_mod.lua").write_text(
+        'error("intentional host mock error")\n',
+        encoding="utf-8",
+      )
+      mod_path = pathlib.Path(tmpdir, "entry.lua")
+      mod_path.write_text(lua_code, encoding="utf-8")
+      proc = subprocess.run(
+        [
+          lua_bin,
+          "-e",
+          (
+            f"package.path = {tmpdir!r} .. '/?.lua;' .. package.path; "
+            f"dofile({str(mod_path)!r})"
+          ),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=5,
+      )
+      self.assertNotEqual(proc.returncode, 0)
+      self.assertIn("intentional host mock error", proc.stderr)
+
+  def test_extern_module_import_lua_module_ns_and_dev_mode(self):
+    """Verifies @extern('mod') respects _MOD spill (>120 vars) and dev_mode."""
+    # Large module (>120 top-level vars) should bind @extern("mod") on _MOD.
+    filler = "\n".join(f"let v{i}: int = {i};" for i in range(125))
+    large_code = (
+      """
+      @extern
+      trait HostApi {
+        func ok(): int;
+      }
+
+      @extern("pkg.host_api")
+      var host_api: HostApi;
+      """
+      + filler
+    )
+    large_lua = self._transpile(large_code)
+    self.assertIn(
+      '_MOD.host_api = _SP_RT._sapphire_require_extern("pkg.host_api", "host_api")',
+      large_lua,
+    )
+
+    # dev_mode should emit top-level assignment without `local`.
+    dev_code = """
+    @extern
+    trait HostApi {
+      func ok(): int;
+    }
+
+    @extern("pkg.host_api")
+    var host_api: HostApi;
+    """
+    from sapphire.parser.parse_utils import parse_source as parse_sll_ll
+
+    ast = ASTBuilder().visit(parse_sll_ll(dev_code).tree)
+    checker = TypeChecker()
+    checker.check(ast)
+    self.assertEqual(checker.errors, [])
+    dev_lua = LuaTranspiler(
+      dev_mode=True, semantic_context=checker.context
+    ).transpile(ast)
+    self.assertIn(
+      '\nhost_api = _SP_RT._sapphire_require_extern("pkg.host_api", "host_api")',
+      dev_lua,
+    )
 
   def test_transpile_file_write_error_lua(self):
     """Verifies transpile_file handles Lua target write failure by exiting."""

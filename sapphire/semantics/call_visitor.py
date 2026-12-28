@@ -480,6 +480,86 @@ class CallVisitorMixin(MemberAccessVisitorMixin):
       )
     return arg_type
 
+  def _check_consuming_argument(
+    self,
+    arg: ArgumentNode,
+    arg_type: Type,
+    param_type: Type,
+    param_label: str,
+  ) -> None:
+    """Enforces explicit ownership transfer at a consuming `move` call site."""
+    from sapphire.semantics.collection_checker import CollectionChecker
+
+    expr = arg.expr
+    if isinstance(expr, IdentifierNode):
+      if arg_type.is_move_only_type(self.symbol_table):
+        self.error(
+          f"Parameter '{param_label}' consumes ownership of move-only type "
+          f"'{arg_type}'; pass explicit 'move {expr.name}'.",
+          node=arg,
+          code="E_OWNERSHIP_TRANSFER",
+        )
+      else:
+        self.error(
+          f"Parameter '{param_label}' consumes ownership; pass explicit "
+          f"'move {expr.name}' or 'copy {expr.name}'.",
+          node=arg,
+          code="E_OWNERSHIP_TRANSFER",
+        )
+      return
+    if isinstance(expr, (MemberAccessNode, IndexExprNode)):
+      self.error(
+        f"Parameter '{param_label}' consumes ownership and cannot take an "
+        "unmoved field or element directly; use '.extract()', '.pop()', "
+        "'.remove()', or 'copy'.",
+        node=arg,
+        code="E_OWNERSHIP_TRANSFER",
+      )
+      return
+    if CollectionChecker.is_borrowed_collection_view(self, expr):
+      self.error(
+        f"Parameter '{param_label}' consumes ownership and cannot take a "
+        "borrowed collection view; use '.pop()', '.remove()', or 'copy'.",
+        node=arg,
+        code="E_OWNERSHIP_TRANSFER",
+      )
+      return
+    if isinstance(expr, (TernaryExprNode, BinaryOpNode)):
+      self._check_value_ownership_transfer(expr, param_type, node=arg)
+
+  def _apply_ref_auto_borrow(
+    self,
+    arg: ArgumentNode,
+    arg_type: Type,
+    param_type: Type,
+    *,
+    param_is_var: bool,
+    param_is_move: bool,
+  ) -> Type:
+    """Applies automatic Ref<T>/SharedRef<T> borrowing for non-move params."""
+    if param_is_move:
+      return arg_type
+    unwrapped = (
+      param_type.base_type
+      if isinstance(param_type, OptionalType)
+      else param_type
+    )
+    if isinstance(arg_type, RefType) and not isinstance(unwrapped, RefType):
+      self.context.auto_borrow_args.add(arg)
+      return arg_type.inner_type
+    if isinstance(arg_type, SharedRefType) and not isinstance(
+      unwrapped, SharedRefType
+    ):
+      if param_is_var:
+        self.error(
+          f"Cannot pass 'SharedRef<{arg_type.inner_type}>' as mutable "
+          "'var' parameter; shared references are read-only borrows."
+        )
+        return arg_type
+      self.context.auto_borrow_args.add(arg)
+      return arg_type.inner_type
+    return arg_type
+
   def _check_single_argument(
     self,
     idx: int,
@@ -488,6 +568,8 @@ class CallVisitorMixin(MemberAccessVisitorMixin):
     param_idx: int,
     expected_param_types: list[Type],
     expected_mutabilities: list[bool],
+    expected_moves: list[bool] | None = None,
+    expected_param_names: list[str] | None = None,
   ) -> None:
     """Validates mode and type compatibility for a single resolved argument."""
     param_type = expected_param_types[param_idx]
@@ -495,6 +577,11 @@ class CallVisitorMixin(MemberAccessVisitorMixin):
       expected_mutabilities[param_idx]
       if param_idx < len(expected_mutabilities)
       else False
+    )
+    param_is_move = bool(
+      expected_moves
+      and param_idx < len(expected_moves)
+      and expected_moves[param_idx]
     )
 
     if self._is_type_expression(arg.expr):
@@ -512,39 +599,32 @@ class CallVisitorMixin(MemberAccessVisitorMixin):
       )
       return
 
-    effective_arg_type = arg_type
-    unwrapped_param = (
-      param_type.base_type
-      if isinstance(param_type, OptionalType)
-      else param_type
+    effective_arg_type = self._apply_ref_auto_borrow(
+      arg,
+      arg_type,
+      param_type,
+      param_is_var=param_is_var,
+      param_is_move=param_is_move,
     )
-    # Auto-borrow Ref<T>/SharedRef<T> when passing to an unboxed parameter.
-    is_auto_borrow = False
-    if isinstance(arg_type, RefType) and not isinstance(
-      unwrapped_param, RefType
-    ):
-      effective_arg_type = arg_type.inner_type
-      is_auto_borrow = True
-    elif isinstance(arg_type, SharedRefType) and not isinstance(
-      unwrapped_param, SharedRefType
-    ):
-      if param_is_var:
-        self.error(
-          f"Cannot pass 'SharedRef<{arg_type.inner_type}>' as mutable "
-          "'var' parameter; shared references are read-only borrows."
-        )
-      else:
-        effective_arg_type = arg_type.inner_type
-        is_auto_borrow = True
-    if is_auto_borrow:
-      self.context.auto_borrow_args.add(arg)
+
+    if param_is_move:
+      p_label = (
+        expected_param_names[param_idx]
+        if expected_param_names and param_idx < len(expected_param_names)
+        else f"#{idx + 1}"
+      )
+      self._check_consuming_argument(arg, arg_type, param_type, p_label)
 
     # Ternary and `??` expressions materialize a temporary rvalue rather than
     # borrowing a single lvalue, so move-only branches must explicitly `move`
     # (preventing shallow copies into call-scoped temporaries that double-drop).
-    if arg_type.is_move_only_type(self.symbol_table) and (
-      isinstance(arg.expr, TernaryExprNode)
-      or (isinstance(arg.expr, BinaryOpNode) and arg.expr.op == "??")
+    if (
+      not param_is_move
+      and arg_type.is_move_only_type(self.symbol_table)
+      and (
+        isinstance(arg.expr, TernaryExprNode)
+        or (isinstance(arg.expr, BinaryOpNode) and arg.expr.op == "??")
+      )
     ):
       self._check_value_ownership_transfer(arg.expr, arg_type, node=arg)
 
@@ -701,6 +781,7 @@ class CallVisitorMixin(MemberAccessVisitorMixin):
     bound_slots: dict[int, ArgumentNode],
     arg_param_indices: list[int | None],
     expected_mutabilities: list[bool] | None = None,
+    expected_moves: list[bool] | None = None,
     is_extern_callee: bool = False,
     skip_explicit_self_slot: bool = False,
   ) -> None:
@@ -712,6 +793,7 @@ class CallVisitorMixin(MemberAccessVisitorMixin):
       call_res.requires_eval_order_temps = False
       call_res.eval_order_slots = []
       call_res.var_param_slots = set()
+      call_res.move_param_slots = set()
       return
 
     max_idx = max(bound_slots.keys())
@@ -732,6 +814,16 @@ class CallVisitorMixin(MemberAccessVisitorMixin):
       }
     else:
       call_res.var_param_slots = set()
+    if expected_moves:
+      call_res.move_param_slots = {
+        i
+        for i in bound_slots
+        if i < len(expected_moves)
+        and expected_moves[i]
+        and not (skip_explicit_self_slot and i == 0)
+      }
+    else:
+      call_res.move_param_slots = set()
     valid_slots = [p for p in arg_param_indices if p is not None]
     is_reordered = any(
       valid_slots[k] > valid_slots[k + 1] for k in range(len(valid_slots) - 1)
@@ -830,6 +922,28 @@ class CallVisitorMixin(MemberAccessVisitorMixin):
         has_missing = True
     return has_missing
 
+  @staticmethod
+  def _slice_signature_params(
+    signature: FunctionType,
+    callee_node: ASTNode | None,
+    is_constructor: bool,
+  ) -> tuple[list[Type], list[str], list[bool], list[bool], bool]:
+    """Extracts expected param metadata, slicing off implicit `self`."""
+    p_types = signature.param_types
+    p_names = signature.param_names or []
+    p_muts = signature.param_mutabilities or []
+    p_moves = signature.param_moves or []
+    has_implicit_self = (
+      signature.has_self
+      and bool(p_names)
+      and p_names[0] == "self"
+      and len(p_types) == len(p_names)
+      and (isinstance(callee_node, MemberAccessNode) or is_constructor)
+    )
+    if has_implicit_self:
+      return p_types[1:], p_names[1:], p_muts[1:], p_moves[1:], True
+    return p_types, p_names, p_muts, p_moves, False
+
   def _check_arguments(
     self,
     arguments: list[ArgumentNode],
@@ -863,20 +977,13 @@ class CallVisitorMixin(MemberAccessVisitorMixin):
       self._check_range_arguments(arguments, call_node=call_node)
       return
 
-    expected_param_types = signature.param_types
-    expected_param_names = signature.param_names or []
-    expected_mutabilities = signature.param_mutabilities or []
-    has_implicit_self = (
-      signature.has_self
-      and bool(expected_param_names)
-      and expected_param_names[0] == "self"
-      and len(expected_param_types) == len(expected_param_names)
-      and (isinstance(callee_node, MemberAccessNode) or is_constructor)
-    )
-    if has_implicit_self:
-      expected_param_types = expected_param_types[1:]
-      expected_param_names = expected_param_names[1:]
-      expected_mutabilities = expected_mutabilities[1:]
+    (
+      expected_param_types,
+      expected_param_names,
+      expected_mutabilities,
+      expected_moves,
+      has_implicit_self,
+    ) = self._slice_signature_params(signature, callee_node, is_constructor)
 
     has_named_params = signature.has_named_params
     num_params = len(expected_param_types)
@@ -926,6 +1033,8 @@ class CallVisitorMixin(MemberAccessVisitorMixin):
           param_idx,
           expected_param_types,
           expected_mutabilities,
+          expected_moves=expected_moves,
+          expected_param_names=expected_param_names,
         )
       arg_param_indices.append(param_idx)
 
@@ -959,6 +1068,7 @@ class CallVisitorMixin(MemberAccessVisitorMixin):
         bound_slots,
         arg_param_indices,
         expected_mutabilities=expected_mutabilities,
+        expected_moves=expected_moves,
         is_extern_callee=is_extern_callee,
         skip_explicit_self_slot=skip_explicit_self,
       )

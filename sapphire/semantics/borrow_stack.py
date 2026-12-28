@@ -83,9 +83,11 @@ class BorrowStackMixin:
     closure or coroutine carrying a stack borrow.
     """
     if type_obj is None or isinstance(
-      type_obj, (InferredType, GenericTypeParameter, TraitType)
+      type_obj, (InferredType, GenericTypeParameter)
     ):
       return True
+    if isinstance(type_obj, TraitType):
+      return not type_obj.is_extern_handle
     if isinstance(type_obj, (FunctionType, CoroutineType)):
       return True
     if isinstance(

@@ -77,14 +77,19 @@ class TestTypeCheckerTraits(TypeCheckerTestBase, unittest.TestCase):
       func print_self() {}
     }
 
-    func display(p: Printable) : Printable {
+    func display(p: Printable) {
       p.print_self();
-      return copy p;
+    }
+
+    func make_printable(): Printable {
+      return Point { x = 10 };
     }
 
     func main() {
       let pt = Point { x = 10 };
-      let res = display(pt);
+      display(pt);
+      let res = make_printable();
+      display(res);
     }
     """
     self._check(code_valid)
@@ -129,13 +134,15 @@ class TestTypeCheckerTraits(TypeCheckerTestBase, unittest.TestCase):
       func describe() {}
     }
 
-    func process(item: Describable?) : Describable? {
-      return copy item;
+    func process(item: Describable?) {
+      if let d ?= item {
+        d.describe();
+      }
     }
 
     func main() {
       let it: Item? = Item { id = 1 };
-      let res = process(it);
+      process(it);
     }
     """
     self._check(code_optional)
@@ -934,6 +941,164 @@ class TestGenericAndTraitResolverDiagnostics(
         return b.get();
       }
       """
+    )
+
+
+  def test_extern_trait_opaque_host_handles(self):
+    """@extern trait declares O(1) Tier 1 host handles that cannot be impl'd."""
+    # 1. Copyable without explicit `copy` across locals, structs, arrays,
+    #    returns, and escaping closures.
+    self._check("""
+    @extern
+    trait HostImage {
+      func width(): int;
+    }
+    struct Sprite {
+      var img: HostImage;
+    }
+    func make_sprite(img: HostImage): Sprite {
+      let alias = img;
+      var items: [HostImage] = [img];
+      items.push(alias);
+      let cb = () -> alias.width();
+      let _ = cb();
+      return Sprite { img = img };
+    }
+    """)
+
+    # 2. User struct cannot implement an @extern host trait.
+    self._fails(
+      """
+      @extern
+      trait HostImage {
+        func width(): int;
+      }
+      struct FakeImage {}
+      impl HostImage for FakeImage {
+        func width(): int { return 1; }
+      }
+      """,
+      "Cannot implement '@extern' host trait 'HostImage'",
+    )
+
+    # 3. Generic struct cannot implement an @extern host trait.
+    self._fails(
+      """
+      @extern
+      trait HostHandle {
+        func id(): int;
+      }
+      struct Box<T> { var v: T; }
+      impl HostHandle for Box<T> {
+        func id(): int { return 0; }
+      }
+      func main() {
+        let b = Box<int> { v = 1 };
+      }
+      """,
+      "Cannot implement '@extern' host trait 'HostHandle'",
+    )
+
+    # 4. @extern on a trait does not accept a string argument.
+    self._fails(
+      """
+      @extern("foo")
+      trait BadExtern {
+        func id(): int;
+      }
+      """,
+      "'@extern' on trait 'BadExtern' does not take an argument",
+    )
+
+  def test_move_only_traits_semantics(self):
+    # 1. Move-only structs (__del__, Ref<T>, Arena, Coroutine<T>?) can
+    # implement traits, and concrete copy before erasure succeeds.
+    self._check("""
+    trait Token {
+      func id(): int;
+    }
+    struct Raii {
+      var v: int;
+    }
+    impl Raii {
+      func __del__() {}
+    }
+    impl Token for Raii {
+      func id(): int { return self.v; }
+    }
+    struct NumBox {
+      var v: int;
+    }
+    struct RefOwner {
+      var r: Ref<NumBox>;
+    }
+    impl Token for RefOwner {
+      func id(): int { return self.r.v; }
+    }
+    func seq(): Coroutine<int> {
+      yield 1;
+    }
+    struct CoroOwner {
+      var co: Coroutine<int>?;
+    }
+    impl Token for CoroOwner {
+      func id(): int { return 2; }
+    }
+    struct Plain {
+      var v: int;
+    }
+    impl Token for Plain {
+      func id(): int { return self.v; }
+    }
+    func main() {
+      let base = Plain { v = 3 };
+      var items: [Token] = [];
+      items.push(Raii { v = 1 });
+      items.push(RefOwner { r = Ref(NumBox { v = 2 }) });
+      items.push(CoroOwner { co = seq() });
+      items.push(copy base);
+      items.push(move base);
+    }
+    """)
+
+    # 2. Explicit copy on an erased trait value is rejected.
+    self._fails(
+      """
+      trait Token { func id(): int; }
+      struct Plain { var v: int; }
+      impl Token for Plain { func id(): int { return self.v; } }
+      func main() {
+        let t: Token = Plain { v = 1 };
+        let t2: Token = copy t;
+      }
+      """,
+      "move-only and cannot be copied",
+    )
+
+    # 3. Move-only struct cannot implement a trait with an instance coroutine
+    # method (would borrow move-only self across yield).
+    self._fails(
+      """
+      trait Streamable {
+        func values(): Coroutine<int> {
+          yield 1;
+        }
+      }
+      struct Raii { var v: int; }
+      impl Raii { func __del__() {} }
+      impl Streamable for Raii {}
+      """,
+      "Move-only type 'Raii' cannot implement trait 'Streamable'",
+    )
+
+    # 4. @arena_safe is still enforced for proto/arena-backed implementors.
+    self._fails(
+      """
+      trait Token { func id(): int; }
+      proto Node { var v: int; }
+      impl Token for Node { func id(): int { return self.v; } }
+      """,
+      "annotate the trait with '@arena_safe'",
     )
 
 

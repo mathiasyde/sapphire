@@ -1,7 +1,7 @@
 use sapphire_mir::{
-    AggregateKind, BasicBlock, ConstValue, FuncKind, LocalDecl, Lvalue, MirFunction, MirGlobal,
-    MirProgram, MirSpan, MirType, Operand, Projection, Rvalue, Statement, SwitchTarget, Terminator,
-    MIR_SCHEMA_VERSION,
+    AggregateKind, BasicBlock, Callee, ConstValue, FuncKind, LocalDecl, Lvalue, MirFunction,
+    MirGlobal, MirProgram, MirSpan, MirType, Operand, Projection, Rvalue, Statement, SwitchTarget,
+    Terminator, MIR_SCHEMA_VERSION,
 };
 
 use crate::emitter::{IrEmitter, TextLlvmEmitter};
@@ -149,4 +149,77 @@ fn emits_optional_nested_tag_unwrap_and_none_global() {
         assert!(ir.contains(expected), "missing `{expected}` in:\n{ir}");
     }
     crate::verify_test_util::assert_valid_llvm_ir(&ir);
+}
+
+fn build_optional_extract_program(args: Vec<Operand>) -> MirProgram {
+    MirProgram {
+        schema_version: MIR_SCHEMA_VERSION.to_string(),
+        types: vec![
+            MirType::Int,
+            MirType::Optional { inner: 0 },
+            MirType::Borrow {
+                inner: 1,
+                mutable: true,
+            },
+        ],
+        functions: vec![MirFunction {
+            id: 0,
+            name: "extract_slot".to_string(),
+            kind: FuncKind::Normal,
+            params: vec![1],
+            return_type: 1,
+            locals: vec![LocalDecl::temp(0, 1), LocalDecl::named(1, "slot", 1, true)],
+            blocks: vec![
+                BasicBlock {
+                    id: 0,
+                    statements: vec![],
+                    terminator: Terminator::Call {
+                        callee: Callee::Intrinsic {
+                            name: "Optional.extract".to_string(),
+                        },
+                        args,
+                        dest: Lvalue::local(0),
+                        next_block: 1,
+                        span: MirSpan::default(),
+                    },
+                },
+                BasicBlock {
+                    id: 1,
+                    statements: vec![],
+                    terminator: Terminator::Return,
+                },
+            ],
+            span: MirSpan::default(),
+        }],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn emits_optional_extract_and_rejects_missing_arg() {
+    let program = build_optional_extract_program(vec![Operand::BorrowVar {
+        lvalue: Lvalue::local(1),
+    }]);
+    let ir = TextLlvmEmitter::default()
+        .emit_module(&program, "opt_extract_demo")
+        .expect("emit module");
+    for expected in [
+        "= load { i8, i64 }, ptr %loc_1",
+        "store { i8, i64 } zeroinitializer, ptr %loc_1",
+        "store { i8, i64 } %opt_ext_",
+        "br label %bb1",
+    ] {
+        assert!(ir.contains(expected), "missing `{expected}` in:\n{ir}");
+    }
+    crate::verify_test_util::assert_valid_llvm_ir(&ir);
+
+    let bad = build_optional_extract_program(vec![]);
+    let err = TextLlvmEmitter::default()
+        .emit_module(&bad, "opt_extract_bad")
+        .expect_err("expected arity error");
+    assert!(
+        err.to_string()
+            .contains("Optional.extract expects 1 argument"),
+        "unexpected error: {err}"
+    );
 }

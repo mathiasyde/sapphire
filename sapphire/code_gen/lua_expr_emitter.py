@@ -351,12 +351,16 @@ class LuaExprMixin(LuaCallMixin):
     is_nested_opt_eq = (
       optional_depth(raw_lt) >= 2 or optional_depth(raw_rt) >= 2
     )
-    eq_types = (StructType, TraitType, GenericTypeParameter)
+    def _is_structural_eq_type(t: Any) -> bool:
+      if isinstance(t, TraitType):
+        return not t.is_extern_handle
+      return isinstance(t, (StructType, GenericTypeParameter))
+
     is_none_lit = (
       isinstance(node.left, LiteralNode) and node.left.lit_type == "none"
     ) or (isinstance(node.right, LiteralNode) and node.right.lit_type == "none")
     is_struct_eq = not is_none_lit and (
-      isinstance(lt, eq_types) or isinstance(rt, eq_types)
+      _is_structural_eq_type(lt) or _is_structural_eq_type(rt)
     )
     if not (
       is_nested_opt_eq
@@ -678,13 +682,72 @@ class LuaExprMixin(LuaCallMixin):
       self.visit(node.expr)
       self.emit(", nil, true)")
 
+  def _collect_lua_wrapper_captures(
+    self, node: LambdaNode
+  ) -> list[tuple[str, str]]:
+    """Builds `(param_name, arg_expr)` pairs for explicit and SharedRef caps."""
+    from sapphire.semantics.types import (
+      EnumType,
+      OptionalType,
+      PrimitiveType,
+      RangeType,
+      SharedRefType,
+      StringType,
+      WeakRefType,
+    )
+
+    pairs: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    cap_info = (
+      self.semantic_context.get_closure_captures(node)
+      if self.semantic_context is not None
+      else None
+    )
+    cap_types = cap_info.captured_types if cap_info is not None else {}
+    for cap in node.captures:
+      mangled = self._mangle_name(cap.name)
+      seen.add(mangled)
+      src_expr = self._resolve_var_name(cap.name)
+      if cap.mode == "move":
+        self._record_move(mangled)
+        pairs.append((mangled, src_expr))
+        continue
+      cap_t = cap_types.get(cap.name)
+      base_t = cap_t.base_type if isinstance(cap_t, OptionalType) else cap_t
+      if isinstance(base_t, SharedRefType):
+        arg_expr = f"_SP_RT._retain_shared_ref({src_expr})"
+      elif isinstance(
+        base_t, (PrimitiveType, StringType, EnumType, RangeType, WeakRefType)
+      ):
+        arg_expr = src_expr
+      else:
+        arg_expr = f"_SP_RT._sapphire_copy({src_expr})"
+      pairs.append((mangled, arg_expr))
+    pairs.extend(
+      (sc, f"_SP_RT._retain_shared_ref({sc})")
+      for sc in self._find_captured_shared_refs(node)
+      if sc not in seen
+    )
+    return pairs
+
+  def _resolve_lua_lambda_ret_types(
+    self, node: LambdaNode, lam_t: Any
+  ) -> list[Any]:
+    """Resolves Lua return type list for a lambda expression."""
+    from sapphire.semantics.types import FunctionType, MultiReturnType
+
+    if node.return_type is not None:
+      return [node.return_type]
+    if isinstance(lam_t, FunctionType):
+      if isinstance(lam_t.return_type, MultiReturnType):
+        return list(lam_t.return_type.types)
+      if lam_t.return_type is not None:
+        return [lam_t.return_type]
+    return []
+
   def visit_LambdaNode(self, node: LambdaNode) -> None:
     from sapphire.code_gen.base_transpiler import is_coroutine_func
-    from sapphire.semantics.types import (
-      CoroutineType,
-      FunctionType,
-      MultiReturnType,
-    )
+    from sapphire.semantics.types import CoroutineType, FunctionType
 
     params = [self._mangle_name(p.name) for p in node.parameters]
     lam_t = self.get_inferred_type(node)
@@ -692,20 +755,15 @@ class LuaExprMixin(LuaCallMixin):
       isinstance(lam_t, FunctionType)
       and isinstance(lam_t.return_type, CoroutineType)
     )
-    lam_ret_types: list[Any] = []
-    if node.return_type is not None:
-      lam_ret_types = [node.return_type]
-    elif isinstance(lam_t, FunctionType):
-      if isinstance(lam_t.return_type, MultiReturnType):
-        lam_ret_types = list(lam_t.return_type.types)
-      elif lam_t.return_type is not None:
-        lam_ret_types = [lam_t.return_type]
+    lam_ret_types = self._resolve_lua_lambda_ret_types(node, lam_t)
 
     # Hoist non-capturing, non-coroutine lambdas inside function/method bodies
     # to module scope so LuaJIT executes a constant upvalue load (`UGET`)
     # instead of allocating a fresh closure (`NYI: bytecode FNEW`) on every
     # call/frame (e.g., `entries.sort(by = ...)` inside 60 FPS draw loops).
-    can_hoist = self._can_hoist_lambda(node, is_coro=is_coro)
+    can_hoist = not node.captures and self._can_hoist_lambda(
+      node, is_coro=is_coro
+    )
     if can_hoist:
       hoist_idx = len(self._hoisted_lambdas) + 1
       hoist_sym = (
@@ -741,9 +799,10 @@ class LuaExprMixin(LuaCallMixin):
       self.emit(hoist_sym)
       return
 
-    sref_caps = self._find_captured_shared_refs(node)
-    if sref_caps:
-      self.emit(f"(function({', '.join(sref_caps)})")
+    wrapper_caps = self._collect_lua_wrapper_captures(node)
+    if wrapper_caps:
+      cap_params = ", ".join(p_name for p_name, _ in wrapper_caps)
+      self.emit(f"(function({cap_params})")
       self.indent()
       self.newline()
       self.emit(f"return function({', '.join(params)})")
@@ -753,6 +812,7 @@ class LuaExprMixin(LuaCallMixin):
     with (
       self.scoped_function_state(),
       self.bind_var_param_boxes(node.parameters, "[1]", inherit_outer=True),
+      self.shadow_local_names([c.name for c in node.captures]),
     ):
       self._current_return_types = lam_ret_types
       if is_coro:
@@ -791,14 +851,12 @@ class LuaExprMixin(LuaCallMixin):
         )
     self.dedent()
     self.newline()
-    if sref_caps:
+    if wrapper_caps:
       self.emit("end")
       self.dedent()
       self.newline()
-      sref_args = ", ".join(
-        f"_SP_RT._retain_shared_ref({c})" for c in sref_caps
-      )
-      self.emit(f"end)({sref_args})")
+      cap_args = ", ".join(arg_expr for _, arg_expr in wrapper_caps)
+      self.emit(f"end)({cap_args})")
     else:
       self.emit("end)")
 

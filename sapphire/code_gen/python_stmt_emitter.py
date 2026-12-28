@@ -740,6 +740,8 @@ class PythonStmtMixin(PythonStmtLiftingMixin, PythonControlFlowMixin):
     if self._try_emit_lazy_assert_stmt(expr):
       return
     self._lift_match_expressions(expr)
+    if id(expr) in self._lifted_short_circuits:
+      return
     self.newline()
     self.record_line(line if line is not None else expr.start_line)
     if not self._try_emit_plain_container_stmt(expr):

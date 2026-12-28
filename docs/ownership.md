@@ -60,9 +60,9 @@ copy and whether it owns external resources:
 
 | Tier | Types | `let b = a;` / `var b = a;` | Pass to `func(x)` | Put in `arr.push(x)` |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. Trivially copyable** | `int`, `float`, `bool`, `String`, `enum`, `Range`, `WeakRef<T>`, `[T; N]` / `T?` of Tier 1 | Copies value | Copies value | Copies value |
-| **2. Copyable non-trivial** | Plain `struct`, `trait`, `[T]`, `[K: V]` (no `__del__` or `Ref`) | Scoped borrow (`let` read-only, `var` mutable; freezes `a`) | Read-only borrow (free) | Moves local `x`; borrowed param needs `copy x` |
-| **3. Move-only resources** | Structs with `__del__()`, `Ref<T>`, `Arena`, `Coroutine<T>`, structs/collections/optionals containing them | Compile error: write `move a` (or `copy a` if `__copy__` or `Ref<copyable>` exists) | Read-only borrow (free) | Requires explicit `move x` |
+| **1. Trivially copyable** | `int`, `float`, `bool`, `String`, `enum`, `Range`, `WeakRef<T>`, `@extern trait`, `[T; N]` / `T?` of Tier 1 | Copies value | Copies value | Copies value |
+| **2. Copyable non-trivial** | Plain `struct`, `[T]`, `[K: V]` (no `__del__`, `Ref`, or `trait`) | Scoped borrow (`let` read-only, `var` mutable; freezes `a`) | Read-only borrow (free) | Moves local `x`; borrowed param needs `copy x` |
+| **3. Move-only resources** | Structs with `__del__()`, `trait` values, `Ref<T>`, `Arena`, `Coroutine<T>`, structs/collections/optionals containing them | Compile error: write `move a` (or `copy a` if `__copy__` or `Ref<copyable>` exists) | Read-only borrow (free) | Requires explicit `move x` |
 | **4. Explicit shared / arena** | `SharedRef<T>`, `proto` in `Arena` | `SharedRef`: `.share()` or `move`; `proto`: handle copy inside arena | Read-only borrow / handle | `SharedRef`: `.share()` or `move`; `proto`: stays in arena |
 
 Why four tiers instead of one rule for everything?
@@ -248,7 +248,7 @@ several of these antipatterns):
 
 | Antipattern (copies or fails) | Idiomatic zero-copy Sapphire |
 | :--- | :--- |
-| `var row = map.get(y) ?? {}; row[x] = v; map[y] = row;` | `if var row ?= map.get(y) { row[x] = v; } else { map[y] = { x: v }; }` |
+| `var row = map.get(y) ?? {}; row[x] = v; map[y] = row;` | `var row = map.get_or_insert(y, {}); row[x] = v;` (or `if var row ?= map.get(y) { ... }`) |
 | `var p = copy arr[i]; p.update(dt); arr[i] = p;` | `arr[i].update(dt);` or `var p = arr[i]; p.update(dt);` |
 | `var p = copy opt_arr[i]; p?.update(dt); opt_arr[i] = p;` | `opt_arr[i]?.update(dt);` or `if var p ?= opt_arr[i] { p.update(dt); }` |
 | `for k in map.keys() { ... map[k] ... }` (read-only) | `for k, _ in map { ... }` or `for var k, v in map { v.update(dt); }` |
@@ -275,6 +275,17 @@ returning `x` from a function.
   parameter `p` is only *borrowed* from the caller—the function does not own
   `p`, so it cannot give `p` away to `dst`. Write `dst.push(copy p)` to store a
   duplicate explicitly.
+* **Consuming parameter (`func store(move p: Pos, var dst: [Pos])`):** Declaring
+  a parameter `move` (or `move var` for local mutability inside the callee)
+  transfers ownership into the callee. Callers write `store(move p, dst)` for
+  lvalues or pass fresh rvalues directly (`store(Pos { x = 1, y = 2 }, dst)`),
+  and the callee can `move` the parameter into structs, collections, or return
+  values—or let callee scope exit drop it cleanly. Tier 1 values (including
+  `String`, which is an immutable `O(1)` handle) cannot be declared `move`.
+* **Consuming optional unwraps (`guard let x ?= move opt`, `if var x ?=
+  self.head.extract()`):** Placing `move opt` or an owned rvalue like
+  `.extract()` on the right-hand side of `?=` moves the unwrapped payload into
+  an owned local binding rather than borrowing the source optional.
 
 ```sapphire
 struct Pos {
@@ -440,8 +451,15 @@ Sapphire enforces two straightforward rules to prevent dangling references:
   `float`, `bool`, `String`, `enum`, `Range`, `WeakRef<T>`, and fixed-size
   Tier 1 arrays) by value—and implicitly retain (`.share()`) captured
   `SharedRef<T>` / `SharedRef<T>?` handles on creation and release them on
-  drop—but cannot capture `var` locals or non-copyable stack borrows
+  drop—but cannot implicitly capture `var` locals or non-copyable stack borrows
   (`E_BORROW_ESCAPE`).
+* **Explicit capture lists (`[move cfg, copy count] (x: int) -> ...`):** To
+  capture an owned non-RAII Tier 2 value (struct, array, map, `SharedRef<T>`)
+  or snapshot a mutable `var` primitive into an escaping closure, list each
+  capture explicitly with `move` or `copy`. Captured bindings are immutable
+  inside the closure body (use `SharedRef<T>` for shared state across
+  callbacks); RAII/move-only types (`__del__()`, `Ref<T>`, `Arena`,
+  `Coroutine<T>`, `Trait`) and `proto` handles remain excluded.
 
 ```sapphire
 func make_greeter(prefix: String): (String) -> String {
@@ -449,9 +467,18 @@ func make_greeter(prefix: String): (String) -> String {
   return name -> f"{tag}: {name}";
 }
 
+func make_offset_adder(var start: int): (int) -> int {
+  let cb = [copy start] (delta: int) -> start + delta;
+  start = 999; // does not affect the snapshotted closure
+  return cb;
+}
+
 func main() {
   let greet = make_greeter("Hello");
-  print(greet("Sapphire"));
+  var n = 10;
+  let add = make_offset_adder(n);
+  let msg = greet("Sapphire");
+  print(f"{msg} {add(5)}");
 }
 ```
 

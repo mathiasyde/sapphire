@@ -112,7 +112,8 @@ class CollectionArrayMixin:
       if isinstance(sym, VariableSymbol) and not sym.is_mutable:
         checker.error(
           f"Cannot invoke {action_desc} '{method_label}' on constant "
-          f"variable '{r}'."
+          f"variable '{r}'.",
+          hint=BorrowChecker._closure_capture_hint(sym),
         )
       else:
         immut = BorrowChecker.find_immutable_target_in_chain(checker, receiver)

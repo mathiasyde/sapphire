@@ -38,8 +38,6 @@ from .schema import (
   BinaryOpRvalue,
   BinOp,
   BlockId,
-  BorrowType,
-  BorrowVarOperand,
   ConstOperand,
   CopyOperand,
   FieldProj,
@@ -138,6 +136,12 @@ class _MirStmtLoweringMixin:
       expr: ASTNode,
       span: MirSpan,
     ) -> tuple[Lvalue, TypeId, TypeId] | None: ...
+    def _try_lower_mut_borrowed_var_decl(
+      self, fb: _FunctionBuilder, decl: VarDeclNode, span: MirSpan
+    ) -> bool: ...
+    def _try_lower_discarded_map_get_or_insert(
+      self, fb: _FunctionBuilder, expr: ASTNode, span: MirSpan
+    ) -> bool: ...
     def _lower_index_assign(
       self,
       fb: _FunctionBuilder,
@@ -248,7 +252,10 @@ class _MirStmtLoweringMixin:
     if isinstance(stmt.expr, MatchExprNode):
       self._lower_match(fb, stmt.expr, dest_lvalues=None, dest_type_ids=None)
       return
+    span = self._span(stmt)
     with fb.temp_scope():
+      if self._try_lower_discarded_map_get_or_insert(fb, stmt.expr, span):
+        return
       self._lower_expr(fb, stmt.expr)
 
   def _resolve_var_binding_type(
@@ -277,65 +284,6 @@ class _MirStmtLoweringMixin:
       if expr_t is not None:
         return self._intern_sema_type(expr_t, decl)
     raise self._error(f"Could not resolve type for variable '{name}'", decl)
-
-  def _try_lower_mut_borrowed_var_decl(
-    self, fb: _FunctionBuilder, decl: VarDeclNode, span: MirSpan
-  ) -> bool:
-    """Lowers `var` declarations marked as scoped local borrows in-place."""
-    if not (
-      decl.is_mutable
-      and decl in self._ctx.borrowed_decls
-      and len(decl.names) == 1
-      and len(decl.exprs) == 1
-      and decl.names[0] != "_"
-    ):
-      return False
-    name = decl.names[0]
-    expr = decl.exprs[0]
-    with fb.temp_scope():
-      # `var opt = container.get(k)` yields `Optional<borrow var V>` directly.
-      coll_mut = self._try_lower_collection_get_mut_unwrap(fb, expr, span)
-      if coll_mut is not None:
-        opt_borrow_lv, opt_borrow_tid, _ = coll_mut
-        lid = fb.alloc_local(
-          opt_borrow_tid,
-          name=name,
-          mutable=False,
-          is_borrowed_local=True,
-          span=span,
-        )
-        fb.emit(
-          AssignStmt(
-            lvalue=Lvalue(local=lid),
-            rvalue=UseRvalue(CopyOperand(opt_borrow_lv)),
-            span=span,
-          )
-        )
-        fb.bind_local(name, lid)
-        return True
-      mut_lv = self._try_resolve_mut_lvalue(fb, expr)
-      if mut_lv is not None:
-        target_lv, inner_tid = mut_lv
-        borrow_tid = self._interner.intern(
-          BorrowType(inner=inner_tid, mutable=True)
-        )
-        lid = fb.alloc_local(
-          borrow_tid,
-          name=name,
-          mutable=False,
-          is_borrowed_local=True,
-          span=span,
-        )
-        fb.emit(
-          AssignStmt(
-            lvalue=Lvalue(local=lid),
-            rvalue=UseRvalue(BorrowVarOperand(target_lv)),
-            span=span,
-          )
-        )
-        fb.bind_local(name, lid)
-        return True
-    return False
 
   def _lower_var_decl(self, fb: _FunctionBuilder, decl: VarDeclNode) -> None:
     if (
@@ -384,10 +332,19 @@ class _MirStmtLoweringMixin:
     with fb.temp_scope():
       evaluated: list[tuple[str, TypeId, Operand]] = []
       for idx, name in enumerate(decl.names):
+        if (
+          name == "_"
+          and idx < len(decl.exprs)
+          and self._try_lower_discarded_map_get_or_insert(
+            fb, decl.exprs[idx], span
+          )
+        ):
+          continue
         tid = self._resolve_var_binding_type(decl, idx, name)
         if idx < len(decl.exprs):
-          expr = decl.exprs[idx]
-          op, actual_tid = self._lower_expr(fb, expr, expected_tid=tid)
+          op, actual_tid = self._lower_expr(
+            fb, decl.exprs[idx], expected_tid=tid
+          )
           op, _ = self._coerce_operand(fb, op, actual_tid, tid, span)
         else:
           op = self._zero_const_for_type(tid, decl)
@@ -398,10 +355,7 @@ class _MirStmtLoweringMixin:
           continue
         needs_drop = self._type_needs_drop(tid)
         lid = fb.alloc_local(
-          tid,
-          name=name,
-          mutable=decl.is_mutable,
-          needs_drop=needs_drop,
+          tid, name=name, mutable=decl.is_mutable, needs_drop=needs_drop,
           span=span,
         )
         if needs_drop:

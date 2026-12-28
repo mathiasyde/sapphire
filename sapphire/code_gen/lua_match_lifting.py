@@ -57,6 +57,54 @@ else:
 class LuaMatchLiftingMixin(_LuaTranspilerBase):
   """Lifts Sapphire match expressions into flat Lua control flow."""
 
+  def _lift_call_node(self, node: CallNode) -> None:
+    """Lifts optional-extract, var-param, and eval-order CallNodes in Lua."""
+    from sapphire.semantics.types import MultiReturnType
+
+    if self._is_optional_extract_call(node):
+      if id(node) not in self._lifted_short_circuits:
+        self._emit_lifted_optional_extract(node)
+      return
+    if self._is_map_get_or_insert_call(node):
+      if id(node) not in self._lifted_short_circuits:
+        self._emit_lifted_map_get_or_insert(node)
+      return
+    if self._call_has_var_param_slots(node):
+      if (
+        id(node) not in self._lifted_short_circuits
+        and id(node) not in self._lifted_multi_calls
+      ):
+        self._emit_lifted_var_call(node)
+      return
+    c_res = self.get_call_resolution(node)
+    ret_t = self.get_inferred_type(node)
+    # Lift out-of-order named-argument calls into straight-line `local`
+    # temps rather than emitting an inline `(function() ... end)()` IIFE
+    # in expression position (FNEW aborts LuaJIT 2.1 trace compilation).
+    if (
+      c_res is not None
+      and c_res.requires_eval_order_temps
+      and c_res.resolved_arguments is not None
+      and not isinstance(ret_t, MultiReturnType)
+      and id(node) not in self._lifted_short_circuits
+      and id(node) not in self._lifted_multi_calls
+    ):
+      self._emit_lifted_eval_order_call(node, c_res)
+      return
+    any_arg_liftable = any(
+      self._contains_liftable_expr(arg.expr, include_moves=False)
+      for arg in node.arguments
+    )
+    if isinstance(node.callee, MemberAccessNode):
+      self._lift_match_expressions(node.callee.receiver)
+      if any_arg_liftable and self._can_hoist_member_receiver(node.callee):
+        self._hoist_expr_temp(node.callee.receiver)
+    else:
+      self._lift_match_expressions(node.callee)
+      if any_arg_liftable and self._can_hoist_call_callee(node):
+        self._hoist_expr_temp(node.callee)
+    self._lift_sequence_ltr([arg.expr for arg in node.arguments])
+
   def _lift_match_expressions(self, node: Any) -> None:
     """Lifts MatchExprNode and IIFE-prone short-circuit/optional expressions."""
     from sapphire.parser.ast import (
@@ -202,7 +250,13 @@ class LuaMatchLiftingMixin(_LuaTranspilerBase):
             self.semantic_context.record_type(recv_id, orig_t)
           node.callee.receiver = recv_id
           node.callee.is_optional = False
-          if self._call_has_var_param_slots(node):
+          if self._is_map_get_or_insert_call(node):
+            self._emit_lifted_map_get_or_insert(node)
+            goi_res = self._lifted_short_circuits.pop(id(node), None)
+            if goi_res is not None:
+              self.newline()
+              self.emit(f"{res_var} = {goi_res}")
+          elif self._call_has_var_param_slots(node):
             self._emit_lifted_var_call(node)
             var_res = self._lifted_short_circuits.pop(id(node), None)
             if var_res is not None:
@@ -224,45 +278,8 @@ class LuaMatchLiftingMixin(_LuaTranspilerBase):
         self._lifted_short_circuits[id(node)] = res_var
       return
 
-    if isinstance(node, CallNode) and self._call_has_var_param_slots(node):
-      if (
-        id(node) not in self._lifted_short_circuits
-        and id(node) not in self._lifted_multi_calls
-      ):
-        self._emit_lifted_var_call(node)
-      return
-
     if isinstance(node, CallNode):
-      from sapphire.semantics.types import MultiReturnType
-
-      c_res = self.get_call_resolution(node)
-      ret_t = self.get_inferred_type(node)
-      # Lift out-of-order named-argument calls into straight-line `local`
-      # temps rather than emitting an inline `(function() ... end)()` IIFE
-      # in expression position (FNEW aborts LuaJIT 2.1 trace compilation).
-      if (
-        c_res is not None
-        and c_res.requires_eval_order_temps
-        and c_res.resolved_arguments is not None
-        and not isinstance(ret_t, MultiReturnType)
-        and id(node) not in self._lifted_short_circuits
-        and id(node) not in self._lifted_multi_calls
-      ):
-        self._emit_lifted_eval_order_call(node, c_res)
-        return
-      any_arg_liftable = any(
-        self._contains_liftable_expr(arg.expr, include_moves=False)
-        for arg in node.arguments
-      )
-      if isinstance(node.callee, MemberAccessNode):
-        self._lift_match_expressions(node.callee.receiver)
-        if any_arg_liftable and self._can_hoist_member_receiver(node.callee):
-          self._hoist_expr_temp(node.callee.receiver)
-      else:
-        self._lift_match_expressions(node.callee)
-        if any_arg_liftable and self._can_hoist_call_callee(node):
-          self._hoist_expr_temp(node.callee)
-      self._lift_sequence_ltr([arg.expr for arg in node.arguments])
+      self._lift_call_node(node)
       return
 
     if isinstance(node, StructInitializerNode):

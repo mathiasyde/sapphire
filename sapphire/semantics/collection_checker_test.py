@@ -233,18 +233,69 @@ class TestCollectionChecker(unittest.TestCase):
       """)
       self.assertIn("void", err.lower())
 
-    for expr in (
-      'let dup = m.insert("a", move r);',
-      'let dup = m.get_or_insert("a", move r);',
-    ):
-      err = self._check_error(res_decl + f"""
-      func bad() {{
-        var m: [String: Res] = {{}};
-        var r = Res {{ id = 1 }};
-        {expr}
-      }}
-      """)
-      self.assertIn("void", err.lower())
+    err_ins = self._check_error(res_decl + """
+    func bad() {
+      var m: [String: Res] = {};
+      var r = Res { id = 1 };
+      let dup = m.insert("a", move r);
+    }
+    """)
+    self.assertIn("void", err_ins.lower())
+
+    # Returning or storing move-only get_or_insert without local borrow fails
+    err_goi_ret = self._check_error(res_decl + """
+    func bad(): Res {
+      var m: [String: Res] = {};
+      var r = Res { id = 1 };
+      return m.get_or_insert("a", move r);
+    }
+    """)
+    self.assertIn("move-only", err_goi_ret)
+
+    # Scoped local borrow of move-only get_or_insert is valid and freezes map
+    self._check_ok(res_decl + """
+    func ok_goi() {
+      var m: [String: Res] = {};
+      var r1 = Res { id = 1 };
+      var h = m.get_or_insert("a", move r1);
+      h.id += 1;
+      // NLL unfreezes `m` after last use of `h`.
+      m.clear();
+      let ro = m.get_or_insert("b", Res { id = 2 });
+      let _ = ro.id + m.size();
+    }
+    """)
+
+    # Mutating frozen map while get_or_insert local borrow is live fails
+    err_goi_frozen = self._check_error(res_decl + """
+    func bad() {
+      var m: [String: Res] = {};
+      var h = m.get_or_insert("a", Res { id = 1 });
+      m.clear();
+      let _ = h.id;
+    }
+    """)
+    self.assertIn("frozen", err_goi_frozen)
+
+    # Conditional `move r` in default marks `r` moved after get_or_insert
+    err_goi_moved = self._check_error(res_decl + """
+    func bad() {
+      var m: [String: Res] = {};
+      var r = Res { id = 1 };
+      m.get_or_insert("a", move r);
+      let _ = r.id;
+    }
+    """)
+    self.assertIn("moved", err_goi_moved.lower())
+
+    # Returning copyable Tier 2 get_or_insert directly without `copy` fails
+    err_goi_tier2 = self._check_error("""
+    func bad(): [int: int] {
+      var grid: [int: [int: int]] = {};
+      return grid.get_or_insert(0, {});
+    }
+    """)
+    self.assertIn("copy", err_goi_tier2)
 
     # .first() / .last() / .get() on move-only elements rejected when owned
     for expr in (

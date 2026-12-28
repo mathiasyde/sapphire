@@ -40,14 +40,16 @@ evaluation`** (still weighing whether the change is worth adding), and
 | P0 | [Non-owning `Ref<T>` borrows in function parameters](#non-owning-reft-borrows-in-function-parameters) | Implemented |
 | P0 | [Branch-aware `if` and `else` NLL unfreezing](#branch-aware-if-and-else-nll-unfreezing) | Implemented |
 | P0 | [Field-path closure capture aliasing and local constant index disjointness](#field-path-closure-capture-aliasing-and-local-constant-index-disjointness) | Implemented |
-| P0 | [Consuming parameters and consuming optional unwraps](#consuming-parameters-and-consuming-optional-unwraps) | Needs design |
-| P0 | [Optional ownership extraction (`opt.take()`)](#optional-ownership-extraction-opttake) | Needs design |
-| P0 | [Move-only traits (`Trait` move-only by default vs. `@move_only trait`)](#move-only-traits) | Needs design |
-| P0 | [Escaping closure value and move captures](#escaping-closure-value-and-move-captures) | Needs design |
-| P0 | [Lazy and in-place `map.get_or_insert`](#lazy-and-in-place-mapget_or_insert) | Needs design |
+| P0 | [Opaque `@extern` host handles](#opaque-extern-host-handles) | Implemented |
+| P0 | [Move-only traits (`Trait` move-only by default)](#move-only-traits) | Implemented |
+| P0 | [Consuming parameters and consuming optional unwraps](#consuming-parameters-and-consuming-optional-unwraps) | Implemented |
+| P0 | [Optional ownership extraction (`opt.extract()`)](#optional-ownership-extraction-optextract) | Implemented |
+| P0 | [Escaping closure value and move captures](#escaping-closure-value-and-move-captures) | Implemented |
+| P0 | [Lazy and in-place `map.get_or_insert`](#lazy-and-in-place-mapget_or_insert) | Implemented |
 | P1 | [First-class `Set<T>` collection](#first-class-set-collection) | Ready |
 | P1 | [`std.random` seedable PRNG](#seedable-random-number-generator) | Ready |
 | P1 | [CLI argument passthrough in `sapphire run`](#cli-argument-passthrough-in-sapphire-run) | Ready |
+| P1 | [Scoped local borrows of move-only lvalues](#scoped-local-borrows-of-move-only-lvalues) | Needs design |
 | P1 | [Tagged sum types (`union`)](#tagged-sum-types-union) | Needs design |
 | P1 | [Generic trait bounds](#generic-trait-bounds) | Needs design |
 | P1 | [Value-type struct map and set keys](#value-type-struct-map-and-set-keys) | Needs design |
@@ -58,9 +60,7 @@ evaluation`** (still weighing whether the change is worth adding), and
 | P1 | [Directory and path utilities (`std.fs` / `std.path`)](#directory-and-path-utilities) | Needs design |
 | P1 | [JSON and structured serialization (`std.json`)](#json-and-structured-serialization) | Needs design |
 | P2 | [Zero-allocation lowering for `map.keys()` and `map.values()` loops](#zero-allocation-lowering-for-mapkeys-and-mapvalues-loops) | Ready |
-| P2 | [Opaque `@extern` host handles](#opaque-extern-host-handles) | Needs design |
 | P2 | [Project manifest and package management (`sapphire.toml`)](#project-manifest-and-package-management) | Needs design |
-| P2 | [Static partial field moves and move-only local borrows](#static-partial-field-moves-and-move-only-local-borrows) | Needs design |
 | P2 | [Iterative mutable cursor rebinding](#iterative-mutable-cursor-rebinding) | Needs design |
 | P2 | [Generic trait methods](#generic-trait-methods) | Needs design |
 | P2 | [Concrete `impl` specialization (`impl Box<int>`)](#concrete-impl-specialization-impl-boxint) | Needs design |
@@ -73,6 +73,8 @@ evaluation`** (still weighing whether the change is worth adding), and
 | P3 | [Native platform targets and debug info (Windows x64, WASM, DWARF/PDB)](#native-platform-targets-and-debug-info) | Needs design |
 | P3 | [Open-boundary dynamic trait objects (`Dynamic<Trait>`)](#open-boundary-dynamic-trait-objects) | Needs design |
 | P3 | [Share-nothing isolate concurrency](#share-nothing-isolate-concurrency) | Needs design |
+| P3 | [Static partial field moves](#static-partial-field-moves) | Under evaluation |
+| P3 | [Trait inheritance and supertraits](#trait-inheritance-and-supertraits) | Under evaluation |
 | P3 | [Operator overloading](#operator-overloading) | Under evaluation |
 | P3 | [Leading-underscore privacy (`_field`) and `__init__`](#leading-underscore-privacy-_field-and-__init__) | Under evaluation |
 | — | [First-class reference types](#first-class-reference-types) | Rejected |
@@ -92,38 +94,58 @@ evaluation`** (still weighing whether the change is worth adding), and
   changes are required because monomorphization completes before MIR emission.
 * **Context**: Sapphire supports parametric generics (`struct RingBuffer<T>`,
   `func identity<T>(val: T): T`) via compile-time monomorphization, but type
-  parameters cannot yet declare trait constraints such as `<T: Comparable>`. As
-  a result, reference algorithms and ordered containers (`bubble_sort`,
-  `quick_sort`, `merge_sort`, `binary_search`, `BinarySearchTree`) currently
-  use concrete `int` types or explicit comparator lambdas.
-* **Decision**: Add **definition-site checked** trait-bound generics
-  (`func sort<T: Comparable>(var arr: [T])`), enforced once at the generic
+  parameters cannot yet declare constraints such as `<T: Drawable>` or
+  `<T: Ordered>`. As a result, reference algorithms and ordered containers
+  (`bubble_sort`, `quick_sort`, `merge_sort`, `binary_search`,
+  `BinarySearchTree`) currently use concrete `int` types or explicit comparator
+  lambdas. Unlike Rust, Sapphire currently has **no built-in prelude traits**:
+  structural `==`/`!=`, built-in `<`/`>` ordering, and map keyability are
+  compiler-known structural properties rather than primitive `impl` blocks.
+* **Decision**: Add **definition-site checked** generic bounds
+  (`func draw_all<T: Drawable>(items: [T])`,
+  `func sort<T: Ordered>(var arr: [T])`), enforced once at the generic
   declaration during semantic analysis before monomorphization while preserving
   zero-vtable static dispatch:
   * **Definition-site body checking**: Generic bodies are type-checked once
-    against their declared trait bounds rather than duck-typed at each
-    instantiation site, surfacing errors immediately in the LSP and
-    `sapphire check --json`. Unbounded `<T>` parameters remain valid for
-    universal operations (passing by reference, moving, storing in structs or
-    collections), while methods and operators require explicit bounds.
+    against their declared bounds rather than duck-typed at each instantiation
+    site, surfacing errors immediately in the LSP and `sapphire check --json`.
+    Unbounded `<T>` parameters remain valid for universal operations (passing by
+    reference, moving, storing in structs or collections), while methods and
+    operators require explicit bounds.
   * **In-place bound syntax**: Declare bounds directly on type parameters in
     generic functions, structs, traits, and `impl` blocks—using in-place
     binding (`impl Container<T: Equatable>`) to stay consistent with Sapphire's
     existing `impl Stack<T>` syntax rather than adopting Rust's redundant
     leading binder (`impl<T: Equatable> Container<T>`). Combine multiple bounds
     with `+` (for example, `func render<T: Drawable + Serializable>(item: T)`).
-  * **Minimal built-in traits**: Keep built-in generic traits focused on core
-    algorithmic contracts (`Comparable`, `Equatable`) for primitives (`int`,
-    `float`, `String`) and user structs, rather than introducing a broad
-    `std.ops` operator-trait hierarchy (see
-    [Operator overloading](#operator-overloading)). Check bounds consistently
-    across generic structs, `impl` blocks, and functions.
-  * **Native LLVM backend optimization**: In the Phase 2 Rust/LLVM AOT
-    compiler, monomorphized generic instantiations with identical ABI and
-    machine representation (for example, helpers over distinct `Ref<T>`,
-    `SharedRef<T>`, or `proto` handle types) may undergo LLVM
-    function-equivalence coalescing (as in Carbon) to reduce binary size and
-    compile time without affecting surface semantics.
+  * **Zero built-in prelude traits — structural capability constraints**:
+    Because Sapphire omits built-in prelude traits, magic `impl` blocks on
+    primitives, and `#[derive]` boilerplate, keep `trait` declarations purely
+    user-defined nominal interfaces and introduce a small closed set of
+    **bound-only structural constraints** (valid only in `<T: ...>` bounds,
+    never as erased runtime trait types or `impl` targets):
+    * `Equatable`: any type supporting built-in `==`/`!=` (`int`, `float`,
+      `bool`, `String`, `enum`, plain value structs/unions).
+    * `Ordered`: any type supporting built-in `<`/`<=`/`>`/`>=` (`int`, `float`,
+      `String`; implies `Equatable`).
+    * `Numeric`: numeric arithmetic types (`int`, `float`, and future
+      fixed-width numerics; implies `Ordered`), replacing unconstrained `<T>`
+      stubs in `std.math`.
+    * `Keyable`: any valid `[K: V]` or `Set<K>` key type (implies `Equatable`),
+      unlocking generic map/set wrappers such as `LruCache<K: Keyable, V>`.
+    This avoids introducing a `std.ops` operator-trait hierarchy (see
+    [Operator overloading](#operator-overloading)), avoids backdoor operator
+    overloading, and decouples a `Self` type keyword from built-in operators.
+    Custom ordering on user structs continues to use explicit comparators
+    (`by: (T, T) -> int`, matching `Array.sort`), while trait inheritance is
+    tracked separately in
+    [Trait inheritance and supertraits](#trait-inheritance-and-supertraits).
+  * **Native LLVM backend optimization**: In the Rust/LLVM native AOT compiler,
+    monomorphized generic instantiations with identical ABI and machine
+    representation (for example, helpers over distinct `Ref<T>`, `SharedRef<T>`,
+    or `proto` handle types) may undergo LLVM function-equivalence coalescing
+    (as in Carbon) to reduce binary size and compile time without affecting
+    surface semantics.
 * **Non-goals**: Do not introduce a secondary duck-typed `template` mode,
   facet/rewrite constraint machinery, or witness-table dynamic generic
   dispatch; dynamic vtables remain strictly isolated to `Dynamic<Trait>` at
@@ -147,6 +169,22 @@ evaluation`** (still weighing whether the change is worth adding), and
   explicit object-safety rejection for `Dynamic<Trait>`. In `0.1`, parameterize
   the trait itself instead (`trait Mapper<U> { func map(x: U): U; }`).
 
+### Trait inheritance and supertraits
+
+* **Status**: Under evaluation.
+* **Priority**: `P3` — Deferred until real-world trait hierarchies demonstrate
+  clear need beyond combining bounds at generic call sites
+  (`<T: Drawable + Animatable>`). Pure frontend work with zero MIR changes.
+* **Context**: Traits cannot currently declare supertraits (for example,
+  `trait Animated: Drawable` requiring every `Animated` implementor to also
+  implement `Drawable`). Combining bounds with `+` in
+  [Generic trait bounds](#generic-trait-bounds) already expresses multi-trait
+  requirements without adding trait inheritance graphs, diamond-supertrait
+  disambiguation, or erased trait up-casting rules.
+* **Decision**: Defer trait inheritance and supertraits for now; revisit only
+  if real-world codebases show recurring boilerplate from repeating trait
+  combinations across generic signatures.
+
 ### Concrete `impl` specialization (`impl Box<int>`)
 
 * **Status**: Needs design.
@@ -166,38 +204,25 @@ evaluation`** (still weighing whether the change is worth adding), and
 
 ### Move-only traits
 
-* **Status**: Needs design.
+* **Status**: Implemented.
 * **Priority**: `P0` — Major ownership blocker in real-world code: polymorphic
   types (game scenes, entities, stateful systems) routinely hold a
-  `Coroutine<T>?`, `Ref<T>`, `Arena`, or `__del__()` handle, which today
-  disqualifies them from implementing any `trait` without fake `__copy__` hooks
-  or `SharedRef` wrappers. Zero native backend cost: `trait_lowering` already
-  stores `TraitUnion` variants in `Optional` slots with per-variant RAII drops.
-* **Context**: In `0.1`, trait values are copyable via explicit `copy` and
-  cannot erase move-only ownership: implementing a `trait` for a move-only
-  `struct` (defining `__del__()` or holding `Ref<T>`, `Arena`, or
-  `Coroutine<T>`) is rejected at compile time so trait-typed bindings never
-  cause duplicate destruction. Callers needing polymorphism over move-only
-  types (such as game states holding `Coroutine?` fields) currently use generic
-  `<T>` functions, fake `__copy__()` hooks, or `SharedRef` wrappers.
-* **Design options**:
-  1. **Move-only erased `Trait` values by default (Recommended — zero new
-     annotations)**: Make type-erased `Trait` values move-only by default in
-     post-`0.1`. Any struct (including RAII / `Coroutine?` structs) can then
-     implement any `trait` without new annotations. Copying a *concrete*
-     copyable struct *before* trait coercion (`EventData { initiator = copy
-     player }`) continues to work unchanged; only copying an already-erased
-     `Trait`-typed variable (`let b = copy entity;`) is rejected unless the
-     trait explicitly defines a copy method. This avoids annotation bloat and
-     preserves separate compilation in native AOT (no whole-program copyability
-     analysis).
-  2. **Additive `@move_only trait` fallback**: Mirror `@arena_safe trait` so
-     only annotated traits allow move-only implementors and reject `copy` on
-     erased values—useful only if strict `0.1` backwards compatibility on
-     copying erased `Trait` values outweighs adding another trait annotation.
-* **Decision**: Defer ahead of `0.1` stabilization; pair with
-  [Generic trait bounds](#generic-trait-bounds) (`<T: Trait>`) in a dedicated
-  design pass, keeping `Dynamic<Trait>` in Phase 2.
+  `Coroutine<T>?`, `Ref<T>`, `Arena`, or `__del__()` handle, which previously
+  disqualified them from implementing any `trait` without fake `__copy__` hooks
+  or `SharedRef` wrappers.
+* **Shipped behavior**:
+  * Type-erased `Trait` values (other than `@extern trait` host handles) are
+    **move-only** by default, with zero new annotations.
+  * Move-only structs (`__del__()`, `Ref<T>`, `Arena` on `@arena_safe` traits,
+    `Coroutine<T>?`) can implement traits directly (except traits declaring
+    instance coroutine methods, which would borrow move-only `self` across
+    `yield`).
+  * Copying a concrete copyable struct *before* coercion (`copy base`) works
+    unchanged; `copy` on an already-erased `Trait` value is rejected in both
+    the semantic checker and the Python/Rust MIR verifiers.
+  * Python, Lua, and native LLVM (`trait_lowering`) all execute deterministic
+    LIFO RAII teardown on erased trait locals, overwritten `var` slots, and
+    `[Trait]` / `[K: Trait]` containers.
 
 ### Operator overloading
 
@@ -442,7 +467,7 @@ evaluation`** (still weighing whether the change is worth adding), and
 
 ### Lazy and in-place `map.get_or_insert`
 
-* **Status**: Needs design.
+* **Status**: Implemented.
 * **Priority**: `P0` — High-frequency daily friction in nested maps and spatial
   grids: removes repetitive `if var row ?= map.get(y) { ... } else { map[y] =
   ...; }` boilerplate and prevents accidental copy-on-coalesce bugs from
@@ -450,30 +475,41 @@ evaluation`** (still weighing whether the change is worth adding), and
   `Map.insert` MIR intrinsics (with an optional single-lookup native helper).
 * **Context**: `Map` already provides `map.get_or_insert(key, default)`
   ([Built-in types and functions](builtins.md)), which evaluates `default`
-  eagerly on every call and returns by value rather than binding an in-place
-  mutable view. Updating nested maps (such as spatial grids `[int: [int: T]]`)
-  without allocating on cache hits or copying values currently requires an
-  `if var row ?= map.get(y) { row[x] = val; } else { map[y] = { x: val }; }`
-  branch.
+  eagerly on every call and returns by value (or `void` for move-only values)
+  rather than binding an in-place mutable view. Updating nested maps (such as
+  spatial grids `[int: [int: T]]`) without allocating on cache hits or copying
+  values currently requires an `if var row ?= map.get(y) { row[x] = val; } else
+  { map[y] = { x: val }; }` branch.
 * **Decision**: Extend the existing `map.get_or_insert` method (rather than
-  adding a separate `map.get(..., or_insert = ...)` or
-  Rust-style `get_or_insert_mut` API) along two axes:
-  * **Lazy default evaluation**: Evaluate making `default` lazy by default
-    (compiler-desugared short-circuiting so `{}` or `Row {}` only allocates on
-    a missing key), with an optional `lazy: bool = true` named argument (or
-    thunk form) if eager evaluation is ever needed for side-effecting defaults.
+  adding a separate `map.get(..., or_insert = ...)` or Rust-style
+  `get_or_insert_mut` API) along two axes:
+  * **Unconditionally lazy default evaluation**: Make `default` always
+    short-circuiting (matching `??`, `&&`, and `||`) with no `lazy: bool`
+    parameter, so `{}` or `Row {}` only allocates on a missing key. Callers
+    needing eager evaluation can bind `let v = compute();` beforehand. Lower
+    via statement-level desugaring in Lua/Python rather than closures so LuaJIT
+    hot paths emit zero `FNEW` thunks. When `default` contains `move r`, treat
+    `r` as statically moved and drop it on cache hits via drop flags / scoped
+    cleanup.
   * **In-place mutable borrow binding**: Allow `var row = map.get_or_insert(y,
-    {}); row[x] = val;` to bind a scoped mutable borrow backed by container
-    freezing (mirroring `var row = map[y];`), requiring no returnable mutable
-    reference types.
+    {}); row[x] = val;` (and `let row = ...`) to bind a scoped borrow backed by
+    container freezing (mirroring `var row = map[y];`), requiring no returnable
+    mutable reference types and unlocking in-place binding for move-only `V`
+    values as well.
+  * **Optional additive follow-up**: Direct chained indexing on the returned
+    borrow (for example, `grid.get_or_insert(y, {})[x] = val;`) is deferred as
+    an optional additive follow-up so temporary borrow lifetimes and chained
+    lvalue-assignment lowering can be designed separately without blocking the
+    primary scoped-binding workflow.
 
 ### Opaque `@extern` host handles
 
-* **Status**: Needs design.
-* **Priority**: `P2` — Strong ergonomics improvement specifically for Lua and
-  Love2D host interop (eliminates dozens of `copy` calls on `O(1)` userdata
-  handles such as `Image` and `Font`), but scoped to dynamic host bindings
-  rather than pure Sapphire or native AOT workloads.
+* **Status**: Implemented.
+* **Priority**: `P0` — Unblocks [Move-only traits](#move-only-traits) by
+  keeping Love2D host handles (`Image`, `Quad`, `Canvas`, `Font`) `O(1)`
+  copyable when erased `Trait` values become move-only by default, while
+  eliminating dozens of `copy` calls on host userdata in Lua and Love2D
+  codebases.
 * **Context**: Host engine resource handles (`Image`, `Quad`, `Canvas`, `Font`
   in `lib.love2d.graphics`) are currently modeled as regular `trait`s (Tier 2),
   forcing explicit `copy` at dozens of sites in real-world Love2D codebases
@@ -481,8 +517,9 @@ evaluation`** (still weighing whether the change is worth adding), and
   underlying host object.
 * **Decision**: Reuse the existing `@extern` annotation on host handle
   declarations (for example, `@extern trait Image { ... }`) to mark opaque
-  `O(1)` reference-semantics host handles—adding **zero new annotations** and
-  keeping `copy` strictly reserved for allocating deep copies. Do **not** add a
+  host-only `O(1)` reference-semantics handles—adding **zero new annotations**,
+  forbidding user `struct`/`proto` `impl`s of `@extern trait`s, and keeping
+  `copy` strictly reserved for allocating deep copies. Do **not** add a
   `@trivial` annotation for user POD value structs (`Color`, `Rect`, `Vec2`):
   scoped local borrows and implicit moves already minimize `copy` boilerplate
   while keeping all user structs uniformly Tier 2.
@@ -517,38 +554,38 @@ evaluation`** (still weighing whether the change is worth adding), and
   stdlib API for `String` so native AOT scanning loops run in `O(n)` time
   without accidental quadratic indexing.
 
-### Optional ownership extraction (`opt.take()`)
+### Optional ownership extraction (`opt.extract()`)
 
-* **Status**: Needs design.
-* **Priority**: `P0` — Core ownership blocker: `opt.take()` and `replace()`
-  unlock `Ref<T>`-owned linked lists, queues, BST rotations, and RAII field
-  swaps while preserving whole-struct initialization invariants—solving most
-  real-world cases that would otherwise demand partial field moves. Minimal
-  native backend cost: needs only a small `Mem.replace` / swap intrinsic in
-  `sapphire-llvm` so `drop_elaboration` does not double-drop projected lvalues.
-* **Context**: Sapphire's `move` operator intentionally accepts only bare
-  identifiers (`move x`), disallowing partial field moves such as `move
-  self.head` to avoid per-field drop flags and partially moved struct states.
-  However, without an atomic extraction primitive on mutable lvalues,
-  `Ref<Node>?`-based linked lists (`push_front`, `pop_front`), queues, and BST
-  deletions or rotations cannot move a node out of a field while leaving `none`
-  (or a replacement value) behind.
-* **Decision**: Design a built-in `.take(): T?` method on
-  mutable `T?` lvalues (such as `self.head.take()`, covering nested `T??`
-  boxing and boxed `var` parameters) alongside a companion `replace(var slot,
-  new_val)` swap-out primitive for non-optional fields (including `self.field`
-  and structs with `__del__()`). Both preserve whole-struct initialization
-  invariants without partially moved states while unlocking idiomatic
-  `Ref<T>`-owned recursive data structures.
+* **Status**: Implemented.
+* **Priority**: `P0` — Core ownership blocker: `opt.extract()` unlocks
+  `Ref<T>`-owned linked lists, queues, and BST rotations while preserving
+  whole-struct initialization invariants—solving the primary real-world cases
+  that would otherwise demand partial field moves.
+* **Shipped behavior**:
+  * Built-in `.extract(): T?` method on mutable, unfrozen `T?` lvalues
+    (local `var`, `var` parameters, mutable struct fields, `Ref<Struct>` fields,
+    and mutable array/map elements), documented in
+    [Built-in types and functions](builtins.md#optional-t).
+  * Rejects immutable receivers, `SharedRef<T>` paths, optional chaining (`?.`),
+    temporaries, borrowed locals, and frozen lvalues (`E_FROZEN_LVALUE`), while
+    preserving arena and stack-borrow provenance.
+  * Evaluates field/index receivers once in Python/Lua without running
+    `__del__()`, preserves nested `T??` sentinels, and lowers to
+    `@intrinsic(Optional.extract)` in MIR/LLVM (loading the optional bytes and
+    writing `zeroinitializer` to the source slot).
+  * **Omitting a global `replace(...)` built-in**: Kept out of the minimal
+    global built-in set (`print`, `assert`, `range`); recursive links use
+    `opt.extract()`, array swaps use `arr.swap(i, j)`, map extraction uses
+    `map.remove(k)`, and local replacement uses `let old = move x; x = new;`.
 
 ### Consuming parameters and consuming optional unwraps
 
-* **Status**: Needs design.
+* **Status**: Implemented.
 * **Priority**: `P0` — Highest-impact ownership ergonomics upgrade: eliminates
   forced deep copies (such as recursive `clone_ref()` helpers) when factories,
   constructors, or sinks accept owned `Ref<T>`/RAII values or unwrap a `T?` via
-  `guard move x ?= opt`. Zero native backend cost: `drop_elaboration` already
-  tracks owned function parameters from function entry.
+  `guard let x ?= move opt`. Zero native backend cost: `drop_elaboration`
+  already tracks owned function parameters from function entry.
 * **Context**: In `0.1`, all non-primitive parameters are borrowed (`p: T` or
   `var p: T`) and `if let` / `guard let` optional unwraps always produce
   borrowed bindings. As a result, helper constructors building recursive
@@ -557,53 +594,95 @@ evaluation`** (still weighing whether the change is worth adding), and
   into `SharedRef(move x)` or another owning sink without extra factory
   helpers or explicit deep copies.
 * **Decision**: Design both features together:
-  * **Consuming / owning parameters**: Explicit parameter-level ownership
-    transfer (for example, `move` or `take` parameters) so factories and
-    `__init__` constructors can accept owned `Ref<T>` or RAII values directly
-    with zero copies while keeping default parameters borrowed.
-  * **Consuming optional unwraps**: Explicit ownership-transferring unwrap
-    syntax (for example, `guard move x ?= opt else { ... }` or `if move x ?=
-    opt`) that consumes an owned optional local and binds `x` as an owned value.
+  * **Consuming parameters (`move` / `move var`)**: Support `move x: T` and
+    `move var x: T` in parameter lists (zero new keywords, unambiguous because
+    parameters have no leading `=`, and visually mirroring call-site `move
+    arg`):
+    * Call sites must pass `move lval` for lvalues; fresh rvalues and
+      temporaries (`Ref(Node {})`, `none`, `self.head.extract()`) pass directly
+      without redundant `move`.
+    * Allow fresh owned rvalue default values on `move` parameters (for example,
+      `func make_node(val: int, move left: Ref<Node>? = none)`).
+    * Reflect `move` mode in `FunctionType` so consuming functions cannot
+      silently satisfy borrowing callback types.
+    * Reject `move` parameters on all Tier 1 trivially copyable types—explicitly
+      including **`String`** alongside `int`, `float`, `bool`, `enum`, `Range`,
+      and `WeakRef<T>`. Unlike C++ `std::string`, Sapphire's `String` is an
+      immutable, `O(1)` reference-counted handle (`SpString` in native AOT,
+      immutable reference in Python/Lua), so copying a `String` never copies
+      buffers.
+    * Omit consuming `self` method modifiers (`move func`); free functions and
+      `static func` factories cover consuming conversions cleanly.
+  * **Consuming optional unwraps (RHS `move`)**: Mirror `let x = move y;` on
+    `?=` with zero new grammar—`guard let x ?= move opt else { return; }`, `if
+    var x ?= move opt { ... }`, and owned rvalue unwraps (`guard let x ?=
+    self.head.extract() else { return; }`). Keeping `move` on the right-hand
+    side keeps `let`/`var` strictly about mutability of the new binding while
+    producing an owned unwrapped value.
 
-### Static partial field moves and move-only local borrows
+### Scoped local borrows of move-only lvalues
 
 * **Status**: Needs design.
-* **Priority**: `P2` — Substantially higher compiler complexity (requires
-  extending `drop_elaboration` from whole-local tracking to per-field
-  initialization states and drop flags) and largely superseded in day-to-day
-  code once `opt.take()`, `replace()`, and consuming parameters/unwraps (`P0`)
-  land.
+* **Priority**: `P1` — High-ergonomics pure-frontend win: eliminates repetitive
+  `holder.handle.a(); holder.handle.b();` chains by allowing `let inner =
+  holder.h;` and `var inner = holder.h;` on move-only lvalues (`__del__()`,
+  `Ref<T>`, `Arena`, `Coroutine<T>`) with zero drop-flag or MIR changes.
+* **Context**: Passing a move-only field `holder.h` into a `var` or const-ref
+  function parameter already borrows it safely, yet binding a local alias
+  (`var inner = holder.h;`) is currently rejected because move-only local
+  bindings require explicit `move`.
+* **Decision**: Allow non-`move` `let`/`var` bindings whose RHS is a move-only
+  lvalue to create a zero-copy scoped NLL borrow (`is_borrowed_local = true`),
+  freezing `holder.h` until `inner`'s last use and rejecting `move inner` or
+  escape, while keeping `let b = move x;` for actual ownership transfers.
+
+### Static partial field moves
+
+* **Status**: Under evaluation.
+* **Priority**: `P3` — Deferred: substantially higher compiler and safety
+  complexity (requires extending `drop_elaboration` from whole-local tracking
+  to per-field initialization states and drop flags across CFG merges, with
+  risk of uninitialized-field UB if mishandled) and largely superseded once
+  `opt.extract()` and consuming parameters/unwraps (`P0`) land.
 * **Context**: Moving an owned field out of a local non-`__del__` struct (`move
-  s.field`) or taking a scoped local borrow of a move-only field (`var inner =
-  holder.h;`) is currently disallowed because ownership tracking operates at
-  whole-variable granularity and move-only bindings require explicit `move`.
-* **Decision**: Defer both to a dedicated design pass so that partial field
-  move rules (restricting to non-`__del__` structs, tracking moved fields until
-  reassignment or scope exit, and avoiding undefined partially moved states)
-  and scoped local borrows of move-only lvalues can be designed cleanly without
-  complicating `0.1` drop flags or the local borrow checker.
+  s.field`) is disallowed because Sapphire tracks ownership at whole-variable
+  granularity to guarantee every live struct remains fully initialized.
+* **Decision**: Defer unless concrete real-world friction remains after `P0`
+  ownership primitives ship. If ever revisited, compare per-field drop flags on
+  non-`__del__` locals against atomic whole-struct destructuring (`let { a, b }
+  = move s;`), which consumes the whole struct without partially uninitialized
+  states.
 
 ### Escaping closure value and move captures
 
-* **Status**: Needs design.
+* **Status**: Implemented.
 * **Priority**: `P0` — Frequently hit in UI callbacks, event handlers, and
   deferred actions that capture a config struct, collection, or `var` primitive
   and currently fail with `E_BORROW_ESCAPE`. Zero native backend cost: LLVM
   closures already allocate RC `SpTypeDesc`-backed environment structs.
-* **Context**: Today, escaping closures may capture immutable Tier 1 `let`
-  values (`int`, `float`, `bool`, `String`, `enum`, `Range`) and
+* **Context**: Today, escaping closures implicitly capture immutable Tier 1
+  `let` values (`int`, `float`, `bool`, `String`, `enum`, `Range`) and
   `SharedRef<T>`/`WeakRef<T>` handles by value, while capturing owned non-RAII
   structs or dynamic collections (`Point`, `[int]`, `[K: V]`) or `var`
   primitives is rejected with `E_BORROW_ESCAPE`.
-* **Decision**: Design explicit capture semantics to allow
-  moving owned non-RAII structs and dynamic collections into an escaping
-  closure with zero hidden copy (marking the outer binding moved) and
-  snapshotting `var` primitives by value.
-* **Syntax considerations**: Prefer explicit **capture-list syntax**—such as
-  `[move p, copy q] (x: int) -> ...`—over a leading prefix like `move (x: int)
-  -> ...`, so the syntax clearly expresses moving *values into the closure*
-  rather than moving the closure value itself, and makes per-variable capture
-  modes (`move` vs. `copy`) explicit.
+* **Decision**: Design explicit, minimal capture-list semantics allowing owned
+  non-RAII Tier 2 values to be moved or copied into an escaping closure and
+  `var` Tier 1 primitives to be explicitly snapshotted:
+  * **Minimal capture-list syntax**: Use `[move p, copy q] (x: int) -> ...`
+    (with one space between `]` and the parameter list, matching single-param
+    `[move p] x -> ...` and visually distinct from array indexing/calls). Keep
+    items strictly to `(move | copy) IDENTIFIER`—explicitly forbidding C++-style
+    default capture modes (`[=]`, `[&]`), init-captures (`[x = expr]`), and
+    reference captures (`[&x]`).
+  * **Tier 1 `let` vs. `var` rules**: Immutable `let` Tier 1 values (including
+    `String`) remain implicitly copied with no capture list required; mutable
+    `var` Tier 1 primitives require explicit `[copy count]` (or binding `let
+    snap = count;`) to prevent silent stale-snapshot bugs.
+  * **Immutable captured bindings and `SharedRef<T>` hint**: Because escaping
+    closures are RC-shared function values, captured variables are bound
+    immutably (`let`) inside the closure body. Attempting to mutate a captured
+    variable emits a compiler hint recommending `SharedRef<T>` for shared
+    mutable state across callbacks.
 * **Non-goal**: Keep RAII/move-only types (`__del__()`, `Ref<T>`, `Arena`,
   `Coroutine<T>`) and arena-backed `proto` handles excluded from escaping
   closure move-captures so Sapphire continues to avoid Rust's
@@ -612,22 +691,19 @@ evaluation`** (still weighing whether the change is worth adding), and
 ### Non-owning `Ref<T>` borrows in function parameters
 
 * **Status**: Implemented.
-* **Priority**: `P0` — Fixes a sharp, surprising inconsistency where `func
-  helper(node: Ref<T>)` consumes `move r` at the call site yet still treats
-  `node` as borrowed inside `helper`. Should ship directly alongside consuming
-  parameters (`P0`) with zero native backend changes.
-* **Context**: In `0.1`, `Ref<T>` already supports transparent auto-borrowing
-  into `T` and `var T` parameters (`func inc(var n: Node)` called as `inc(r)`),
-  as well as mutable `var node: Ref<T>` parameters without `move`. However,
-  passing an lvalue `Ref<T>` to a non-`var` `func helper(node: Ref<T>)`
-  parameter currently requires explicit `move r` at the call site (consuming
-  the caller's `Ref<T>`) while still treating `node` as a borrowed parameter
-  inside `helper` (rejecting `move node`).
-* **Decision**: Resolve this inconsistency alongside
-  [Consuming parameters and consuming optional unwraps](#consuming-parameters-and-consuming-optional-unwraps)
-  so that non-`var` `Ref<T>` parameters borrow cleanly by default (matching all
-  other non-primitive parameters), while explicit consuming parameters transfer
-  ownership and allow moving out of the parameter inside the callee.
+* **Priority**: `P0` — Resolved a surprising inconsistency where `func
+  helper(node: Ref<T>)` previously required `move r` at the call site yet still
+  treated `node` as borrowed inside `helper`, with zero native backend changes.
+* **Context**: `Ref<T>` already supported transparent auto-borrowing into `T`
+  and `var T` parameters (`func inc(var n: Node)` called as `inc(r)`), as well
+  as mutable `var node: Ref<T>` parameters without `move`. However, passing an
+  lvalue `Ref<T>` to a non-`var` `func helper(node: Ref<T>)` parameter
+  previously required explicit `move r` at the call site while still rejecting
+  `move node` inside `helper`.
+* **Decision**: Implemented non-owning default borrows for non-`var` `Ref<T>`
+  parameters (matching all other non-primitive parameters). Explicit ownership
+  transfer into functions is handled orthogonally by
+  [Consuming parameters and consuming optional unwraps](#consuming-parameters-and-consuming-optional-unwraps).
 
 ### Iterative mutable cursor rebinding
 
@@ -842,7 +918,7 @@ evaluation`** (still weighing whether the change is worth adding), and
     Sapphire's fail-fast / optional conventions (`math.sqrt` returning `float?`
     vs. `math.ceil`/`floor` panicking on non-finite or out-of-range values).
   * **Cross-backend parity**: Guarantee consistent rounding tie-breaking and
-    edge-case behavior across Python, Lua 5.1/LuaJIT, and the planned native
+    edge-case behavior across Python, Lua 5.1/LuaJIT, and the native LLVM
     backend.
 
 ### Directory and path utilities
@@ -881,14 +957,17 @@ evaluation`** (still weighing whether the change is worth adding), and
   parser or encoder. Today users either write ad-hoc parsers in `.sp` or bind
   host-specific libraries (`json` in Python, third-party Lua JSON modules) that
   break cross-backend portability.
+* **Sequencing**: Sequence after
+  [Tagged sum types (`union`)](#tagged-sum-types-union) and
+  [AOT UTF-8 string scanning (`chars()` and byte cursors)](#aot-utf-8-string-scanning-chars-and-byte-cursors)
+  so `std.json` can represent `JsonValue` directly as an algebraic `union` and
+  ship once in pure Sapphire with guaranteed cross-backend parity.
 * **Design questions to resolve**:
-  * **Dynamic value representation**: Decide whether `std.json` represents
-    arbitrary parsed JSON via an opaque `JsonValue` struct with typed accessors
-    (`as_int()`, `as_string()`, `get(key)`) or waits for / migrates onto
-    [Tagged sum types (`union`)](#tagged-sum-types-union) for exhaustive
-    `match`-based inspection.
+  * **Dynamic value representation**: Represent arbitrary parsed JSON as a
+    recursive `union JsonValue` (`Null`, `Bool`, `Int`, `Float`, `Str`, `Arr`,
+    `Obj`) for exhaustive `match`-based inspection without extra heap boxing.
   * **Exception-free parse errors**: Return structured parse failures without
-    throwable exceptions (for example, `JsonValue?, JsonError` multiple return
+    throwable exceptions (for example, `JsonValue?, JsonError?` multiple return
     values or a `union` result with line/column diagnostics).
   * **Typed struct serialization without runtime reflection**: Evaluate opt-in
     serialization traits or compile-time codec generation for plain `struct`s
@@ -1040,12 +1119,20 @@ evaluation`** (still weighing whether the change is worth adding), and
   deliberately tie share-nothing isolates to the native AOT runtime. Shipping
   an isolate API on Python or single-threaded Lua 5.1 now would produce either
   a sequential shim or a leaky host-specific abstraction and risk locking in
-  the wrong concurrency primitive before the native runtime exists. When
-  implemented in Phase 2, channel transfers must enforce the `Send`-like
-  transferability rule in [SPEC.md](SPEC.md#concurrency-and-thread-isolation-model),
-  rejecting any value or `Ref<T>` payload that transitively contains an
-  `Arena`, `proto`, `SharedRef<T>`, `WeakRef<T>`, `Coroutine<T>`, or escaping
-  closure capturing isolate-local state.
+  the wrong concurrency primitive before native multi-threading and isolate
+  runtime support exist. When implemented in Phase 2, channel transfers must:
+  * Enforce the `Send`-like transferability rule in
+    [SPEC.md](SPEC.md#concurrency-and-thread-isolation-model), rejecting any
+    value or `Ref<T>` payload that transitively contains an `Arena`, `proto`,
+    `SharedRef<T>`, `WeakRef<T>`, `Coroutine<T>`, or escaping closure capturing
+    isolate-local state.
+  * Detach shared Copy-on-Write handles at channel boundaries via a
+    `SpTypeDesc` detach hook: because `SpString`, `SpArray`, and `SpMap` use
+    non-atomic `Cell<u64>` refcounts for zero-overhead single-threaded
+    execution, payloads with `refcount > 1` must deep-clone into a fresh
+    `refcount = 1` buffer before crossing threads, while uniquely owned buffers
+    (`refcount == 1`) and immortal `.rodata` string literals (`refcount == 0`)
+    transfer in `O(1)` with zero allocation.
 
 ## Native interoperability
 

@@ -368,7 +368,7 @@ class BorrowChecker(BorrowStackMixin):
       checker.error(
         f"Cannot invoke mutating method '{node.callee.member}' "
         f"on constant variable '{root}'.",
-        node=node,
+        node=node, hint=BorrowChecker._closure_capture_hint(root_sym),
       )
     else:
       immut = BorrowChecker.find_immutable_target_in_chain(
@@ -381,6 +381,16 @@ class BorrowChecker(BorrowStackMixin):
           f"through constant field '{field_name}' of '{struct_name}'.",
           node=node,
         )
+
+  @staticmethod
+  def _closure_capture_hint(sym: VariableSymbol) -> str | None:
+    """Returns a SharedRef hint when mutating an immutable closure capture."""
+    if not getattr(sym, "is_closure_capture", False):
+      return None
+    return (
+      "Captured closure bindings are immutable; wrap shared mutable state "
+      "in 'SharedRef<T>' or pass a 'var' parameter."
+    )
 
   @staticmethod
   def _collect_argument_borrows(
@@ -483,7 +493,7 @@ class BorrowChecker(BorrowStackMixin):
           checker.error(
             f"Cannot pass constant variable '{root}' to mutable 'var' "
             "parameter.",
-            node=node,
+            node=node, hint=BorrowChecker._closure_capture_hint(root_sym),
           )
         else:
           immut = BorrowChecker.find_immutable_target_in_chain(

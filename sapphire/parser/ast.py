@@ -215,11 +215,13 @@ class FunctionTypeNode(TypeNode):
 
   param_types: list[TypeNode]
   return_types: list[TypeNode]
+  param_moves: list[bool]
 
   def __init__(
     self,
     param_types: list[TypeNode],
     return_types: TypeNode | list[TypeNode],
+    param_moves: list[bool] | None = None,
   ):
     self._init_base_fields()
     self.param_types = param_types
@@ -227,6 +229,11 @@ class FunctionTypeNode(TypeNode):
       self.return_types = return_types
     else:
       self.return_types = [return_types]
+    self.param_moves = (
+      list(param_moves)
+      if param_moves is not None
+      else [False] * len(param_types)
+    )
 
   @property
   def return_type(self) -> TypeNode | None:
@@ -418,6 +425,7 @@ class ParameterNode(ASTNode):
   name: str
   param_type: TypeNode | None = None
   default_expr: ASTNode | None = None
+  is_move: bool = False
 
 
 @dataclass(eq=False, init=False, slots=True)
@@ -1153,6 +1161,14 @@ class CopyNode(ExprNode):
 
 
 @dataclass(eq=False, slots=True)
+class LambdaCaptureNode(ASTNode):
+  """Represents one explicit capture item (`move x` or `copy x`) on a lambda."""
+
+  mode: str  # "move" or "copy"
+  name: str
+
+
+@dataclass(eq=False, slots=True)
 class LambdaParamNode(ASTNode):
   """Represents a parameter in a lambda expression."""
 
@@ -1163,12 +1179,13 @@ class LambdaParamNode(ASTNode):
 @dataclass(eq=False, slots=True)
 class LambdaNode(ExprNode):
   """Represents an anonymous lambda function (e.g. '(x: int) -> int { return x;
-  }').
+  }' or '[move p, copy q] (x: int) -> ...').
   """
 
   parameters: list[LambdaParamNode]
   return_type: TypeNode | None
   body: BlockNode | ASTNode
+  captures: list[LambdaCaptureNode] = field(default_factory=list)
 
 
 @dataclass(eq=False, slots=True)

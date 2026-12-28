@@ -617,7 +617,15 @@ class _MirVerifier(_MirStrictChecksMixin):
         ]
         return self._verify_clone_proto_types(pt, ov_pairs, ctx)
       case ExplicitCopyRvalue(lvalue=lv):
-        return self._verify_lvalue(lv, fn, ctx)
+        lv_t = self._verify_lvalue(lv, fn, ctx)
+        # Erased trait values are move-only because implementors may own RAII
+        # resources (`__del__`, `Ref<T>`, `Arena`); concrete structs must be
+        # copied prior to coercion.
+        if isinstance(lv_t, TraitUnionType):
+          self._err(
+            f"{ctx}: ExplicitCopy cannot copy move-only TraitUnion {lv_t}"
+          )
+        return lv_t
       case MakeClosureRvalue(func_id=fid, env=env):
         et = self._verify_operand(env, fn, ctx)
         self._verify_make_closure_types(fid, et, dest_t, ctx)

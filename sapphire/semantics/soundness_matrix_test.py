@@ -1224,7 +1224,7 @@ class TestSoundnessMatrix(unittest.TestCase):
   # 6. TraitType ownership, RAII implementors & escape soundness
   # ------------------------------------------------------------------
 
-  def test_move_only_struct_cannot_implement_trait(self):
+  def test_move_only_struct_can_implement_move_only_trait(self):
     code = """
     trait Res { func id(): int; }
     struct Handle { var fd: int = 1; }
@@ -1232,10 +1232,11 @@ class TestSoundnessMatrix(unittest.TestCase):
     impl Res for Handle { func id(): int { return self.fd; } }
     func main() {
       let h = Handle { fd = 1 };
-      let _ = h.id();
+      let erased: Res = move h;
+      let _ = erased.id();
     }
     """
-    self._assert_compile_error(code, "cannot implement trait")
+    self._assert_compiles(code)
 
     inherited_code = """
     trait Named { func label(): String; }
@@ -1244,10 +1245,11 @@ class TestSoundnessMatrix(unittest.TestCase):
     struct Child: Base { var r: Ref<int>; }
     func main() {
       let c = Child { name = "x", r = Ref(1) };
-      let _ = c.label();
+      let n: Named = move c;
+      let _ = n.label();
     }
     """
-    self._assert_compile_error(inherited_code, "cannot implement trait")
+    self._assert_compiles(inherited_code)
 
     generic_code = """
     trait Ping { func ping(): int; }
@@ -1255,9 +1257,22 @@ class TestSoundnessMatrix(unittest.TestCase):
     impl Ping for Box<T> { func ping(): int { return 1; } }
     func f(b: Box<Ref<int>>): int { return b.ping(); }
     """
-    self._assert_compile_error(generic_code, "cannot implement trait")
+    self._assert_compiles(generic_code)
 
-  def test_trait_local_binding_creates_scoped_borrow_not_alias(self):
+    copy_erased = """
+    trait Res { func id(): int; }
+    struct Handle { var fd: int = 1; }
+    impl Handle { func __del__() {} }
+    impl Res for Handle { func id(): int { return self.fd; } }
+    func main() {
+      let a: Res = Handle { fd = 1 };
+      let b: Res = copy a;
+      let _ = b.id();
+    }
+    """
+    self._assert_compile_error(copy_erased, "move-only and cannot be copied")
+
+  def test_trait_local_binding_requires_explicit_move(self):
     code = """
     trait T { var func bump(); func get(): int; }
     struct S { var x: int = 0; }
@@ -1272,7 +1287,22 @@ class TestSoundnessMatrix(unittest.TestCase):
       f(s, s2);
     }
     """
-    self._assert_compile_error(code, "frozen")
+    self._assert_compile_error(code, "use explicit 'move s'")
+
+    concrete_borrow = """
+    struct S { var x: int = 0; }
+    impl S {
+      var func bump() { self.x += 1; }
+      func get(): int { return self.x; }
+    }
+    func f(var a: S, b: S) { a.bump(); let _ = b.get(); }
+    func main() {
+      var s = S { x = 1 };
+      var s2 = s;
+      f(s, s2);
+    }
+    """
+    self._assert_compile_error(concrete_borrow, "frozen")
 
   def test_trait_coroutine_and_closure_cannot_escape_stack_struct(self):
     coro_code = """

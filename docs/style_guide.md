@@ -88,6 +88,9 @@ modules, samples, and Sapphire source files should adhere to these guidelines.
   * Single-line plain struct initializers pad inside braces
     (`Vector2D { x = 0.0, y = 0.0 }`), whereas single-line map literals do not
     (`{"north": 1, "south": 2}`, `{}`).
+  * Put a single space between a lambda capture list and its parameter list
+    (`[move cfg, copy count] (x: int) -> ...`, `[copy n] x -> x + n`), with no
+    padding spaces inside the square brackets.
   * Include trailing commas on multi-line `enum` variants, `export { ... }`
     manifests, `match` arms (including the final `... ->` arm), multi-line
     `Struct { ... }` initializers, and multi-line array/map literals. Omit

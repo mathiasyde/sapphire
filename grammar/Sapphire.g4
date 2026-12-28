@@ -110,7 +110,7 @@ parameterList
     ;
 
 parameter
-    : VAR? (SELF | IDENTIFIER) (COLON type)? (ASSIGN expression)?
+    : MOVE? VAR? (SELF | IDENTIFIER) (COLON type)? (ASSIGN expression)?
     ;
 
 type
@@ -133,8 +133,12 @@ baseType
     | identifierPath typeArgumentList?
     ;
 
+functionParamType
+    : MOVE? type
+    ;
+
 functionParamTypes
-    : type (COMMA type)*
+    : functionParamType (COMMA functionParamType)*
     ;
 
 multiReturnTypeList
@@ -281,8 +285,16 @@ postfixExpression
     ;
 
 lambdaExpression
-    : lambdaParameters ARROW type block
-    | lambdaParameters ARROW (block | expression)
+    : lambdaCaptureList? lambdaParameters ARROW type block
+    | lambdaCaptureList? lambdaParameters ARROW (block | expression)
+    ;
+
+lambdaCaptureList
+    : LBRACKET lambdaCaptureItem (COMMA lambdaCaptureItem)* RBRACKET
+    ;
+
+lambdaCaptureItem
+    : (MOVE | COPY) IDENTIFIER
     ;
 
 lambdaParameters

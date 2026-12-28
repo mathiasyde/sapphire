@@ -411,6 +411,7 @@ class TraitType(Type):
     "generic_base",
     "implementors",
     "is_arena_safe",
+    "is_extern_handle",
     "methods",
     "name",
     "type_args",
@@ -425,6 +426,7 @@ class TraitType(Type):
     ast_decl: Any | None = None,
     defining_module: str | None = None,
     is_arena_safe: bool = False,
+    is_extern_handle: bool = False,
     type_args: list[Type] | None = None,
     generic_base: TraitType | None = None,
   ):
@@ -441,6 +443,7 @@ class TraitType(Type):
     self.is_imported: bool = False
     self.implementors: list[StructType] = []
     self.is_arena_safe: bool = is_arena_safe
+    self.is_extern_handle: bool = is_extern_handle
 
   def add_implementor(self, struct_type: StructType) -> None:
     """Records a struct or proto that implements this trait."""

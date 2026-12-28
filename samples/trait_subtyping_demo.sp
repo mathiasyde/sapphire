@@ -59,12 +59,14 @@ func create_circle(r: float): Renderable {
   return Circle { radius = r };
 }
 
-// 6. Function taking and returning an optional trait parameter
-func describe_item(item: Describable?): Describable? {
+// 6. Function accepting an optional trait parameter
+func describe_item(item: Describable?): String {
   if let unwrapped ?= item {
-    print(unwrapped.get_description());
+    let desc = unwrapped.get_description();
+    print(desc);
+    return desc;
   }
-  return copy item;
+  return "none";
 }
 
 func main() {
@@ -80,13 +82,13 @@ func main() {
   shape.render();
 
   // Optional trait subtyping
-  let c_opt: Circle? = c;
-  let res = describe_item(c_opt);
+  let c_opt: Circle? = copy c;
+  let _ = describe_item(c_opt);
 
   // Heterogeneous trait collection ([Renderable])
   // Holds different concrete struct types (Circle & Rectangle) in same array
   print("--- Iterating Heterogeneous Trait Collection ---");
-  let scene: [Renderable] = [c, r, create_circle(1.5)];
+  let scene: [Renderable] = [copy c, copy r, create_circle(1.5)];
   for item in scene {
     item.render();
   }

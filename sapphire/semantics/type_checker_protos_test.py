@@ -1195,7 +1195,7 @@ class TestTypeCheckerProtos(TypeCheckerTestBase, unittest.TestCase):
     var G: Engine? = none;
     func init_global() {
       var eng = create_engine();
-      G = eng;
+      G = move eng;
     }
     """)
 

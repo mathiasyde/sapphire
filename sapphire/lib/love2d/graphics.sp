@@ -18,6 +18,7 @@ struct Color {
   var a: float = 1.0;
 }
 
+@extern
 trait Image {
   func getWidth(): float;
   func getHeight(): float;
@@ -25,22 +26,26 @@ trait Image {
   func setFilter(min: enums.FilterMode, mag: enums.FilterMode);
 }
 
+@extern
 trait Canvas {
   func getWidth(): float;
   func getHeight(): float;
   func getDimensions(): float, float;
 }
 
+@extern
 trait Font {
   func getHeight(): float;
   func getWidth(text: String): float;
 }
 
+@extern
 trait Quad {
   func getViewport(): float, float, float, float;
   func setViewport(x: float, y: float, w: float, h: float);
 }
 
+@extern
 trait Graphics {
   static func clear(r: float = 0.0, g: float = 0.0, b: float = 0.0,
                     a: float = 1.0);

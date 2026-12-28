@@ -668,7 +668,7 @@ Sapphire provides standard built-in instance methods on `Map` instances (`[K: V]
 | `keys(): [K]` | Returns a dynamic array `[K]` containing all keys in the map. |
 | `values(): [V]` | Returns a dynamic array `[V]` containing all values in the map. |
 | `insert(key: K, value: V): V` | Inserts or updates `key` with `value` in a mutable map (`var [K: V]`) and returns `value` (returns `void` when `V` is move-only or `SharedRef`). |
-| `get_or_insert(key: K, default: V): V` | Returns the existing value for `key` if present; otherwise inserts `default` in a mutable map (`var [K: V]`) and returns `default` (returns `void` when `V` is move-only or `SharedRef`). |
+| `get_or_insert(key: K, default: V): V` | Returns the existing value for `key` if present without evaluating `default`; otherwise evaluates and inserts `default` into a mutable map (`var [K: V]`). Binds a scoped `let`/`var` in-place borrow (including move-only `V`) when assigned to a local non-trivial variable. |
 | `remove(key: K): V?` | Removes entry for `key` in a mutable map (`var [K: V]`) and returns `V?` (`none` if missing). |
 | `clear(): void` | Clears all key-value entries from a mutable map (`var [K: V]`). |
 
@@ -733,12 +733,19 @@ Sapphire provides standard built-in instance methods on `Map` instances (`[K: V]
 
 * **`get_or_insert(key: K, default: V): V`**
 
-  Returns the existing value for `key` if present; otherwise inserts `default`
-  into the mutable map (`var`) and returns it (returns `void` when `V` is
-  move-only or `SharedRef<...>`).
+  Checks whether `key` is present in a mutable map (`var`). Evaluation of
+  `default` is unconditionally lazy: `default` is only evaluated when `key` is
+  absent (if `default` contains `move r`, `r` is statically moved after the
+  call and dropped on cache hits). When bound to a local `let` or `var` of a
+  non-trivial or move-only value type, binds a scoped NLL in-place borrow into
+  the map entry (freezing the map until the binding's last use):
   ```sapphire
   var counts: [String: int] = {};
   let hits = counts.get_or_insert("sword", 1);  // 1 (inserted into counts)
+
+  var grid: [int: [int: int]] = {};
+  var row = grid.get_or_insert(2, {});  // `{}` only allocated on miss
+  row[3] = 42;                          // mutates grid[2][3] in place
   ```
 
 * **`remove(key: K): V?`**
@@ -1091,6 +1098,59 @@ func main() {
 }
 ```
 
+### Optional (`T?`)
+
+Optional types (`T?`) represent a value that may either hold an instance of `T`
+or be absent (`none`).
+
+#### Built-in methods
+
+| Method | Signature | Description |
+| :--- | :--- | :--- |
+| **`.extract()`** | `var opt.extract(): T?` | Moves the current value out of a mutable, unfrozen optional lvalue (local `var`, `var` parameter, mutable struct field, or mutable array/map element) and atomically replaces the source slot with `none` without invoking `__del__()`. Preserves outer vs. inner presence for nested optionals (`T??`). |
+
+#### Semantics and safety
+
+* **Mutable, unfrozen lvalue required**: Calling `.extract()` on an immutable
+  `let` binding, an immutable struct field, a `SharedRef<T>`-backed field, a
+  temporary expression, an optional-chained path (`?.`), or a variable frozen
+  by an active `if let` / `if var` / `guard` borrow is a compile-time error.
+* **Single evaluation**: For field and index receivers (such as
+  `arr[next_idx()].extract()`), the receiver and index expressions are evaluated
+  exactly once.
+* **Arena and borrow provenance**: Extracting a `proto` or `Coroutine<T>?`
+  preserves its arena and stack-borrow provenance so values cannot escape their
+  enclosing `Arena` or stack frame.
+
+#### Usage example
+
+```sapphire
+struct Node {
+  var value: int;
+  var next: Ref<Node>?;
+}
+
+struct Stack {
+  var head: Ref<Node>?;
+}
+
+impl Stack {
+  var func push(val: int) {
+    let old_head = self.head.extract();
+    self.head = Ref(Node { value = val, next = move old_head });
+  }
+
+  var func pop(): int? {
+    var old = self.head.extract();
+    if var node ?= old {
+      self.head = node.next.extract();
+      return node.value;
+    }
+    return none;
+  }
+}
+```
+
 ## Standard library
 
 For the complete reference across all six standard-library modules (`std.fs`,
@@ -1170,3 +1230,4 @@ func demo_math() {
 | **`SharedRef`** | Smart pointer | `SharedRef(T)`, `SharedRef<T>` | Reference-counted shared heap ownership |
 | **`WeakRef`** | Smart pointer | `WeakRef<T>` | Non-owning weak reference for cycle-breaking |
 | **`Coroutine`** | Flow-control type | `Coroutine<T>`, `Coroutine` | Frame-steppable coroutines & generator streams |
+| **`Optional`** | Value wrapper | `T?`, `none`, `opt.extract()` | Explicit nullable values & atomic ownership extraction |

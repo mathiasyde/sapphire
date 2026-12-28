@@ -788,6 +788,61 @@ class _MirOptionalsLoweringMixin:
         )
         fb.bind_local(bname, lid)
 
+  def _is_fresh_owned_opt_expr(
+    self, fb: _FunctionBuilder, expr: ASTNode, *, prefer_mut: bool
+  ) -> bool:
+    """Returns True when *expr* produces a fresh owned optional temporary."""
+    resolved = (
+      self._try_resolve_mut_lvalue(fb, expr)
+      if prefer_mut
+      else self._try_resolve_lvalue(fb, expr)
+    )
+    if resolved is None and prefer_mut:
+      resolved = self._try_resolve_lvalue(fb, expr)
+    return not (
+      resolved is not None
+      and isinstance(self._interner.get(resolved[1]), OptionalType)
+    )
+
+  def _bind_consuming_unwrap(
+    self,
+    fb: _FunctionBuilder,
+    bname: str,
+    unwrapped_lv: Lvalue,
+    inner_tid: TypeId,
+    *,
+    mutable: bool,
+    span: MirSpan,
+  ) -> None:
+    """Moves or copies a freshly unwrapped optional payload into an owned local.
+
+    `drop_elaboration` recognizes `MoveOperand` on `[UnwrapOptional]` and marks
+    the temporary optional local moved so `EndLocal` never double-drops.
+    """
+    inner_needs_drop = self._type_needs_drop(inner_tid)
+    lid = fb.alloc_local(
+      inner_tid,
+      name=bname,
+      mutable=mutable,
+      needs_drop=inner_needs_drop,
+      span=span,
+    )
+    if inner_needs_drop:
+      fb.start_owned_local(lid)
+    payload_op: Operand = (
+      MoveOperand(unwrapped_lv)
+      if inner_needs_drop
+      else CopyOperand(unwrapped_lv)
+    )
+    fb.emit(
+      AssignStmt(
+        lvalue=Lvalue(local=lid),
+        rvalue=UseRvalue(payload_op),
+        span=span,
+      )
+    )
+    fb.bind_local(bname, lid)
+
   def _lower_header_binding(
     self,
     fb: _FunctionBuilder,
@@ -812,6 +867,9 @@ class _MirOptionalsLoweringMixin:
         )
         return
 
+    is_fresh_owned_opt = self._is_fresh_owned_opt_expr(
+      fb, binding.expr, prefer_mut=binding.is_mutable
+    )
     opt_lv, _opt_tid, inner_tid = self._materialize_optional_lvalue(
       fb, binding.expr, span, scope_owned=True, prefer_mut=binding.is_mutable
     )
@@ -830,6 +888,16 @@ class _MirOptionalsLoweringMixin:
       projections=(*opt_lv.projections, UnwrapOptionalProj()),
       global_id=opt_lv.global_id,
     )
+    if is_fresh_owned_opt:
+      self._bind_consuming_unwrap(
+        fb,
+        bname,
+        unwrapped_lv,
+        inner_tid,
+        mutable=binding.is_mutable,
+        span=span,
+      )
+      return
     if binding.is_mutable or self._type_needs_drop(inner_tid):
       # Borrow mutable or RAII/RC optional payloads without taking ownership so
       # exiting the `if`/`guard` scope never double-drops the inner value.

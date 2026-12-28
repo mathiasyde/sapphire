@@ -1188,3 +1188,73 @@ class TestStdlibModules(unittest.TestCase):
       print("OK")
       """
       self.assertEqual(self._run_lua(harness), "OK")
+
+  def test_love2d_extern_trait_handles_copy_free_lua_runtime(self):
+    """Love2D @extern trait handles copy in O(1) without `copy` or _sapphire_copy."""
+    import pathlib
+
+    from sapphire.code_gen.lua_runtime import LUA_RUNTIME_PREAMBLE
+    from sapphire.code_gen.transpiler import transpile_file
+
+    code = """
+    import lib.love2d.love2d;
+    import lib.love2d.graphics;
+
+    export {
+      run_handle_check,
+    }
+
+    @extern
+    var love: love2d.LoveEngine;
+
+    struct Sprite {
+      var img: graphics.Image;
+    }
+
+    func make_sprite(img: graphics.Image): Sprite {
+      let alias = img;
+      let same = alias == img;
+      assert(same);
+      var imgs: [graphics.Image] = [img];
+      imgs.push(alias);
+      return Sprite { img = imgs[0] };
+    }
+
+    func run_handle_check(): float {
+      let img = love.graphics.newImage("hero.png");
+      let s1 = make_sprite(img);
+      let s2 = copy s1;
+      assert(s1.img == s2.img);
+      return s2.img.getWidth();
+    }
+    """
+    with tempfile.TemporaryDirectory() as tmpdir:
+      sp_path = os.path.join(tmpdir, "handles.sp")
+      out_lua = os.path.join(tmpdir, "handles.lua")
+      pathlib.Path(sp_path).write_text(code, encoding="utf-8")
+      transpile_file(
+        sp_path,
+        output_file=out_lua,
+        target="lua",
+        quiet=True,
+        _output_root=tmpdir,
+      )
+      lua_code = pathlib.Path(out_lua).read_text(encoding="utf-8")
+      user_lua = lua_code.replace(LUA_RUNTIME_PREAMBLE, "", 1)
+      self.assertNotIn("_sapphire_copy(", user_lua)
+      self.assertNotIn("_sapphire_array_eq(", user_lua)
+      harness = f"""
+      package.path = {tmpdir!r} .. "/?.lua;" .. package.path
+      local img_obj = {{
+        getWidth = function(self) return 64.0 end,
+      }}
+      _G.love = {{
+        graphics = {{
+          newImage = function(path) return img_obj end,
+        }},
+      }}
+      local m = dofile({out_lua!r})
+      assert(m.run_handle_check() == 64.0)
+      print("OK")
+      """
+      self.assertEqual(self._run_lua(harness), "OK")

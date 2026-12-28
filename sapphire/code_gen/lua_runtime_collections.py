@@ -457,6 +457,18 @@ _LUA_RUNTIME_COLLECTIONS = """  -- UTF-8 code-point utilities (Lua 5.1/LuaJIT sa
     return val
   end
 
+  _SP_RT._sapphire_array_extract = function(arr, index)
+    arr = _unwrap_write(arr)
+    local len = #arr
+    local idx_1 = index + 1
+    if idx_1 < 1 or idx_1 > len then
+      _error("Array index out of bounds: " .. _tostring(index) .. " (size " .. _tostring(len) .. ")")
+    end
+    local old = _unwrap_opt(arr[idx_1])
+    arr[idx_1] = _SP_NONE
+    return old
+  end
+
   _SP_RT._sapphire_array_ref = function(arr, index)
     arr = _unwrap_write(arr)
     local len = #arr
@@ -1015,6 +1027,16 @@ _LUA_RUNTIME_COLLECTIONS = """  -- UTF-8 code-point utilities (Lua 5.1/LuaJIT sa
       end
     end
     return v
+  end
+
+  _SP_RT._sapphire_map_extract = function(m, k)
+    m = _unwrap_write(m)
+    local old = m[k]
+    if old == nil then
+      _error("KeyError: key '" .. _tostring(k) .. "' not found in map")
+    end
+    m[k] = _SP_NONE
+    return _unwrap_opt(old)
   end
 
   _SP_RT._sapphire_map_get = function(m, k)

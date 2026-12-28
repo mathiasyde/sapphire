@@ -69,8 +69,10 @@ def _has_destructor_type(
     return any(
       _has_destructor_type(t, symbol_table, _visited) for t in typ.types
     )
-  if isinstance(typ, (TraitType, GenericTypeParameter)):
+  if isinstance(typ, GenericTypeParameter):
     return True
+  if isinstance(typ, TraitType):
+    return not typ.is_extern_handle
   if isinstance(typ, StructType):
     if typ.is_prototype:
       return False

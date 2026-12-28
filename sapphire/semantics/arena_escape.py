@@ -22,7 +22,6 @@ from sapphire.parser.ast import (
   ExprStmtNode,
   ForNode,
   GuardStmtNode,
-  HeaderBindingNode,
   IdentifierNode,
   IfNode,
   IndexExprNode,
@@ -95,8 +94,16 @@ class ArenaEscapeMixin(ArenaDepsMixin):
     if not target_sym.scope_defined or not arena_sym.scope_defined:
       return False
     if arena_sym.scope_defined == target_sym.scope_defined:
-      target_is_input = target_sym.is_parameter or target_sym.name == "self"
-      arena_is_input = arena_sym.is_parameter or arena_sym.name == "self"
+      target_is_input = (
+        target_sym.is_parameter
+        or target_sym.is_consuming_param
+        or target_sym.name == "self"
+      )
+      arena_is_input = (
+        arena_sym.is_parameter
+        or arena_sym.is_consuming_param
+        or arena_sym.name == "self"
+      )
       if target_is_input and arena_is_input:
         if target_sym.is_mutable and not arena_sym.is_mutable:
           return True
@@ -146,7 +153,7 @@ class ArenaEscapeMixin(ArenaDepsMixin):
       return False
     if sym.has_param_arena_ref:
       return True
-    if sym.is_parameter or sym.name == "self":
+    if sym.is_parameter or sym.is_consuming_param or sym.name == "self":
       if ArenaEscapeMixin.type_can_hold_arena_ref(
         sym.symbol_type, is_box_check=True
       ):
@@ -534,9 +541,11 @@ class ArenaEscapeMixin(ArenaDepsMixin):
     types that could wrap one) return True.
     """
     if type_obj is None or isinstance(
-      type_obj, (InferredType, GenericTypeParameter, TraitType)
+      type_obj, (InferredType, GenericTypeParameter)
     ):
       return True
+    if isinstance(type_obj, TraitType):
+      return not type_obj.is_extern_handle
     if isinstance(type_obj, ArenaType):
       return True
     if isinstance(type_obj, OptionalType):
@@ -680,19 +689,17 @@ class ArenaEscapeMixin(ArenaDepsMixin):
       mo_get_type = CollectionChecker.is_move_only_borrowed_get(
         checker, expr_node
       )
-      if mo_get_type is not None:
-        is_unwrap_borrow = (
-          isinstance(target_sym.ast_decl, HeaderBindingNode)
-          and target_sym.ast_decl.is_unwrap
-          and target_sym.ast_decl.expr is expr_node
+      if mo_get_type is not None and not (
+        CollectionChecker.is_borrowed_move_only_binding(
+          checker, target_sym, expr_node
         )
-        if not is_unwrap_borrow:
-          error_callback(
-            f"Cannot bind or assign move-only element of type '{mo_get_type}' "
-            "from '.get()'; use 'if let' / 'if var' to borrow or '.pop()' / "
-            "'.remove()' to transfer ownership."
-          )
-          return
+      ):
+        error_callback(
+          f"Cannot bind or assign move-only element of type '{mo_get_type}' "
+          "from '.get()'; use 'if let' / 'if var' to borrow or '.pop()' / "
+          "'.remove()' to transfer ownership."
+        )
+        return
 
     if not ArenaEscapeMixin.type_can_hold_arena_ref(target_sym.symbol_type):
       if not is_partial_mutation:

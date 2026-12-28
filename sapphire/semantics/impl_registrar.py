@@ -34,6 +34,32 @@ from sapphire.semantics.effect_scanner import EffectScannerMixin
 class ImplRegistrarMixin(EffectScannerMixin):
   """Registers struct/trait impl methods and validates trait safety."""
 
+  def _resolve_impl_trait(
+    self, decl: ImplBlockNode, struct_type: StructType
+  ) -> TraitType | None:
+    """Resolves and validates the target trait of an `impl Trait for Struct`."""
+    trait_type = self.symbol_table.lookup_type(decl.trait_name or "")
+    if not trait_type or not isinstance(trait_type, TraitType):
+      self.error(f"Cannot implement undefined trait '{decl.trait_name}'.")
+      return None
+    if trait_type.is_extern_handle:
+      self.error(
+        f"Cannot implement '@extern' host trait '{trait_type.name}' for "
+        f"'{struct_type.name}'; '@extern' traits represent opaque host "
+        "handles.",
+        node=decl,
+        code="E_INVALID_TRAIT_IMPL",
+      )
+      return None
+    inst_trait = trait_type
+    if trait_type.type_params and decl.trait_type_args:
+      inst_trait = self._instantiate_trait_type(
+        trait_type, decl.trait_type_args, node=decl
+      )
+    struct_type.add_implemented_trait(inst_trait)
+    trait_type.add_implementor(struct_type)
+    return trait_type
+
   def _register_impl_methods(self, program: ProgramNode) -> None:
     """Sub-pass 2a: registers impl block methods onto target structs."""
     for decl in list(program.declarations):
@@ -72,17 +98,9 @@ class ImplRegistrarMixin(EffectScannerMixin):
 
       trait_type = None
       if decl.trait_name:
-        trait_type = self.symbol_table.lookup_type(decl.trait_name)
-        if not trait_type or not isinstance(trait_type, TraitType):
-          self.error(f"Cannot implement undefined trait '{decl.trait_name}'.")
+        trait_type = self._resolve_impl_trait(decl, struct_type)
+        if trait_type is None:
           continue
-        inst_trait = trait_type
-        if trait_type.type_params and decl.trait_type_args:
-          inst_trait = self._instantiate_trait_type(
-            trait_type, decl.trait_type_args, node=decl
-          )
-        struct_type.add_implemented_trait(inst_trait)
-        trait_type.add_implementor(struct_type)
 
       for member in decl.members:
         if trait_type and member.func_decl.name in trait_type.methods:
@@ -96,6 +114,7 @@ class ImplRegistrarMixin(EffectScannerMixin):
         func_decl = member.func_decl
         param_types = []
         param_mutabilities = []
+        param_moves = []
         for p in func_decl.parameters:
           if p.name == "self" and p.param_type is None:
             ptype: Type = trait_type or struct_type
@@ -106,7 +125,8 @@ class ImplRegistrarMixin(EffectScannerMixin):
               node=p,
             )
           param_types.append(ptype)
-          param_mutabilities.append(p.is_mutable)
+          param_mutabilities.append(p.is_mutable and not p.is_move)
+          param_moves.append(p.is_move)
         ret_type = self._resolve_return_types(func_decl)
         num_defaults = sum(
           1 for p in func_decl.parameters if p.default_expr is not None
@@ -120,6 +140,7 @@ class ImplRegistrarMixin(EffectScannerMixin):
           num_defaults=num_defaults,
           param_defaults=param_defaults,
           ast_decl=func_decl,
+          param_moves=param_moves,
         )
 
         method = StructMethod(
@@ -236,12 +257,50 @@ class ImplRegistrarMixin(EffectScannerMixin):
             if isinstance(gp_type, StructType):
               stack.append(gp_type)
 
+  @staticmethod
+  def _trait_instance_coroutine_method(trait_type: TraitType) -> str | None:
+    """Returns the first instance coroutine method name on *trait_type*."""
+    from sapphire.semantics.symbol_table import CoroutineType
+
+    for m_name, m_sig in trait_type.methods.items():
+      if (
+        len(m_sig.return_types) == 1
+        and isinstance(m_sig.return_types[0], CoroutineType)
+        and getattr(m_sig.ast_decl, "modifier", None) != "static"
+      ):
+        return m_name
+    return None
+
+  def _check_trait_impl_contracts(
+    self, struct_type: StructType, trait_type: TraitType, node: Any
+  ) -> None:
+    """Validates `@arena_safe` and coroutine-self safety for a trait impl."""
+    if not trait_type.is_arena_safe and ArenaChecker.type_can_hold_arena_ref(
+      struct_type, is_box_check=True
+    ):
+      self.error(
+        f"Arena-backed type '{struct_type.name}' cannot implement "
+        f"heap-safe trait '{trait_type.name}'; annotate the trait with "
+        "'@arena_safe' to allow proto/arena implementors.",
+        node=node,
+      )
+    coro_method = self._trait_instance_coroutine_method(trait_type)
+    if coro_method is not None and struct_type.is_move_only_type(
+      self.symbol_table
+    ):
+      self.error(
+        f"Move-only type '{struct_type.name}' cannot implement trait "
+        f"'{trait_type.name}' because instance coroutine method "
+        f"'{coro_method}' would borrow 'self' across 'yield'.",
+        node=node,
+        code="E_INVALID_COROUTINE",
+      )
+
   def _validate_trait_arena_safety(self, program: ProgramNode) -> None:
-    """Pass 3.25: enforces local `@arena_safe` contract on trait impls.
+    """Pass 3.25: enforces `@arena_safe` and coroutine-self trait contracts.
 
     Runs after struct field layouts are resolved so structs transitively
-    holding `proto` or `Arena` fields are checked accurately. Checks explicit
-    `impl Trait for Struct` blocks first so diagnostics point at the `impl`.
+    holding `proto`, `Arena`, or move-only fields are checked accurately.
     """
     checked: set[tuple[int, int]] = set()
     for decl in program.declarations:
@@ -258,35 +317,11 @@ class ImplRegistrarMixin(EffectScannerMixin):
         if key in checked:
           continue
         checked.add(key)
-        if (
-          not trait_type.is_arena_safe
-          and ArenaChecker.type_can_hold_arena_ref(
-            struct_type, is_box_check=True
-          )
-        ):
-          self.error(
-            f"Arena-backed type '{struct_type.name}' cannot implement "
-            f"heap-safe trait '{trait_type.name}'; annotate the trait with "
-            "'@arena_safe' to allow proto/arena implementors.",
-            node=decl,
-          )
-        if struct_type.is_move_only_type(self.symbol_table):
-          self.error(
-            f"Move-only type '{struct_type.name}' cannot implement trait "
-            f"'{trait_type.name}'; traits require copyable implementors "
-            "(use generic '<T>' functions for move-only types).",
-            node=decl,
-          )
+        self._check_trait_impl_contracts(struct_type, trait_type, decl)
     for decl in program.declarations:
       if isinstance(decl, StructDeclNode) and not decl.type_params:
         struct_type = self.symbol_table.lookup_type(decl.name)
         if not isinstance(struct_type, StructType):
-          continue
-        is_arena_backed = ArenaChecker.type_can_hold_arena_ref(
-          struct_type, is_box_check=True
-        )
-        is_move_only = struct_type.is_move_only_type(self.symbol_table)
-        if not is_arena_backed and not is_move_only:
           continue
         trait_list = struct_type.implemented_trait_instances or list(
           struct_type.implemented_trait_types.values()
@@ -297,20 +332,7 @@ class ImplRegistrarMixin(EffectScannerMixin):
           if key in checked:
             continue
           checked.add(key)
-          if is_arena_backed and not t_obj.is_arena_safe:
-            self.error(
-              f"Arena-backed type '{struct_type.name}' cannot implement "
-              f"heap-safe trait '{t_obj.name}'; annotate the trait with "
-              "'@arena_safe' to allow proto/arena implementors.",
-              node=decl,
-            )
-          if is_move_only:
-            self.error(
-              f"Move-only type '{struct_type.name}' cannot implement trait "
-              f"'{t_obj.name}'; traits require copyable implementors "
-              "(use generic '<T>' functions for move-only types).",
-              node=decl,
-            )
+          self._check_trait_impl_contracts(struct_type, t_obj, decl)
 
   def _attach_default_trait_methods(self, program: ProgramNode) -> None:
     """Sub-pass 2c: attaches non-overridden trait default methods to structs.

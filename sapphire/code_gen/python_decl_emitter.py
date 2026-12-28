@@ -130,7 +130,7 @@ class PythonDeclMixin(_PythonTranspilerBase):
             ]
           if not var_slots:
             for idx, p in enumerate(init_ps):
-              if getattr(p, "is_mutable", False):
+              if self._is_var_param(p):
                 var_slots.add(idx)
           break
 
@@ -354,13 +354,7 @@ class PythonDeclMixin(_PythonTranspilerBase):
       [func.base_initializers, func.body], local_params=set(raw_params)
     )
     self._lexical_scopes = [set(param_raw_names)]
-    self._identifier_map = {}
-    self._var_param_boxes = {}
-    for p in init_params:
-      if getattr(p, "is_mutable", False):
-        mangled_p = self._mangle_name(p.name)
-        self._var_param_boxes[p.name] = mangled_p
-        self._identifier_map[p.name] = f"{mangled_p}[0]"
+    self._setup_py_func_params(init_params, func.body)
     self._current_func_globals = set(assigned_globals)
     self._loop_vars_stack = []
     self._plain_local_containers = set()
@@ -916,24 +910,18 @@ class PythonDeclMixin(_PythonTranspilerBase):
       [func.base_initializers, func.body], local_params=set(raw_params)
     )
     self._lexical_scopes = [set(param_raw_names)]
-    self._identifier_map = {}
-    self._var_param_boxes = {}
     export_ann = next((a for a in func.annotations if a.name == "export"), None)
     unboxed_names = (
       self._get_method_unboxed_var_param_names(node, self._current_struct_name)
       if self._current_struct_name
       else set()
     )
-    if not export_ann:
-      for p in func.parameters:
-        if (
-          p.name != "self"
-          and getattr(p, "is_mutable", False)
-          and p.name not in unboxed_names
-        ):
-          mangled_p = self._mangle_name(p.name)
-          self._var_param_boxes[p.name] = mangled_p
-          self._identifier_map[p.name] = f"{mangled_p}[0]"
+    self._setup_py_func_params(
+      func.parameters,
+      func.body,
+      unboxed_names=set() if export_ann else unboxed_names,
+      skip_boxing=bool(export_ann),
+    )
     self._current_func_globals = set(assigned_globals)
     self._loop_vars_stack = []
     self._plain_local_containers = set()
@@ -1076,3 +1064,27 @@ class PythonDeclMixin(_PythonTranspilerBase):
       if alias_name != func_name:
         self.newline()
         self.emit(f"{alias_name} = {func_name}")
+
+  def _setup_py_func_params(
+    self,
+    parameters: list[Any],
+    body: Any,
+    *,
+    unboxed_names: set[str] | None = None,
+    skip_boxing: bool = False,
+  ) -> None:
+    """Resets `var`-param boxes and registers consuming `move`-param RAII."""
+    self._identifier_map = {}
+    self._var_param_boxes = {}
+    if not skip_boxing:
+      skip_set = unboxed_names or set()
+      for p in parameters:
+        if (
+          p.name != "self"
+          and self._is_var_param(p)
+          and p.name not in skip_set
+        ):
+          mangled_p = self._mangle_name(p.name)
+          self._var_param_boxes[p.name] = mangled_p
+          self._identifier_map[p.name] = f"{mangled_p}[0]"
+    self._register_consuming_param_destructibles(parameters, body)

@@ -43,6 +43,7 @@ class CallResolution:
   eval_order_slots: list[int] = field(default_factory=list)
   auto_borrow_arg_indices: set[int] = field(default_factory=set)
   var_param_slots: set[int] = field(default_factory=set)
+  move_param_slots: set[int] = field(default_factory=set)
   is_struct_constructor: bool = False
   is_ref_constructor: bool = False
   is_shared_ref_constructor: bool = False
@@ -72,6 +73,7 @@ class MemberResolution:
   is_shared_ref_share: bool = False
   is_shared_ref_downgrade: bool = False
   is_weak_ref_upgrade: bool = False
+  is_optional_extract: bool = False
   is_qualified_ancestor_call: bool = False
   qualified_ancestor_type: Type | None = None
   qualified_ancestor_method: Any | None = None
@@ -113,12 +115,19 @@ class ClosureCaptures:
   value_reads: set[str] = field(default_factory=set)
   captured_types: dict[str, Type] = field(default_factory=dict)
   shared_ref_captures: set[str] = field(default_factory=set)
+  explicit_moves: list[str] = field(default_factory=list)
+  explicit_copies: list[str] = field(default_factory=list)
 
   @property
   def has_local_captures(self) -> bool:
     """Returns True if the lambda captures any non-global outer variable."""
     return bool(
-      self.read or self.mutated or self.value_reads or self.shared_ref_captures
+      self.read
+      or self.mutated
+      or self.value_reads
+      or self.shared_ref_captures
+      or self.explicit_moves
+      or self.explicit_copies
     )
 
 

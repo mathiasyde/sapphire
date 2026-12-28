@@ -301,11 +301,28 @@ class _FunctionBuilder:
     return lid
 
   def add_param(
-    self, name: str, type_id: TypeId, *, mutable: bool, span: MirSpan
+    self,
+    name: str,
+    type_id: TypeId,
+    *,
+    mutable: bool,
+    needs_drop: bool = False,
+    span: MirSpan,
   ) -> LocalId:
-    lid = self.alloc_local(type_id, name=name, mutable=mutable, span=span)
+    lid = self.alloc_local(
+      type_id,
+      name=name,
+      mutable=mutable,
+      needs_drop=needs_drop,
+      span=span,
+    )
     self.params.append(lid)
     self.scopes[0][name] = lid
+    if needs_drop:
+      # Parameters start initialized at entry (no StartLocal needed), so
+      # appending to scope_owned[0] schedules EndLocal on normal exit and
+      # early return.
+      self.scope_owned[0].append(lid)
     return lid
 
   def push_scope(self) -> None:

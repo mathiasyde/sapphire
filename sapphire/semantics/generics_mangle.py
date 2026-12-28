@@ -106,9 +106,10 @@ def canonical_type_key(type_obj: Type) -> str:
       return f"coro({y_k})"
     case FunctionType():
       muts = type_obj.param_mutabilities or [False] * len(type_obj.param_types)
+      moves = type_obj.param_moves or [False] * len(type_obj.param_types)
       p_keys = ",".join(
-        f"{'var:' if m else ''}{canonical_type_key(p)}"
-        for p, m in zip(type_obj.param_types, muts, strict=False)
+        f"{'move:' if mv else ('var:' if m else '')}{canonical_type_key(p)}"
+        for p, m, mv in zip(type_obj.param_types, muts, moves, strict=False)
       )
       r_keys = ",".join(canonical_type_key(r) for r in type_obj.return_types)
       return f"fn([{p_keys}]->[{r_keys}])"
@@ -164,13 +165,16 @@ def mangle_type_name(type_obj: Type) -> str:
       return f"Coroutine_{mangle_type_name(type_obj.yield_type)}"
     case FunctionType():
       muts = type_obj.param_mutabilities or [False] * len(type_obj.param_types)
+      moves = type_obj.param_moves or [False] * len(type_obj.param_types)
       p_parts = [
         (
-          f"var_{mangle_type_name(t)}"
-          if is_m
-          else mangle_type_name(t)
+          f"move_{mangle_type_name(t)}"
+          if is_mv
+          else (f"var_{mangle_type_name(t)}" if is_m else mangle_type_name(t))
         )
-        for t, is_m in zip(type_obj.param_types, muts, strict=False)
+        for t, is_m, is_mv in zip(
+          type_obj.param_types, muts, moves, strict=False
+        )
       ]
       r_parts = [mangle_type_name(t) for t in type_obj.return_types]
       base = f"Fn_{'_'.join(p_parts)}_to_{'_'.join(r_parts) or 'void'}"

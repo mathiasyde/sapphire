@@ -288,7 +288,7 @@ class PythonTranspiler(
   def _format_param(self, p) -> str:
     pname = self._mangle_name(p.name)
     if p.default_expr:
-      if getattr(p, "is_mutable", False) and p.name != "self":
+      if self._is_var_param(p) and p.name != "self":
         return f"{pname}=_SP_UNSET"
       if self._is_const_default_expr(p.default_expr):
         p_t = self.get_inferred_type(p.param_type) if p.param_type else None
@@ -305,7 +305,7 @@ class PythonTranspiler(
     for p in parameters:
       if p.name == "self" or not p.default_expr:
         continue
-      is_var_param = bool(getattr(p, "is_mutable", False))
+      is_var_param = self._is_var_param(p)
       p_t = self.get_inferred_type(p.param_type) if p.param_type else None
       wraps = self._nested_opt_wraps(p.default_expr, p_t, p.param_type)
       if (
@@ -720,7 +720,7 @@ class PythonTranspiler(
           if isinstance(t, IdentifierNode):
             _mark_global(t.name, current_locals)
       elif isinstance(n, CallNode):
-        for var_arg in self._get_call_var_slot_args(n):
+        for var_arg in self._get_call_mutated_ident_args(n):
           if isinstance(var_arg, IdentifierNode):
             _mark_global(var_arg.name, current_locals)
 
@@ -791,23 +791,17 @@ class PythonTranspiler(
       node.body, local_params=set(raw_params)
     )
     self._lexical_scopes = [set(param_raw_names)]
-    self._identifier_map = {}
-    self._var_param_boxes = {}
     export_ann = next((a for a in node.annotations if a.name == "export"), None)
     # Non-reassigned mutable container `var` parameters on module-private
     # functions use the unboxed pass-by-reference ABI (eliminating `[x]` list
     # box allocations and `p[0]` subscripting in CPython).
     unboxed_names = self._unboxed_var_params_by_decl.get(id(node), set())
-    if not export_ann:
-      for p in node.parameters:
-        if (
-          p.name != "self"
-          and getattr(p, "is_mutable", False)
-          and p.name not in unboxed_names
-        ):
-          mangled_p = self._mangle_name(p.name)
-          self._var_param_boxes[p.name] = mangled_p
-          self._identifier_map[p.name] = f"{mangled_p}[0]"
+    self._setup_py_func_params(
+      node.parameters,
+      node.body,
+      unboxed_names=set() if export_ann else unboxed_names,
+      skip_boxing=bool(export_ann),
+    )
     self._current_func_globals = set(assigned_globals)
     self._loop_vars_stack = []
     self._plain_local_containers = set()

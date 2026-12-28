@@ -100,10 +100,8 @@ func test_trait_in_nested_map(): int {
   r2[4] = FormalBot { code = 40 };
   grid[1] = move r1;
   grid[3] = move r2;
-  let g1 = grid.get(1)?.get(2);
-  let g2 = grid.get(3)?.get(4);
-  let a = g1?.greet() ?? 0;
-  let b = g2?.greet() ?? 0;
+  let a = grid.get(1)?.get(2)?.greet() ?? 0;
+  let b = grid.get(3)?.get(4)?.greet() ?? 0;
   return a + b;
 }
 
@@ -334,8 +332,9 @@ func test_trait_stack_mixing_arena_proto_and_copy_structs_with_factory(): int {
 
 @test
 func test_trait_explicit_copy_isolation(): int {
-  var orig: Counter = StepCounter { count = 10 };
-  var cloned: Counter = copy orig;
+  let base = StepCounter { count = 10 };
+  var orig: Counter = copy base;
+  var cloned: Counter = move base;
   cloned.bump(1);
   cloned.bump(1);
   return orig.value() * 100 + cloned.value();

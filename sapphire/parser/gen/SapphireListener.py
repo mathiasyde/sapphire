@@ -260,6 +260,15 @@ class SapphireListener(ParseTreeListener):
         pass
 
 
+    # Enter a parse tree produced by SapphireParser#functionParamType.
+    def enterFunctionParamType(self, ctx:SapphireParser.FunctionParamTypeContext):
+        pass
+
+    # Exit a parse tree produced by SapphireParser#functionParamType.
+    def exitFunctionParamType(self, ctx:SapphireParser.FunctionParamTypeContext):
+        pass
+
+
     # Enter a parse tree produced by SapphireParser#functionParamTypes.
     def enterFunctionParamTypes(self, ctx:SapphireParser.FunctionParamTypesContext):
         pass
@@ -698,6 +707,24 @@ class SapphireListener(ParseTreeListener):
 
     # Exit a parse tree produced by SapphireParser#lambdaExpression.
     def exitLambdaExpression(self, ctx:SapphireParser.LambdaExpressionContext):
+        pass
+
+
+    # Enter a parse tree produced by SapphireParser#lambdaCaptureList.
+    def enterLambdaCaptureList(self, ctx:SapphireParser.LambdaCaptureListContext):
+        pass
+
+    # Exit a parse tree produced by SapphireParser#lambdaCaptureList.
+    def exitLambdaCaptureList(self, ctx:SapphireParser.LambdaCaptureListContext):
+        pass
+
+
+    # Enter a parse tree produced by SapphireParser#lambdaCaptureItem.
+    def enterLambdaCaptureItem(self, ctx:SapphireParser.LambdaCaptureItemContext):
+        pass
+
+    # Exit a parse tree produced by SapphireParser#lambdaCaptureItem.
+    def exitLambdaCaptureItem(self, ctx:SapphireParser.LambdaCaptureItemContext):
         pass
 
 

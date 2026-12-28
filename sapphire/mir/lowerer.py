@@ -764,6 +764,35 @@ class _MirLowerer(
       return CopyOperand(Lvalue(local=tmp)), expected_tid
     return op, actual_tid
 
+  def _lower_func_params(
+    self, fb: _FunctionBuilder, decl: Any, entry: _FuncEntry
+  ) -> None:
+    """Lowers declared parameters into MIR params with borrow or move ABI."""
+    for param, orig_p_sema_t in zip(
+      decl.parameters, entry.sema_fn.param_types, strict=True
+    ):
+      # Monomorphized trait-param specializations replace Trait with Struct.
+      p_sema_t = entry.param_type_overrides.get(param.name, orig_p_sema_t)
+      p_tid = self._intern_sema_type(p_sema_t, param)
+      if getattr(param, "is_move", False):
+        # Consuming `move` / `move var` params take ownership by value and are
+        # dropped by the callee on scope exit unless moved out.
+        fb.add_param(
+          param.name,
+          p_tid,
+          mutable=param.is_mutable,
+          needs_drop=self._type_needs_drop(p_tid),
+          span=self._span(param),
+        )
+        continue
+      if param.is_mutable:
+        p_tid = self._interner.intern(BorrowType(inner=p_tid, mutable=True))
+      elif not entry.is_coroutine and self._param_passed_by_borrow(p_tid):
+        # Coroutines capture immutable parameters by value so frames can safely
+        # outlive the caller's stack frame.
+        p_tid = self._interner.intern(BorrowType(inner=p_tid, mutable=False))
+      fb.add_param(param.name, p_tid, mutable=False, span=self._span(param))
+
   def _lower_function(self, entry: _FuncEntry) -> MirFunction:
     with self._in_module(entry.module_key):
       decl = entry.decl
@@ -801,19 +830,7 @@ class _MirLowerer(
         )
         fb.add_param("self", self_tid, mutable=False, span=self._span(decl))
 
-      for param, orig_p_sema_t in zip(
-        decl.parameters, entry.sema_fn.param_types, strict=True
-      ):
-        # Monomorphized trait-param specializations replace Trait with Struct.
-        p_sema_t = entry.param_type_overrides.get(param.name, orig_p_sema_t)
-        p_tid = self._intern_sema_type(p_sema_t, param)
-        if param.is_mutable:
-          p_tid = self._interner.intern(BorrowType(inner=p_tid, mutable=True))
-        elif not entry.is_coroutine and self._param_passed_by_borrow(p_tid):
-          # Coroutines capture immutable parameters by value so frames can
-          # safely outlive the caller's stack frame.
-          p_tid = self._interner.intern(BorrowType(inner=p_tid, mutable=False))
-        fb.add_param(param.name, p_tid, mutable=False, span=self._span(param))
+      self._lower_func_params(fb, decl, entry)
 
       if (
         isinstance(decl, FuncDeclNode)

@@ -92,7 +92,11 @@ class LuaStmtLiftingMixin(LuaMatchLiftingMixin):
       return True
     if isinstance(node, BinaryOpNode) and node.op == "??":
       return True
-    if isinstance(node, CallNode) and self._call_has_var_param_slots(node):
+    if isinstance(node, CallNode) and (
+      self._call_has_var_param_slots(node)
+      or self._is_optional_extract_call(node)
+      or self._is_map_get_or_insert_call(node)
+    ):
       return True
     if isinstance(node, CallNode):
       c_res = self.get_call_resolution(node)
@@ -282,6 +286,109 @@ class LuaStmtLiftingMixin(LuaMatchLiftingMixin):
   def _call_has_var_param_slots(self, node: CallNode) -> bool:
     """Returns True if *node* passes at least one boxed `var` param in Lua."""
     return bool(self._get_boxed_var_param_slots(node))
+
+  def _emit_lifted_optional_extract(self, node: CallNode) -> None:
+    """Lifts `opt.extract()` into a read + nil writeback without RAII drop."""
+    assert isinstance(node.callee, MemberAccessNode)
+    recv = node.callee.receiver
+    res_var = self._next_temp_name("_ext")
+    if isinstance(recv, IdentifierNode):
+      target = self._identifier_map.get(recv.name, self._mangle_name(recv.name))
+      self.newline()
+      self.emit(f"local {res_var} = {target}")
+      self.newline()
+      self.emit(f"{target} = nil")
+    elif isinstance(recv, MemberAccessNode):
+      self._lift_match_expressions(recv.receiver)
+      obj_tmp = self._next_temp_name("_ext_obj")
+      m_res = self.get_member_resolution(recv)
+      member_name = (
+        m_res.target_name
+        if m_res is not None and m_res.target_name
+        else self._mangle_name(recv.member)
+      )
+      self.newline()
+      self.emit(f"local {obj_tmp} = ")
+      self.visit(recv.receiver)
+      self.newline()
+      self.emit(f"local {res_var} = {obj_tmp}.{member_name}")
+      self.newline()
+      self.emit(f"{obj_tmp}.{member_name} = nil")
+    elif isinstance(recv, IndexExprNode):
+      self._lift_sequence_ltr([recv.array, recv.index])
+      c_tmp = self._next_temp_name("_ext_c")
+      i_tmp = self._next_temp_name("_ext_i")
+      is_map = self._is_map_expr(recv.array)
+      helper = (
+        "_SP_RT._sapphire_map_extract"
+        if is_map
+        else "_SP_RT._sapphire_array_extract"
+      )
+      self.newline()
+      self.emit(f"local {c_tmp} = ")
+      self.visit(recv.array)
+      self.newline()
+      self.emit(f"local {i_tmp} = ")
+      self.visit(recv.index)
+      self.newline()
+      self.emit(f"local {res_var} = {helper}({c_tmp}, {i_tmp})")
+    self._lifted_short_circuits[id(node)] = res_var
+
+  def _emit_lifted_map_get_or_insert(self, node: CallNode) -> None:
+    """Desugars `map.get_or_insert(k, default)` into straight-line Lua.
+
+    Rationale: Statement-level `if/else` evaluates `default` lazily without
+    allocating closure thunks (`NYI: bytecode FNEW` in LuaJIT 2.1), preserves
+    `_SP_NONE` sentinels for `T?`/`T??` values, and tracks conditional RAII
+    moves via `_branch_depth` so locals are dropped on cache hits.
+    """
+    parts = self._resolve_map_get_or_insert_parts(node)
+    if parts is None:
+      return
+    recv, key_expr, default_expr, val_t = parts
+    self._lift_sequence_ltr([recv, key_expr])
+    m_tmp = self._next_temp_name("_goi_m")
+    k_tmp = self._next_temp_name("_goi_k")
+    raw_tmp = self._next_temp_name("_goi_raw")
+    v_tmp = self._next_temp_name("_goi_v")
+    self.newline()
+    self.emit(f"local {m_tmp} = _SP_RT._unwrap_write(")
+    self.visit(recv)
+    self.emit(")")
+    self.newline()
+    self.emit(f"local {k_tmp} = ")
+    self.visit(key_expr)
+    self.newline()
+    self.emit(f"local {raw_tmp} = {m_tmp}[{k_tmp}]")
+    self.newline()
+    self.emit(f"local {v_tmp}")
+    self.newline()
+    self.emit(f"if {raw_tmp} ~= nil then")
+    self.indent()
+    self.newline()
+    self.emit(f"{v_tmp} = _SP_RT._unwrap_opt({raw_tmp})")
+    self.dedent()
+    self.newline()
+    self.emit("else")
+    self.indent()
+    self._branch_depth += 1
+    try:
+      self._lift_match_expressions(default_expr)
+      self.newline()
+      self.emit(f"{v_tmp} = _SP_RT._unwrap_cow(")
+      self._emit_nested_opt_wrapped_lua(
+        default_expr, val_t, copy_fixed_array=True
+      )
+      self.emit(")")
+      self.newline()
+      self.emit(f"{m_tmp}[{k_tmp}] = _SP_RT._wrap_opt({v_tmp})")
+      self._drain_pending_null_vars("nil")
+    finally:
+      self._branch_depth -= 1
+    self.dedent()
+    self.newline()
+    self.emit("end")
+    self._lifted_short_circuits[id(node)] = v_tmp
 
   def _emit_lifted_var_call(self, node: CallNode) -> None:
     """Lifts a `CallNode` with boxed `var` arguments into box-wrap + call +
@@ -689,8 +796,8 @@ class LuaStmtLiftingMixin(LuaMatchLiftingMixin):
     # Lifted out-of-order calls bypass `visit_CallNode`, so register consumed
     # `move` arguments here to keep caller-side RAII drop tracking in parity
     # with Python (`python_stmt_lifting.py`).
-    if not is_struct_ctor and not self._call_takes_arg_ownership(node):
-      self._record_consumed_call_moves(node.arguments)
+    if not is_struct_ctor:
+      self._record_borrowed_call_moves(node)
 
     recv_tmp: str | None = None
     fn_tmp: str | None = None

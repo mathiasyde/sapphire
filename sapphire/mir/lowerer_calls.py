@@ -32,6 +32,7 @@ from sapphire.semantics.types import ArrayType as SemaArrayType
 from sapphire.semantics.types import CoroutineType as SemaCoroutineType
 from sapphire.semantics.types import EnumType as SemaEnumType
 from sapphire.semantics.types import MapType as SemaMapType
+from sapphire.semantics.types import OptionalType as SemaOptionalType
 from sapphire.semantics.types import RefType as SemaRefType
 from sapphire.semantics.types import SharedRefType as SemaSharedRefType
 from sapphire.semantics.types import StringType as SemaStringType
@@ -128,6 +129,14 @@ class _MirCallsLoweringMixin:
       self,
       fb: _FunctionBuilder,
       call: CallNode,
+      dest_lvalue: Lvalue | None,
+      span: MirSpan,
+    ) -> tuple[Operand, TypeId]: ...
+    def _lower_optional_extract(
+      self,
+      fb: _FunctionBuilder,
+      call: CallNode,
+      callee: MemberAccessNode,
       dest_lvalue: Lvalue | None,
       span: MirSpan,
     ) -> tuple[Operand, TypeId]: ...
@@ -697,13 +706,14 @@ class _MirCallsLoweringMixin:
         if raw_slot < arg_slot_offset or raw_slot in call_res.omitted_arg_slots:
           continue
         param_idx = raw_slot - arg_slot_offset
-        is_mut = param_idx < len(params) and params[param_idx].is_mutable
+        pnode = params[param_idx] if param_idx < len(params) else None
+        is_move = pnode is not None and pnode.is_move
         slot_ops[param_idx] = self._lower_single_call_arg(
           fb,
           call_res.resolved_arguments[raw_slot],
           param_tids[param_idx],
-          is_mutable=is_mut,
-          force_by_value=force_by_value,
+          is_mutable=pnode is not None and pnode.is_mutable and not is_move,
+          force_by_value=force_by_value or is_move,
           span=span,
         )
 
@@ -722,8 +732,8 @@ class _MirCallsLoweringMixin:
           fb,
           pnode.default_expr,
           param_tids[param_idx],
-          is_mutable=pnode.is_mutable,
-          force_by_value=force_by_value,
+          is_mutable=pnode.is_mutable and not pnode.is_move,
+          force_by_value=force_by_value or pnode.is_move,
           span=span,
         )
 
@@ -972,6 +982,8 @@ class _MirCallsLoweringMixin:
       return self._lower_coroutine_member_call(
         fb, call, callee, dest_lvalue, span
       )
+    if isinstance(recv_t, SemaOptionalType) and callee.member == "extract":
+      return self._lower_optional_extract(fb, call, callee, dest_lvalue, span)
     return None
 
   def _lower_member_call(

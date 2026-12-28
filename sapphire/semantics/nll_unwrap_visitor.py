@@ -410,6 +410,15 @@ class NllUnwrapMixin(_TypeCheckerBase):
       ),
     )
 
+  def _is_consuming_unwrap_expr(self, expr: ASTNode) -> bool:
+    """Returns True for `move opt` or `opt.extract()` consuming unwraps."""
+    if isinstance(expr, MoveNode):
+      return True
+    if isinstance(expr, CallNode) and isinstance(expr.callee, MemberAccessNode):
+      ext_res = self.context.get_member(expr.callee)
+      return ext_res is not None and ext_res.is_optional_extract
+    return False
+
   def _register_unwrap_binding_freeze(
     self,
     binding: HeaderBindingNode,
@@ -477,7 +486,8 @@ class NllUnwrapMixin(_TypeCheckerBase):
         self.symbol_table.current_scope.frozen_lvalues.append(freeze_entry)
         result.append((name, freeze_entry))
       return result
-
+    if self._is_consuming_unwrap_expr(binding.expr):
+      return []
     b_res = ArenaChecker.get_lvalue_path(self.symbol_table, binding.expr)
     container_info = None
     target_lvalue_node = binding.expr
@@ -492,18 +502,16 @@ class NllUnwrapMixin(_TypeCheckerBase):
       )
       if immut is not None:
         field_name, owner_label = immut
-        if field_name == "__proto__":
-          self.error(
-            "Mutable optional unwrap ('if var' / 'guard var') cannot borrow "
-            "through read-only '__proto__'.",
-            node=binding.expr,
-          )
-        else:
-          self.error(
-            f"Mutable optional unwrap ('if var' / 'guard var') cannot borrow "
-            f"through constant field '{field_name}' of '{owner_label}'.",
-            node=binding.expr,
-          )
+        detail = (
+          "read-only '__proto__'"
+          if field_name == "__proto__"
+          else f"constant field '{field_name}' of '{owner_label}'"
+        )
+        self.error(
+          f"Mutable optional unwrap ('if var' / 'guard var') cannot borrow "
+          f"through {detail}.",
+          node=binding.expr,
+        )
         return []
       self._error_temp_unwrap(binding.expr)
       return []

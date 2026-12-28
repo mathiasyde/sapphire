@@ -25,6 +25,7 @@ from sapphire.parser.ast import (
   IdentifierNode,
   IndexExprNode,
   InterpolatedStringNode,
+  LambdaCaptureNode,
   LambdaNode,
   LambdaParamNode,
   LiteralNode,
@@ -265,11 +266,30 @@ class ASTBuilderExprsMixin(SapphireVisitor):
 
   @override
   def visitLambdaExpression(self, ctx: Any) -> LambdaNode:
+    captures = (
+      self.visit(ctx.lambdaCaptureList()) if ctx.lambdaCaptureList() else []
+    )
     params = self.visit(ctx.lambdaParameters())
     return_type = self.visit(ctx.type_()) if ctx.type_() else None
     body_ctx = ctx.block() or ctx.expression()
     body = self.visit(body_ctx)
-    return LambdaNode(params, return_type, body)
+    return LambdaNode(params, return_type, body, captures=captures)
+
+  @override
+  def visitLambdaCaptureList(self, ctx: Any) -> list[LambdaCaptureNode]:
+    return [self.visit(item) for item in ctx.lambdaCaptureItem()]
+
+  @override
+  def visitLambdaCaptureItem(self, ctx: Any) -> LambdaCaptureNode:
+    mode = "move" if ctx.MOVE() else "copy"
+    ident = ctx.IDENTIFIER()
+    name = ident.getText()
+    node = LambdaCaptureNode(mode=mode, name=name)
+    tok = ident.getSymbol()
+    node.name_span = SourceSpan(
+      start_line=tok.line, start_column=tok.column, length=len(tok.text)
+    )
+    return node
 
   @override
   def visitLambdaParameters(self, ctx: Any) -> list[LambdaParamNode]:

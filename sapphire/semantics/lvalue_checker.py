@@ -179,7 +179,18 @@ class LvalueCheckerMixin(ControlFlowVisitorMixin):
         f"Cannot mutate field '{node.member}' of constant {kind}"
         f"variable '{root_name}'.",
         node=node,
+        hint=self._closure_capture_mutation_hint(root_sym),
       )
+
+  @staticmethod
+  def _closure_capture_mutation_hint(sym: VariableSymbol) -> str | None:
+    """Suggests SharedRef<T> when mutating an immutable closure capture."""
+    if not getattr(sym, "is_closure_capture", False):
+      return None
+    return (
+      "Captured closure bindings are immutable; wrap shared mutable state "
+      "in 'SharedRef<T>' or pass a 'var' parameter."
+    )
 
   def _error_temp_mutation(
     self, target_desc: str, node: ASTNode, *, noun: str = "value"
@@ -223,6 +234,7 @@ class LvalueCheckerMixin(ControlFlowVisitorMixin):
     self.error(
       f"Cannot assign to {noun} of constant {kind}'{root_name}'.",
       node=node,
+      hint=self._closure_capture_mutation_hint(root_sym),
     )
 
   def _check_index_lvalue(self, node: IndexExprNode) -> Type:
@@ -345,7 +357,9 @@ class LvalueCheckerMixin(ControlFlowVisitorMixin):
         return sym.symbol_type
       if not sym.is_mutable:
         self.error(
-          f"Cannot assign to constant variable '{node.name}'.", node=node
+          f"Cannot assign to constant variable '{node.name}'.",
+          node=node,
+          hint=self._closure_capture_mutation_hint(sym),
         )
       return sym.symbol_type
 

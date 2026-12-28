@@ -141,7 +141,7 @@ class PythonClosureAnalysisMixin(_PythonTranspilerBase):
           if isinstance(t, IdentifierNode):
             _mark_nonlocal(t.name, inner_locals)
       elif isinstance(n, CallNode):
-        for var_arg in self._get_call_var_slot_args(n):
+        for var_arg in self._get_call_mutated_ident_args(n):
           if isinstance(var_arg, IdentifierNode):
             _mark_nonlocal(var_arg.name, inner_locals)
       if isinstance(n, ASTNode):
@@ -349,9 +349,17 @@ class PythonClosureAnalysisMixin(_PythonTranspilerBase):
       if isinstance(n, FuncDeclNode):
         return
       if isinstance(n, LambdaNode):
+        for cap in n.captures:
+          if cap.name not in inner_locals and cap.name not in param_raws:
+            if cap.name in self._var_param_boxes:
+              referenced_pys.add(self._var_param_boxes[cap.name])
+            else:
+              referenced_pys.add(self._resolve_var_name(cap.name))
         lam = set(inner_locals)
         for p in n.parameters:
           lam.add(p.name)
+        for cap in n.captures:
+          lam.add(cap.name)
         _walk(n.body, lam)
         return
       if isinstance(n, BlockNode):
@@ -387,9 +395,77 @@ class PythonClosureAnalysisMixin(_PythonTranspilerBase):
       v for v in all_loop_vars if v in referenced_pys and v not in param_pys
     ]
 
+  def _collect_explicit_py_captures(
+    self, node: LambdaNode
+  ) -> list[tuple[str, str]]:
+    """Returns `(param_name, arg_expr)` pairs for `[move x, copy y]` in Python.
+
+    Also records moved outer variables so RAII drop-flag nulling stays accurate.
+    """
+    from sapphire.semantics.types import (
+      EnumType,
+      OptionalType,
+      PrimitiveType,
+      RangeType,
+      SharedRefType,
+      StringType,
+      WeakRefType,
+    )
+
+    if not node.captures:
+      return []
+    cap_info = (
+      self.semantic_context.get_closure_captures(node)
+      if self.semantic_context is not None
+      else None
+    )
+    cap_types = cap_info.captured_types if cap_info is not None else {}
+    pairs: list[tuple[str, str]] = []
+    for cap in node.captures:
+      mangled = self._mangle_name(cap.name)
+      src_expr = self._resolve_var_name(cap.name)
+      if cap.mode == "move":
+        self._record_move(mangled)
+        pairs.append((mangled, src_expr))
+        continue
+      cap_t = cap_types.get(cap.name)
+      base_t = cap_t.base_type if isinstance(cap_t, OptionalType) else cap_t
+      if isinstance(base_t, SharedRefType):
+        arg_expr = f"_sapphire_retain_shared_ref({src_expr})"
+      elif isinstance(
+        base_t, (PrimitiveType, StringType, EnumType, RangeType, WeakRefType)
+      ):
+        arg_expr = src_expr
+      else:
+        arg_expr = f"_sapphire_copy({src_expr})"
+      pairs.append((mangled, arg_expr))
+    return pairs
+
+  def _prepare_py_lambda_captures(
+    self, node: LambdaNode, param_raw_names: set[str]
+  ) -> tuple[list[str], str, set[str]]:
+    """Collects ordered wrapper captures, arg string, and explicit names."""
+    explicit_pairs = self._collect_explicit_py_captures(node)
+    explicit_arg_map = dict(explicit_pairs)
+    caps = self._find_captured_loop_vars(node.body, param_raw_names)
+    sref_caps = self._find_captured_shared_refs(node)
+    sref_cap_set = set(sref_caps)
+    bound_caps = [name for name, _ in explicit_pairs]
+    for c_name in (*caps, *sref_caps):
+      if c_name not in bound_caps:
+        bound_caps.append(c_name)
+    cap_arg_str = ", ".join(
+      explicit_arg_map[c]
+      if c in explicit_arg_map
+      else (f"_sapphire_retain_shared_ref({c})" if c in sref_cap_set else c)
+      for c in bound_caps
+    )
+    return bound_caps, cap_arg_str, set(explicit_arg_map.keys())
+
   def _emit_lifted_lambda(self, node: LambdaNode) -> str:
     params = [self._mangle_name(p.name) for p in node.parameters]
-    param_raw_names = {p.name for p in node.parameters}
+    explicit_cap_raws = {c.name for c in node.captures}
+    param_raw_names = {p.name for p in node.parameters} | explicit_cap_raws
     from sapphire.code_gen.base_transpiler import is_coroutine_func
     from sapphire.semantics.types import CoroutineType, FunctionType
 
@@ -399,21 +475,15 @@ class PythonClosureAnalysisMixin(_PythonTranspilerBase):
       and isinstance(lam_t.return_type, CoroutineType)
     )
 
-    caps = self._find_captured_loop_vars(node.body, param_raw_names)
-    sref_caps = self._find_captured_shared_refs(node)
-    sref_cap_set = set(sref_caps)
-    bound_caps = list(caps)
-    for sc in sref_caps:
-      if sc not in bound_caps:
-        bound_caps.append(sc)
+    bound_caps, cap_arg_str, explicit_mangled = (
+      self._prepare_py_lambda_captures(node, param_raw_names)
+    )
     make_fn = ""
-    cap_param_str = ""
-    cap_arg_str = ""
     assigned_nonlocals = self._find_assigned_nonlocals(
       node.body, param_raw_names
     )
     assigned_globals = self._find_assigned_globals(
-      node.body, local_params=set(params)
+      node.body, local_params=set(params) | explicit_mangled
     )
     # Any outer local that is NOT a global uses nonlocal; globals that are not
     # shadowed use global.
@@ -452,8 +522,11 @@ class PythonClosureAnalysisMixin(_PythonTranspilerBase):
     )
     prev_id_map = self._identifier_map.copy()
     prev_var_boxes = self._var_param_boxes.copy()
+    for cap_name in explicit_cap_raws:
+      self._var_param_boxes.pop(cap_name, None)
+      self._identifier_map.pop(cap_name, None)
     for p in node.parameters:
-      if getattr(p, "is_mutable", False):
+      if self._is_var_param(p):
         mangled_p = self._mangle_name(p.name)
         self._var_param_boxes[p.name] = mangled_p
         self._identifier_map[p.name] = f"{mangled_p}[0]"
@@ -483,13 +556,8 @@ class PythonClosureAnalysisMixin(_PythonTranspilerBase):
     try:
       if bound_caps:
         make_fn = f"_make_{fn_name}"
-        cap_param_str = ", ".join(bound_caps)
-        cap_arg_str = ", ".join(
-          f"_sapphire_retain_shared_ref({c})" if c in sref_cap_set else c
-          for c in bound_caps
-        )
         self.newline()
-        self.emit(f"def {make_fn}({cap_param_str}):")
+        self.emit(f"def {make_fn}({', '.join(bound_caps)}):")
         self.indent()
 
       if is_coro:
@@ -535,12 +603,12 @@ class PythonClosureAnalysisMixin(_PythonTranspilerBase):
           self._identifier_map = {
             p.name: f"{self._mangle_name(p.name)}[0]"
             for p in node.parameters
-            if getattr(p, "is_mutable", False)
+            if self._is_var_param(p)
           }
           self._var_param_boxes = {
             p.name: self._mangle_name(p.name)
             for p in node.parameters
-            if getattr(p, "is_mutable", False)
+            if self._is_var_param(p)
           }
           try:
             with self.scoped_buffer() as buf:

@@ -731,12 +731,30 @@ Callers have explicit control over parameter mutability and ownership transfer:
   lvalues, `[T; N]` to `var [T]`, `[Dog]` to `var [Animal]`, and `[int]` to
   `var [int?]`), with exceptions only for passing a concrete `var` struct to a
   `var target: Trait` parameter and fresh rvalues to `var x: T?`.
-* **Ownership transfer (`move`)**: Callers pass `move <identifier>` (e.g.
-  `consume(move resource)`). Ownership is transferred into the function, and
-  the caller's variable is statically invalidated in the current scope. Moving
-  is permitted on both `let` constants and `var` variables.
-  * **No moving out of parameters**: Borrowed function parameters cannot be
+* **Consuming parameter (`move` / `move var`)**: Declared with `move` or
+  `move var` in a function, method, or trait signature (e.g.
+  `func make_node(val: int, move left: Ref<Node>? = none): Ref<Node>` or
+  `func transform(move var item: Boxed): Boxed`). Ownership transfers into the
+  callee, which owns the parameter like a local binding—allowing `move x`,
+  `return move x`, field mutation/reassignment (for `move var`), and
+  deterministic callee RAII teardown on exit or early return if not moved out.
+  * Call sites must pass `move lval` (or `copy lval` for copyable types) for
+    lvalues; fresh owned rvalues (`Ref(Node {})`, `none`,
+    `self.head.extract()`) pass directly without redundant `move`.
+  * Fresh owned rvalue defaults (such as `= none` or `= []`) are allowed on
+    `move` parameters; lvalue defaults are rejected.
+  * Consuming mode is part of `FunctionType` (`(move T) -> R` is distinct from
+    `(T) -> R`), and `move` is rejected on Tier 1 trivially copyable types—
+    including `String`, whose immutable `O(1)` handle copies without copying
+    buffers.
+  * **No moving out of borrowed parameters**: Non-`move` parameters cannot be
     moved out of (`Cannot move out of borrowed parameter`).
+* **Consuming optional unwraps (`if let/var x ?= move opt`, `guard let/var x ?=
+  opt.extract()`)**: Passing `move opt` or a freshly owned optional rvalue
+  (such as `self.head.extract()`) on the right-hand side of `?=` transfers
+  ownership into a fresh owned binding `x` (mutable when `var`, immutable when
+  `let`) rather than borrowing the source optional.
+* **Move invalidation and shared references**:
   * **Branch-union move invalidation**: If a variable is moved inside any
     branch of an `if`/`else` chain or `match` expression (and not reassigned
     along that branch), it is statically invalidated after the construct.
@@ -860,6 +878,25 @@ let add = (a: int, b: int) -> int {
   `SharedRef<T>?` implicitly retain (`.share()` / increment strong count) the
   handle when the closure is created and release it when the closure is
   dropped.
+* **Explicit capture lists (`[move p, copy q] (x: int) -> ...`)**: Any lambda
+  may prefix its parameter list with a bracketed capture list whose entries
+  have the form `move <ident>` or `copy <ident>` (separated from the parameter
+  list by a single space; C++-style `[=]`, `[&]`, init-captures, and reference
+  captures are forbidden):
+  * `[move p]` moves an owned, non-RAII, non-arena Tier 2 local (such as a
+    plain value struct, array, map, or `SharedRef<T>`) into the closure
+    environment and invalidates `p` in the enclosing scope.
+  * `[copy q]` snapshots a copyable Tier 2 value (running `__copy__()` when
+    defined), retains a `SharedRef<T>`, or snapshots a mutable `var` Tier 1
+    variable at closure creation time. Immutable `let` Tier 1 values (including
+    `String`) remain implicitly captured by value without requiring a capture
+    list.
+  * RAII/move-only types (`__del__()`, `Ref<T>`, `Arena`, `Coroutine<T>`,
+    erased `Trait`) and arena-backed `proto` values cannot be captured in
+    capture lists.
+  * Explicitly captured bindings are immutable (`let`) inside the closure body
+    (with a compiler hint recommending `SharedRef<T>` for shared mutable state
+    across callbacks), and unused explicit captures emit a compiler warning.
 * **Syntax disambiguation**:
   * An expression-body lambda returning a struct literal must parenthesize the
     struct literal (`(n: int) -> (Point {})`); without parentheses,
@@ -1347,9 +1384,8 @@ impl Actor for Dog {
   func update() { /* Dog update */ }
 }
 
-func update_actor(actor: Actor): Actor {
+func update_actor(var actor: Actor) {
   actor.update();
-  return copy actor;
 }
 ```
 
@@ -1358,11 +1394,16 @@ func update_actor(actor: Actor): Actor {
   struct that nominally implements the trait (including transitively across
   modules)—is implicitly assignable to targets expecting the trait type or
   `Trait?`.
-* **Ownership & copyable implementors**: Trait values are non-implicitly-
-  copyable (local bindings create NLL scoped borrows; explicit `copy` duplicates
-  trait values). Move-only structs (defining `__del__()` or containing `Ref<T>`,
-  `Arena`, or `Coroutine<T>`) cannot currently implement traits; use generic
-  `<T>` functions for move-only types.
+* **Ownership & move-only erased trait values**: Type-erased `Trait` values
+  (other than `@extern trait` host handles) are **move-only** by default:
+  transferring an erased trait value requires `move`, copying an already-erased
+  `Trait` value via `copy` is rejected, and destroying an erased trait value
+  runs the concrete implementor's `__del__()` / owned-field teardown
+  deterministically. Move-only structs (defining `__del__()` or containing
+  `Ref<T>`, `Arena` on `@arena_safe` traits, or `Coroutine<T>`) can implement
+  traits directly (unless the trait declares an instance coroutine method,
+  which would borrow move-only `self` across `yield`). Copyable concrete
+  structs can still be copied *before* coercion (`let t: Trait = copy s;`).
 * **Partial trait overrides**: A child struct (`struct Child: Parent`) may
   write an `impl Trait for Child { ... }` block containing *only* the methods
   it overrides; non-overridden methods are satisfied by inherited parent

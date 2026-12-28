@@ -81,6 +81,8 @@ class Type:
     """Returns True if values of this type have Move-Only ownership."""
     if isinstance(self, (RefType, ArenaType, CoroutineType)):
       return True
+    if isinstance(self, TraitType):
+      return not self.is_extern_handle
     if isinstance(self, OptionalType):
       return self.base_type.is_move_only_type(symbol_table, _seen)
     if isinstance(self, ArrayType):
@@ -121,9 +123,13 @@ class Type:
     """
     if isinstance(
       self,
-      (RefType, SharedRefType, ArenaType, CoroutineType, MapType, TraitType),
+      (RefType, SharedRefType, ArenaType, CoroutineType, MapType),
     ):
       return False
+    if isinstance(self, TraitType):
+      # Opaque `@extern trait` handles alias host userdata in O(1) without
+      # allocating, so they behave as Tier 1 copyable handles.
+      return self.is_extern_handle
     if isinstance(self, OptionalType):
       return self.base_type.is_implicitly_copyable_type(symbol_table, _seen)
     if isinstance(self, ArrayType):
@@ -148,6 +154,13 @@ class Type:
       )
     if isinstance(self, (ArenaType, CoroutineType)):
       return False, f"Type '{self}' is not copyable."
+    if isinstance(self, TraitType) and not self.is_extern_handle:
+      return (
+        False,
+        f"Trait value '{self}' is move-only and cannot be copied; copy the "
+        "concrete struct before coercing to the trait or define an explicit "
+        "cloning method.",
+      )
     if isinstance(self, RefType):
       ok, err = self.inner_type.is_explicitly_copyable_type(
         symbol_table, _seen, _is_top_level=False
@@ -354,6 +367,7 @@ class FunctionType(Type):
     "is_testing_assertion",
     "num_defaults",
     "param_defaults",
+    "param_moves",
     "param_mutabilities",
     "param_names",
     "param_types",
@@ -371,6 +385,7 @@ class FunctionType(Type):
     num_defaults: int = 0,
     param_defaults: list[Any] | None = None,
     ast_decl: Any | None = None,
+    param_moves: list[bool] | None = None,
   ):
     super().__init__()
     self.param_types = param_types
@@ -383,6 +398,11 @@ class FunctionType(Type):
         self.return_type = MultiReturnType(return_type)
     else:
       self.return_type = return_type
+    self.param_moves = (
+      list(param_moves)
+      if param_moves is not None
+      else [False] * len(param_types)
+    )
     self.param_mutabilities = param_mutabilities or [False] * len(param_types)
     self.has_named_params: bool = param_names is not None
     self.param_names = param_names or [f"p{i}" for i in range(len(param_types))]
@@ -415,7 +435,10 @@ class FunctionType(Type):
       return False
     if len(self.param_types) != len(other.param_types):
       return False
-    if self.param_mutabilities != other.param_mutabilities:
+    if (
+      self.param_mutabilities != other.param_mutabilities
+      or self.param_moves != other.param_moves
+    ):
       return False
     for p1, p2, is_mut in zip(
       self.param_types,
@@ -451,13 +474,16 @@ class FunctionType(Type):
       self.param_types == other.param_types
       and ret_eq
       and self.param_mutabilities == other.param_mutabilities
+      and self.param_moves == other.param_moves
     )
 
   @override
   def __repr__(self) -> str:
     params_reprs = []
     for idx, t in enumerate(self.param_types):
-      if idx < len(self.param_mutabilities) and self.param_mutabilities[idx]:
+      if idx < len(self.param_moves) and self.param_moves[idx]:
+        params_reprs.append(f"move {t!r}")
+      elif idx < len(self.param_mutabilities) and self.param_mutabilities[idx]:
         params_reprs.append(f"var {t!r}")
       else:
         params_reprs.append(repr(t))

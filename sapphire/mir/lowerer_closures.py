@@ -168,10 +168,14 @@ class _MirClosuresLoweringMixin:
     """Interns a Sapphire `FunctionType` using standard MIR borrow ABI."""
     param_tids: list[TypeId] = []
     muts = sema_fn.param_mutabilities
+    moves = sema_fn.param_moves
     for idx, p_sema in enumerate(sema_fn.param_types):
       base_tid = self._intern_sema_type(p_sema, node)
-      is_var = idx < len(muts) and bool(muts[idx])
-      if is_var:
+      is_move = idx < len(moves) and bool(moves[idx])
+      is_var = idx < len(muts) and bool(muts[idx]) and not is_move
+      if is_move:
+        param_tids.append(base_tid)
+      elif is_var:
         param_tids.append(
           self._interner.intern(BorrowType(inner=base_tid, mutable=True))
         )
@@ -363,6 +367,85 @@ class _MirClosuresLoweringMixin:
       return borrow_tid, BorrowOperand(field_lv), True
     return parent_tid, CopyOperand(field_lv), False
 
+  def _resolve_outer_value_lvalue(
+    self, outer_fb: _FunctionBuilder, name: str
+  ) -> tuple[Lvalue, TypeId] | None:
+    """Resolves outer local or env field *name* to its underlying lvalue."""
+    outer_lid = outer_fb.lookup_local(name)
+    if outer_lid is not None:
+      outer_tid = outer_fb.locals[outer_lid].type_id
+      outer_t = self._interner.get(outer_tid)
+      if isinstance(outer_t, BorrowType):
+        return (
+          Lvalue(local=outer_lid, projections=(DerefProj(),)),
+          outer_t.inner,
+        )
+      return Lvalue(local=outer_lid), outer_tid
+    inherited = outer_fb.captured_env_fields.get(name)
+    if inherited is None:
+      return None
+    p_idx, p_tid, p_is_borrow = inherited
+    if p_is_borrow:
+      p_t = self._interner.get(p_tid)
+      assert isinstance(p_t, BorrowType)
+      projs = (DerefProj(), FieldProj(index=p_idx), DerefProj())
+      return Lvalue(local=1, projections=projs), p_t.inner
+    val_projs = (DerefProj(), FieldProj(index=p_idx))
+    return Lvalue(local=1, projections=val_projs), p_tid
+
+  def _resolve_explicit_capture(
+    self,
+    outer_fb: _FunctionBuilder,
+    name: str,
+    *,
+    mode: str,
+    span: MirSpan,
+  ) -> tuple[TypeId, Operand, bool] | None:
+    """Lowers one `[move name]` or `[copy name]` into an owned env field."""
+    from .schema import (
+      BoolType,
+      EnumType,
+      ExplicitCopyRvalue,
+      FloatType,
+      IntType,
+      RangeType,
+      WeakRefType,
+    )
+
+    resolved = self._resolve_outer_value_lvalue(outer_fb, name)
+    if resolved is None:
+      return None
+    val_lv, val_tid = resolved
+    needs_drop = self._type_needs_drop(val_tid)
+    if mode == "move":
+      op: Operand = (
+        MoveOperand(val_lv) if needs_drop else CopyOperand(val_lv)
+      )
+      return val_tid, op, False
+    val_t = self._interner.get(val_tid)
+    if isinstance(
+      val_t, (IntType, FloatType, BoolType, EnumType, RangeType, WeakRefType)
+    ):
+      return val_tid, CopyOperand(val_lv), False
+    dest_loc = outer_fb.alloc_local(
+      val_tid, mutable=True, needs_drop=needs_drop, span=span
+    )
+    if needs_drop:
+      outer_fb.start_temp_local(dest_loc)
+    outer_fb.emit(
+      AssignStmt(
+        lvalue=Lvalue(local=dest_loc),
+        rvalue=ExplicitCopyRvalue(lvalue=val_lv),
+        span=span,
+      )
+    )
+    copy_op: Operand = (
+      MoveOperand(Lvalue(local=dest_loc))
+      if needs_drop
+      else CopyOperand(Lvalue(local=dest_loc))
+    )
+    return val_tid, copy_op, False
+
   def _collect_lambda_captures(
     self, outer_fb: _FunctionBuilder, node: LambdaNode
   ) -> list[tuple[str, TypeId, Operand, bool]]:
@@ -370,20 +453,35 @@ class _MirClosuresLoweringMixin:
     captures = self._ctx.get_closure_captures(node)
     if captures is None:
       return []
+    span = self._span(node)
     param_names = {p.name for p in node.parameters}
+    explicit_move_set = set(captures.explicit_moves)
+    explicit_copy_set = set(captures.explicit_copies)
     candidate_names = sorted(
       (
         captures.read
         | captures.mutated
         | captures.value_reads
         | captures.shared_ref_captures
+        | explicit_move_set
+        | explicit_copy_set
       )
       - param_names
     )
     resolved: list[tuple[str, TypeId, Operand, bool]] = []
     for name in candidate_names:
-      is_mutated = name in captures.mutated
-      entry = self._resolve_captured_outer(outer_fb, name, is_mutated)
+      if name in explicit_move_set:
+        entry = self._resolve_explicit_capture(
+          outer_fb, name, mode="move", span=span
+        )
+      elif name in explicit_copy_set:
+        entry = self._resolve_explicit_capture(
+          outer_fb, name, mode="copy", span=span
+        )
+      else:
+        entry = self._resolve_captured_outer(
+          outer_fb, name, name in captures.mutated
+        )
       if entry is not None:
         field_tid, init_op, is_borrow = entry
         resolved.append((name, field_tid, init_op, is_borrow))
@@ -525,6 +623,8 @@ class _MirClosuresLoweringMixin:
       ):
         deref_lv = Lvalue(local=plid, projections=(DerefProj(),))
         fwd_args.append(CopyOperand(deref_lv))
+      elif not isinstance(p_mir_t, BorrowType) and self._type_needs_drop(p_tid):
+        fwd_args.append(MoveOperand(Lvalue(local=plid)))
       else:
         fwd_args.append(CopyOperand(Lvalue(local=plid)))
 

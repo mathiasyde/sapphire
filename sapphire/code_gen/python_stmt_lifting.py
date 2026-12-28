@@ -53,7 +53,11 @@ class PythonStmtLiftingMixin(PythonClosureAnalysisMixin):
       return False
     if isinstance(node, MatchExprNode):
       return True
-    if isinstance(node, CallNode) and self._call_has_var_param_slots(node):
+    if isinstance(node, CallNode) and (
+      self._call_has_var_param_slots(node)
+      or self._is_optional_extract_call(node)
+      or self._is_map_get_or_insert_call(node, allow_optional=True)
+    ):
       return True
     if isinstance(node, MoveNode):
       return include_moves
@@ -161,6 +165,193 @@ class PythonStmtLiftingMixin(PythonClosureAnalysisMixin):
       self._lift_match_expressions(expr)
       if idx < last_lift and not self._is_eval_order_trivial(expr):
         self._hoist_expr_to_temp(expr)
+
+  def _emit_lifted_optional_extract(self, node: CallNode) -> None:
+    """Lifts `opt.extract()` into a read + None writeback without RAII drop."""
+    from sapphire.semantics.types import (
+      ArrayType,
+      OptionalType,
+      RefType,
+      SharedRefType,
+    )
+
+    assert isinstance(node.callee, MemberAccessNode)
+    recv = node.callee.receiver
+    res_var = self._next_temp_name("_ext")
+    if isinstance(recv, IdentifierNode):
+      target = self._identifier_map.get(recv.name, self._mangle_name(recv.name))
+      self.newline()
+      self.emit(f"{res_var} = {target}")
+      self.newline()
+      self.emit(f"{target} = None")
+    elif isinstance(recv, MemberAccessNode):
+      self._lift_match_expressions(recv.receiver)
+      obj_tmp = self._next_temp_name("_ext_obj")
+      m_res = self.get_member_resolution(recv)
+      member_name = (
+        m_res.target_name
+        if m_res is not None and m_res.target_name
+        else self._mangle_name(recv.member)
+      )
+      self.newline()
+      self.emit(f"{obj_tmp} = ")
+      self.visit(recv.receiver)
+      self.newline()
+      self.emit(f"{res_var} = {obj_tmp}.{member_name}")
+      self.newline()
+      self.emit(f"{obj_tmp}.{member_name} = None")
+    elif isinstance(recv, IndexExprNode):
+      self._lift_ordered_exprs([recv.array, recv.index])
+      c_tmp = self._next_temp_name("_ext_c")
+      i_tmp = self._next_temp_name("_ext_i")
+      self.newline()
+      self.emit(f"{c_tmp} = ")
+      self.visit(recv.array)
+      arr_t = self.get_inferred_type(recv.array)
+      while isinstance(arr_t, (OptionalType, RefType, SharedRefType)):
+        arr_t = (
+          arr_t.base_type
+          if isinstance(arr_t, OptionalType)
+          else arr_t.inner_type
+        )
+      self.newline()
+      self.emit(f"{i_tmp} = ")
+      if isinstance(arr_t, ArrayType):
+        self.emit("_sapphire_array_idx(")
+        self.visit(recv.index)
+        self.emit(")")
+      else:
+        self.visit(recv.index)
+      self.newline()
+      self.emit(f"{res_var} = {c_tmp}[{i_tmp}]")
+      self.newline()
+      self.emit(f"{c_tmp}[{i_tmp}] = None")
+    self._lifted_short_circuits[id(node)] = res_var
+
+  def _emit_lifted_map_get_or_insert(self, node: CallNode) -> None:
+    """Desugars `map.get_or_insert(k, default)` into lazy Python statements.
+
+    Evaluates `default` only on a cache miss without closure thunks, and tracks
+    conditional moves via `_branch_depth` so RAII locals are dropped on hits.
+    """
+    parts = self._resolve_map_get_or_insert_parts(node)
+    if parts is None:
+      return
+    recv, key_expr, default_expr, val_t = parts
+    self._lift_ordered_exprs([recv, key_expr])
+    m_tmp = self._next_temp_name("_goi_m")
+    k_tmp = self._next_temp_name("_goi_k")
+    v_tmp = self._next_temp_name("_goi_v")
+    self.newline()
+    self.emit(f"{m_tmp} = _sapphire_unwrap_write(")
+    self.visit(recv)
+    self.emit(")")
+    self.newline()
+    self.emit(f"{k_tmp} = ")
+    self.visit(key_expr)
+    self.newline()
+    self.emit(f"if {k_tmp} in {m_tmp}:")
+    self.indent()
+    self.newline()
+    self.emit(f"{v_tmp} = {m_tmp}[{k_tmp}]")
+    self.dedent()
+    self.newline()
+    self.emit("else:")
+    self.indent()
+    self._branch_depth += 1
+    try:
+      self._lift_match_expressions(default_expr)
+      self.newline()
+      self.emit(f"{v_tmp} = _sapphire_unwrap_cow(")
+      self._emit_nested_opt_wrapped_py(
+        default_expr, val_t, copy_fixed_array=True
+      )
+      self.emit(")")
+      self.newline()
+      self.emit(f"{m_tmp}[{k_tmp}] = {v_tmp}")
+      self._drain_pending_null_vars("None")
+    finally:
+      self._branch_depth -= 1
+    self.dedent()
+    self._lifted_short_circuits[id(node)] = v_tmp
+
+  def _lift_call_node(self, node: CallNode) -> None:
+    """Lifts optional-extract, map get_or_insert, var-param, and ordered calls.
+    """
+    if self._is_optional_extract_call(node):
+      if id(node) not in self._lifted_short_circuits:
+        self._emit_lifted_optional_extract(node)
+    elif self._is_map_get_or_insert_call(node):
+      if id(node) not in self._lifted_short_circuits:
+        self._emit_lifted_map_get_or_insert(node)
+    elif self._call_has_var_param_slots(node):
+      if id(node) not in self._lifted_short_circuits:
+        self._emit_lifted_var_call(node)
+    else:
+      self._lift_match_expressions(node.callee)
+      self._lift_ordered_exprs([arg.expr for arg in node.arguments])
+
+  def _lift_optional_call_node(self, node: CallNode) -> bool:
+    """Lifts optional-chained `recv?.method(...)` when args or method need it.
+    """
+    assert isinstance(node.callee, MemberAccessNode)
+    has_var_slots = self._call_has_var_param_slots(node)
+    is_goi = self._is_map_get_or_insert_call(node, allow_optional=True)
+    if not (
+      has_var_slots
+      or is_goi
+      or any(
+        self._contains_liftable_expr(arg.expr, include_moves=True)
+        for arg in node.arguments
+      )
+    ):
+      return False
+    if id(node) in self._lifted_short_circuits:
+      return True
+    self._lift_match_expressions(node.callee.receiver)
+    recv_tmp = self._next_temp_name("_opt_r")
+    res_var = self._next_temp_name("_opt_res")
+    self.newline()
+    self.emit(f"{recv_tmp} = ")
+    self.visit(node.callee.receiver)
+    self.newline()
+    self.emit(f"if {recv_tmp} is not None:")
+    self.indent()
+    self._branch_depth += 1
+    orig_recv = node.callee.receiver
+    orig_opt = node.callee.is_optional
+    try:
+      node.callee.receiver = IdentifierNode(recv_tmp)
+      node.callee.is_optional = False
+      if is_goi:
+        self._emit_lifted_map_get_or_insert(node)
+        goi_var = self._lifted_short_circuits.pop(id(node))
+        self.newline()
+        self.emit(f"{res_var} = {goi_var}")
+      elif has_var_slots:
+        self._emit_lifted_var_call(node)
+        vcall_var = self._lifted_short_circuits.pop(id(node))
+        self.newline()
+        self.emit(f"{res_var} = {vcall_var}")
+      else:
+        self._lift_ordered_exprs([arg.expr for arg in node.arguments])
+        self.newline()
+        self.emit(f"{res_var} = ")
+        self.visit(node)
+      self._drain_pending_null_vars("None")
+    finally:
+      node.callee.receiver = orig_recv
+      node.callee.is_optional = orig_opt
+      self._branch_depth -= 1
+    self.dedent()
+    self.newline()
+    self.emit("else:")
+    self.indent()
+    self.newline()
+    self.emit(f"{res_var} = None")
+    self.dedent()
+    self._lifted_short_circuits[id(node)] = res_var
+    return True
 
   def _emit_lifted_var_call(self, node: CallNode) -> None:
     """Lifts a `CallNode` with boxed `var` arguments into box-wrap + call +
@@ -302,8 +493,7 @@ class PythonStmtLiftingMixin(PythonClosureAnalysisMixin):
         if idx < last_special and not self._is_eval_order_trivial(expr):
           self._hoist_expr_to_temp(expr)
 
-    if not self._call_takes_arg_ownership(node):
-      self._record_consumed_call_moves(node.arguments)
+    self._record_borrowed_call_moves(node)
 
     res_var = self._next_temp_name("_vcall")
     self.newline()
@@ -475,61 +665,12 @@ class PythonStmtLiftingMixin(PythonClosureAnalysisMixin):
       isinstance(node, CallNode)
       and isinstance(node.callee, MemberAccessNode)
       and node.callee.is_optional
+      and self._lift_optional_call_node(node)
     ):
-      has_var_slots = self._call_has_var_param_slots(node)
-      if has_var_slots or any(
-        self._contains_liftable_expr(arg.expr, include_moves=True)
-        for arg in node.arguments
-      ):
-        if id(node) not in self._lifted_short_circuits:
-          self._lift_match_expressions(node.callee.receiver)
-          recv_tmp = self._next_temp_name("_opt_r")
-          res_var = self._next_temp_name("_opt_res")
-          self.newline()
-          self.emit(f"{recv_tmp} = ")
-          self.visit(node.callee.receiver)
-          self.newline()
-          self.emit(f"if {recv_tmp} is not None:")
-          self.indent()
-          self._branch_depth += 1
-          orig_recv = node.callee.receiver
-          orig_opt = node.callee.is_optional
-          try:
-            node.callee.receiver = IdentifierNode(recv_tmp)
-            node.callee.is_optional = False
-            if has_var_slots:
-              self._emit_lifted_var_call(node)
-              vcall_var = self._lifted_short_circuits.pop(id(node))
-              self.newline()
-              self.emit(f"{res_var} = {vcall_var}")
-            else:
-              self._lift_ordered_exprs([arg.expr for arg in node.arguments])
-              self.newline()
-              self.emit(f"{res_var} = ")
-              self.visit(node)
-            self._drain_pending_null_vars("None")
-          finally:
-            node.callee.receiver = orig_recv
-            node.callee.is_optional = orig_opt
-            self._branch_depth -= 1
-          self.dedent()
-          self.newline()
-          self.emit("else:")
-          self.indent()
-          self.newline()
-          self.emit(f"{res_var} = None")
-          self.dedent()
-          self._lifted_short_circuits[id(node)] = res_var
-        return
-
-    if isinstance(node, CallNode) and self._call_has_var_param_slots(node):
-      if id(node) not in self._lifted_short_circuits:
-        self._emit_lifted_var_call(node)
       return
 
     if isinstance(node, CallNode):
-      self._lift_match_expressions(node.callee)
-      self._lift_ordered_exprs([arg.expr for arg in node.arguments])
+      self._lift_call_node(node)
       return
 
     if isinstance(node, ArrayLiteralNode):

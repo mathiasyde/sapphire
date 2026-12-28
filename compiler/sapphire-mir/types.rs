@@ -109,6 +109,8 @@ pub const KNOWN_INTRINSICS: &[&str] = &[
     "Coroutine.step",
     "Coroutine.is_done",
     "Coroutine.reset",
+    // Optionals
+    "Optional.extract",
     // First-class Range values
     "Range.init",
     "Range.start",

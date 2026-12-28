@@ -548,6 +548,7 @@ class ASTBuilder(ASTBuilderExprsMixin):
 
   @override
   def visitParameter(self, ctx: Any) -> ParameterNode:
+    is_move = ctx.MOVE() is not None
     is_mutable = ctx.VAR() is not None
     if ctx.SELF():
       name = "self"
@@ -564,7 +565,9 @@ class ASTBuilder(ASTBuilderExprsMixin):
 
     param_type = self.visit(ctx.type_()) if ctx.type_() else None
     default_expr = self.visit(ctx.expression()) if ctx.expression() else None
-    node = ParameterNode(is_mutable, name, param_type, default_expr)
+    node = ParameterNode(
+      is_mutable, name, param_type, default_expr, is_move=is_move
+    )
     # Positioning for Language Server:
     name_len = (
       len(name_token.text)
@@ -654,18 +657,19 @@ class ASTBuilder(ASTBuilderExprsMixin):
 
   @override
   def visitFunctionType(self, ctx: Any) -> FunctionTypeNode:
-    param_types = (
-      [self.visit(t) for t in ctx.functionParamTypes().type_()]
-      if ctx.functionParamTypes()
-      else []
-    )
+    param_types: list[TypeNode] = []
+    param_moves: list[bool] = []
+    if ctx.functionParamTypes():
+      for fpt in ctx.functionParamTypes().functionParamType():
+        param_types.append(self.visit(fpt.type_()))
+        param_moves.append(fpt.MOVE() is not None)
     if ctx.multiReturnTypeList():
       return_types = [self.visit(t) for t in ctx.multiReturnTypeList().type_()]
     elif ctx.type_():
       return_types = [self.visit(ctx.type_())]
     else:
       return_types = []
-    return FunctionTypeNode(param_types, return_types)
+    return FunctionTypeNode(param_types, return_types, param_moves=param_moves)
 
   @override
   def visitStatement(self, ctx: Any) -> StmtNode | None:

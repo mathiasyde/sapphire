@@ -335,6 +335,27 @@ class HoverProvider:
 
     return node_name, category
 
+  @staticmethod
+  def _format_param_modifier(
+    node_type: FunctionType, ast_params: Any, idx: int
+  ) -> str:
+    """Formats `move` / `var` prefix for parameter at *idx*."""
+    is_move = (
+      node_type.param_moves[idx] if idx < len(node_type.param_moves) else False
+    )
+    is_mut = (
+      node_type.param_mutabilities[idx]
+      if idx < len(node_type.param_mutabilities)
+      else False
+    ) or (
+      is_move
+      and bool(ast_params)
+      and idx < len(ast_params)
+      and ast_params[idx].is_mutable
+    )
+    move_str = "move " if is_move else ""
+    return f"{move_str}{'var ' if is_mut else ''}"
+
   @classmethod
   def _format_function_hover(
     cls,
@@ -372,12 +393,7 @@ class HoverProvider:
         if idx < len(node_type.param_names)
         else f"p{idx}"
       )
-      is_mut = (
-        node_type.param_mutabilities[idx]
-        if idx < len(node_type.param_mutabilities)
-        else False
-      )
-      mut_str = "var " if is_mut else ""
+      mut_str = cls._format_param_modifier(node_type, ast_params, idx)
 
       default_str = ""
       if ast_params and idx < len(ast_params):
@@ -413,6 +429,37 @@ class HoverProvider:
     if node_type.comments:
       markdown_text += f"\n\n{node_type.comments}"
     return markdown_text
+
+  @staticmethod
+  def _format_annotation_hover(node: AnnotationNode) -> str:
+    """Formats markdown hover documentation for a Sapphire `@annotation`."""
+    ann_arg = node.arg
+    ann_name = node.name
+    ann_display = f"@{ann_name}" + (f'("{ann_arg}")' if ann_arg else "")
+    if ann_name == "extern":
+      return (
+        f"**(annotation)** `{ann_display}`\n\n"
+        "Declares an external host runtime binding:\n\n"
+        "- **On a variable (`@extern var`)**: declares an external variable "
+        "provided by the host runtime (using the Sapphire variable name, or "
+        "the string argument as the external name).\n"
+        "- **On a trait (`@extern trait`)**: declares an opaque, `O(1)` "
+        "reference-semantics host handle (copyable without `copy`; cannot "
+        "be implemented by Sapphire `struct` or `proto` types)."
+      )
+    if ann_name == "export":
+      return (
+        f"**(annotation)** `{ann_display}`\n\n"
+        "Exposes a function to the host runtime environment under the name "
+        "given as the argument."
+      )
+    if ann_name == "arena_safe":
+      return (
+        f"**(annotation)** `{ann_display}`\n\n"
+        "Marks a trait as safe for implementation by arena-allocated `proto` "
+        "types or structs holding arena references."
+      )
+    return f"**(annotation)** `{ann_display}`"
 
   @classmethod
   def provide_hover(
@@ -452,34 +499,11 @@ class HoverProvider:
       return None
 
     if isinstance(node, AnnotationNode):
-      ann_arg = node.arg
-      ann_name = node.name
-      ann_display = f"@{ann_name}" + (f'("{ann_arg}")' if ann_arg else "")
-      if ann_name == "extern":
-        markdown_text = (
-          f"**(annotation)** `{ann_display}`\n\n"
-          "Declares an external variable provided by the host runtime "
-          "environment.\n\n"
-          "If no argument is given, uses the Sapphire variable name as the "
-          "external name. Otherwise, uses the argument string as the external "
-          "name."
-        )
-      elif ann_name == "export":
-        markdown_text = (
-          f"**(annotation)** `{ann_display}`\n\n"
-          "Exposes a function to the host runtime environment under the name "
-          "given as the argument."
-        )
-      elif ann_name == "arena_safe":
-        markdown_text = (
-          f"**(annotation)** `{ann_display}`\n\n"
-          "Marks a trait as safe for implementation by arena-allocated `proto` "
-          "types or structs holding arena references."
-        )
-      else:
-        markdown_text = f"**(annotation)** `{ann_display}`"
       return Hover(
-        contents=MarkupContent(kind=MarkupKind.Markdown, value=markdown_text)
+        contents=MarkupContent(
+          kind=MarkupKind.Markdown,
+          value=cls._format_annotation_hover(node),
+        )
       )
 
     node_name, category = cls._classify_hover_node(
@@ -522,7 +546,8 @@ class HoverProvider:
         if node_type.type_params
         else ""
       )
-      markdown_text = f"**(trait)** `{node_type.name}{params_str}`"
+      kind_label = "@extern trait" if node_type.is_extern_handle else "trait"
+      markdown_text = f"**({kind_label})** `{node_type.name}{params_str}`"
       if node_type.comments:
         markdown_text += f"\n\n{node_type.comments}"
     else:

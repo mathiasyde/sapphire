@@ -321,12 +321,7 @@ class OwnershipCheckerMixin(_TypeCheckerBase):
           self, expr_node
         )
         if mo_get_type is not None:
-          self.error(
-            f"Cannot copy or take ownership of move-only element of type "
-            f"'{mo_get_type}' from '.get()'; use 'if let' / 'if var' to "
-            "borrow or '.pop()' / '.remove()' to transfer ownership.",
-            node=diag_node,
-          )
+          self._report_move_only_borrowed_get(mo_get_type, expr_node, diag_node)
     elif expr_type.is_shared_ref_lvalue_type():
       if isinstance(expr_node, IdentifierNode) and not isinstance(
         expr_node, MoveNode
@@ -336,7 +331,7 @@ class OwnershipCheckerMixin(_TypeCheckerBase):
           f"call '{expr_node.name}.share()' or use 'move {expr_node.name}'.",
           node=diag_node,
         )
-      elif isinstance(expr_node, (MemberAccessNode, IndexExprNode)):
+      elif self._is_borrowed_slot_or_get_or_insert(expr_node):
         self.error(
           "Cannot implicitly copy 'SharedRef' from a field or collection "
           "index; call '.share()' explicitly.",
@@ -363,12 +358,41 @@ class OwnershipCheckerMixin(_TypeCheckerBase):
             f"'copy {expr_node.name}' to duplicate.",
             node=diag_node,
           )
-      elif isinstance(expr_node, (MemberAccessNode, IndexExprNode)):
+      elif self._is_borrowed_slot_or_get_or_insert(expr_node):
         self.error(
           f"Cannot implicitly copy non-trivial type '{expr_type}' from a "
           "field or collection index; use 'copy <expr>' explicitly.",
           node=diag_node,
         )
+
+  def _is_borrowed_slot_or_get_or_insert(self, expr_node: ASTNode) -> bool:
+    """Returns True for field/index lvalues or borrowed `Map.get_or_insert`."""
+    if isinstance(expr_node, (MemberAccessNode, IndexExprNode)):
+      return True
+    from sapphire.semantics.collection_checker import CollectionChecker
+
+    return CollectionChecker.is_map_get_or_insert(self, expr_node)
+
+  def _report_move_only_borrowed_get(
+    self, mo_get_type: Type, expr_node: ASTNode, diag_node: ASTNode
+  ) -> None:
+    """Reports invalid ownership transfer out of `.get()`/`.get_or_insert()`."""
+    from sapphire.semantics.collection_checker import CollectionChecker
+
+    if CollectionChecker.is_map_get_or_insert(self, expr_node):
+      self.error(
+        f"Cannot copy or take ownership of move-only element of type "
+        f"'{mo_get_type}' from '.get_or_insert()'; bind to a local "
+        "'let'/'var' borrow or use '.remove()' to transfer ownership.",
+        node=diag_node,
+      )
+    else:
+      self.error(
+        f"Cannot copy or take ownership of move-only element of type "
+        f"'{mo_get_type}' from '.get()'; use 'if let' / 'if var' to "
+        "borrow or '.pop()' / '.remove()' to transfer ownership.",
+        node=diag_node,
+      )
 
   def _why_cannot_move_local(self, expr_node: IdentifierNode) -> str | None:
     """Returns a human-readable reason if *expr_node* cannot be moved."""
@@ -529,7 +553,7 @@ class OwnershipCheckerMixin(_TypeCheckerBase):
     for idx, p in enumerate(parameters):
       if p.name == "self":
         continue
-      if getattr(p, "is_mutable", False):
+      if getattr(p, "is_mutable", False) and not getattr(p, "is_move", False):
         self.error(
           f"Coroutine parameter '{p.name}' cannot be declared 'var' because "
           "mutations inside a suspended coroutine cannot write back to the "
@@ -560,3 +584,71 @@ class OwnershipCheckerMixin(_TypeCheckerBase):
               "'SharedRef<T>'."
             ),
           )
+
+  def _check_move_params(
+    self,
+    parameters: list[ParameterNode],
+    resolved_types: list[Type],
+  ) -> None:
+    """Rejects `move` modifier on Tier 1 trivially copyable parameters."""
+    from sapphire.semantics.symbol_table import (
+      ErrorType,
+      GenericTypeParameter,
+      StringType,
+    )
+
+    for p, ptype in zip(parameters, resolved_types, strict=False):
+      if not p.is_move or p.name == "self":
+        continue
+      if isinstance(ptype, (GenericTypeParameter, ErrorType)):
+        continue
+      if ptype.is_implicitly_copyable_type(self.symbol_table):
+        if isinstance(ptype, StringType):
+          self.error(
+            f"Parameter '{p.name}' of type 'String' cannot be declared "
+            "'move'; Sapphire strings are immutable O(1) handles and copy "
+            "trivially without 'move'.",
+            node=p,
+            code="E_OWNERSHIP_TRANSFER",
+          )
+        else:
+          self.error(
+            f"Parameter '{p.name}' of trivially copyable type '{ptype}' "
+            "cannot be declared 'move'; Tier 1 values copy bitwise.",
+            node=p,
+            code="E_OWNERSHIP_TRANSFER",
+          )
+
+  def _check_parameter_defaults(
+    self,
+    parameters: list[ParameterNode],
+    resolved_types: list[Type],
+  ) -> None:
+    """Type-checks parameter default expressions against declared parameter
+    types.
+    """
+    for p, ptype in zip(parameters, resolved_types, strict=False):
+      if p.name == "self" or p.default_expr is None:
+        continue
+      old_expected = self.expected_type
+      self.expected_type = ptype
+      try:
+        expr_type = self.visit(p.default_expr)
+      finally:
+        self.expected_type = old_expected
+      if not expr_type.is_compatible(ptype):
+        self.error(
+          f"Default expression of type '{expr_type}' is not compatible "
+          f"with parameter '{p.name}' of type '{ptype}'.",
+          node=p,
+        )
+      elif p.is_move and isinstance(
+        p.default_expr, (IdentifierNode, MemberAccessNode, IndexExprNode)
+      ):
+        self.error(
+          f"Default value for consuming 'move' parameter '{p.name}' must be "
+          "a fresh owned expression (such as 'none', a literal, or a "
+          "constructor).",
+          node=p.default_expr,
+          code="E_OWNERSHIP_TRANSFER",
+        )

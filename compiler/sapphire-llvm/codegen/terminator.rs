@@ -3,7 +3,7 @@
 use sapphire_mir::{BlockId, Callee, FuncId, Lvalue, MirType, Operand, SwitchTarget, Terminator};
 
 use super::FunctionCodegen;
-use crate::emitter::{func_symbol, llvm_ssa_type};
+use crate::emitter::{func_symbol, llvm_mem_type, llvm_ssa_type};
 use crate::error::LlvmCodegenError;
 
 impl FunctionCodegen<'_> {
@@ -146,6 +146,35 @@ impl FunctionCodegen<'_> {
         Ok(())
     }
 
+    fn emit_optional_extract(
+        &mut self,
+        args: &[Operand],
+        dest: &Lvalue,
+        next_block: BlockId,
+    ) -> Result<(), LlvmCodegenError> {
+        let slot_arg = args.first().ok_or_else(|| {
+            LlvmCodegenError::InvalidMirRef("Optional.extract expects 1 argument".to_string())
+        })?;
+        let slot_val = self.emit_operand(slot_arg)?;
+        let (dest_ptr, dest_type_id) = self.emit_lvalue_ptr(dest)?;
+        let opt_ty = llvm_mem_type(self.program, dest_type_id)?;
+        let extracted = self.next_temp("opt_ext");
+        // Move the full optional representation into `dest` and zero the
+        // source slot (tag = 0 / none, plus payload bytes for MSan safety)
+        // without running any destructor on the transferred value.
+        self.emit_line(format_args!(
+            "  {extracted} = load {opt_ty}, ptr {}",
+            slot_val.ssa
+        ));
+        self.emit_line(format_args!(
+            "  store {opt_ty} zeroinitializer, ptr {}",
+            slot_val.ssa
+        ));
+        self.emit_line(format_args!("  store {opt_ty} {extracted}, ptr {dest_ptr}"));
+        self.emit_line(format_args!("  br label %bb{next_block}"));
+        Ok(())
+    }
+
     fn emit_intrinsic_call(
         &mut self,
         name: &str,
@@ -170,6 +199,9 @@ impl FunctionCodegen<'_> {
         }
         if self.try_emit_range_intrinsic(name, args, dest, next_block)? {
             return Ok(());
+        }
+        if name == "Optional.extract" {
+            return self.emit_optional_extract(args, dest, next_block);
         }
         if name == "StdMath.abs" {
             let arg = args.first().ok_or_else(|| {

@@ -36,6 +36,7 @@ from sapphire.semantics.symbol_table import (
   PrimitiveType,
   StringType,
   StructType,
+  TraitType,
   Type,
   VariableSymbol,
   describe_invariance_mismatch,
@@ -264,7 +265,9 @@ class StmtVisitorMixin(LvalueCheckerMixin):
           var_type = expr_type
 
       if name == "_":
-        if (
+        from sapphire.semantics.collection_checker import CollectionChecker
+
+        if not CollectionChecker.is_map_get_or_insert(self, expr_node) and (
           expr_type.is_move_only_type(self.symbol_table)
           or isinstance(expr_node, MoveNode)
           or ArenaChecker.get_lvalue_path(self.symbol_table, expr_node) is None
@@ -279,77 +282,66 @@ class StmtVisitorMixin(LvalueCheckerMixin):
       self._propagate_binding_metadata(sym, expr_node, replace=False)
 
       is_local_borrow = False
-      if (
-        self.current_function is not None
-        and not sym.is_type_alias
-        and not isinstance(expr_node, (MoveNode, CopyNode))
-        and not expr_type.is_implicitly_copyable_type(self.symbol_table)
-        and not expr_type.is_move_only_type(self.symbol_table)
-        and not expr_type.is_shared_ref_lvalue_type()
-      ):
-        lval_path = ArenaChecker.get_lvalue_path(self.symbol_table, expr_node)
-        borrow_target_node: ASTNode = expr_node
-        if lval_path is None:
-          container_get_info = self._resolve_container_get_unwrap(expr_node)
-          if container_get_info is not None:
-            lval_path = container_get_info[0]
-            borrow_target_node = container_get_info[1]
-        if lval_path is not None:
-          is_local_borrow = True
-          freeze_reason = self.get_frozen_lvalue_reason(
-            lval_path[0], lval_path[1], require_write=node.is_mutable
+      borrow_res = self._resolve_local_borrow_target(
+        sym, expr_node, expr_type
+      )
+      if borrow_res is not None:
+        lval_path, borrow_target_node = borrow_res
+        is_local_borrow = True
+        freeze_reason = self.get_frozen_lvalue_reason(
+          lval_path[0], lval_path[1], require_write=node.is_mutable
+        )
+        if freeze_reason is not None:
+          verb = "mutably borrow" if node.is_mutable else "borrow"
+          self.error(
+            f"Cannot {verb} '{lval_path[0]}' while it is frozen "
+            f"by {freeze_reason} (mutable aliasing violation).",
+            node=node,
           )
-          if freeze_reason is not None:
-            verb = "mutably borrow" if node.is_mutable else "borrow"
-            self.error(
-              f"Cannot {verb} '{lval_path[0]}' while it is frozen "
-              f"by {freeze_reason} (mutable aliasing violation).",
-              node=node,
+        if node.is_mutable:
+          self._check_borrow_source_mutable(borrow_target_node, node)
+          if (
+            declared_val_type is not None
+            and not is_void_type(declared_val_type)
+            and expr_type.is_compatible(declared_val_type)
+            and not is_invariant_compatible(expr_type, declared_val_type)
+          ):
+            reason = describe_invariance_mismatch(
+              expr_type, declared_val_type
             )
-          if node.is_mutable:
-            self._check_borrow_source_mutable(borrow_target_node, node)
-            if (
-              declared_val_type is not None
-              and not is_void_type(declared_val_type)
-              and expr_type.is_compatible(declared_val_type)
-              and not is_invariant_compatible(expr_type, declared_val_type)
-            ):
-              reason = describe_invariance_mismatch(
-                expr_type, declared_val_type
-              )
-              suffix = f" ({reason})" if reason else ""
-              self.error(
-                f"Cannot mutably borrow expression of type '{expr_type}' as "
-                f"'var {name}: {declared_val_type}'{suffix}.",
-                node=node, code="E_TYPE_MISMATCH",
-              )
-          canon_root, canon_path = self.canonicalize_lvalue_path(
-            lval_path[0], lval_path[1]
-          )
-          root_src = BorrowChecker.lookup_lvalue_root_symbol(
-            self.symbol_table, lval_path[0]
-          )
-          if isinstance(root_src, VariableSymbol):
-            sym.borrow_source_symbol = root_src
-            sym.borrow_source_path = list(lval_path[1])
-            sym.arena_owner_symbol = ArenaChecker._follow_arena_owner(root_src)
-          sym.is_borrowed_unwrap = True
-          sym.is_borrowed_local = True
-          self.context.borrowed_decls.add(node)
-          freeze_entry = FrozenLvalue(
-            root=canon_root,
-            path=canon_path,
-            reason="active local borrow",
-            kind="local_borrow",
-            holder_name=name,
-            bind_line=node.start_line,
-            bind_node=node,
-            is_mutable=node.is_mutable,
-            holder_symbol=sym,
-          )
-          self.symbol_table.current_scope.frozen_lvalues.append(freeze_entry)
-          if self._pending_guard_unwrap_freezes is not None:
-            self._pending_guard_unwrap_freezes.append((name, freeze_entry))
+            suffix = f" ({reason})" if reason else ""
+            self.error(
+              f"Cannot mutably borrow expression of type '{expr_type}' as "
+              f"'var {name}: {declared_val_type}'{suffix}.",
+              node=node, code="E_TYPE_MISMATCH",
+            )
+        canon_root, canon_path = self.canonicalize_lvalue_path(
+          lval_path[0], lval_path[1]
+        )
+        root_src = BorrowChecker.lookup_lvalue_root_symbol(
+          self.symbol_table, lval_path[0]
+        )
+        if isinstance(root_src, VariableSymbol):
+          sym.borrow_source_symbol = root_src
+          sym.borrow_source_path = list(lval_path[1])
+          sym.arena_owner_symbol = ArenaChecker._follow_arena_owner(root_src)
+        sym.is_borrowed_unwrap = True
+        sym.is_borrowed_local = True
+        self.context.borrowed_decls.add(node)
+        freeze_entry = FrozenLvalue(
+          root=canon_root,
+          path=canon_path,
+          reason="active local borrow",
+          kind="local_borrow",
+          holder_name=name,
+          bind_line=node.start_line,
+          bind_node=node,
+          is_mutable=node.is_mutable,
+          holder_symbol=sym,
+        )
+        self.symbol_table.current_scope.frozen_lvalues.append(freeze_entry)
+        if self._pending_guard_unwrap_freezes is not None:
+          self._pending_guard_unwrap_freezes.append((name, freeze_entry))
 
       if not is_local_borrow and not sym.is_type_alias:
         self._check_value_ownership_transfer(expr_node, expr_type, node=node)
@@ -367,6 +359,43 @@ class StmtVisitorMixin(LvalueCheckerMixin):
         lambda msg: self.error(msg, node=node),
         checker=self,
       )
+
+  def _resolve_local_borrow_target(
+    self,
+    sym: VariableSymbol,
+    expr_node: ASTNode,
+    expr_type: Type,
+  ) -> tuple[tuple[str, list[str]], ASTNode] | None:
+    """Resolves `(lvalue_path, target_node)` if *expr_node* binds a local
+    borrow (lvalue, `container.get(k)`, or `map.get_or_insert(k, default)`).
+    """
+    if (
+      self.current_function is None
+      or sym.is_type_alias
+      or isinstance(expr_node, (MoveNode, CopyNode))
+      or expr_type.is_implicitly_copyable_type(self.symbol_table)
+      or expr_type.is_shared_ref_lvalue_type()
+    ):
+      return None
+    from sapphire.semantics.collection_checker import CollectionChecker
+
+    if CollectionChecker.is_map_get_or_insert(self, expr_node):
+      assert isinstance(expr_node, CallNode)
+      assert isinstance(expr_node.callee, MemberAccessNode)
+      recv = expr_node.callee.receiver
+      recv_path = ArenaChecker.get_lvalue_path(self.symbol_table, recv)
+      if recv_path is not None:
+        return recv_path, recv
+      return None
+    if expr_type.is_move_only_type(self.symbol_table):
+      return None
+    lval_path = ArenaChecker.get_lvalue_path(self.symbol_table, expr_node)
+    if lval_path is not None:
+      return lval_path, expr_node
+    container_get_info = self._resolve_container_get_unwrap(expr_node)
+    if container_get_info is not None:
+      return container_get_info[0], container_get_info[1]
+    return None
 
   def _init_var_decl_symbol(
     self,
@@ -1006,6 +1035,14 @@ class StmtVisitorMixin(LvalueCheckerMixin):
           and sym not in self.moved_symbols
           and sym not in self.uninitialized_symbols
           and not (sym.is_parameter and sym.name != "self")
+          # Inside a trait default method body, `self` is typed as the
+          # trait placeholder rather than a concrete struct; move-only
+          # implementors are rejected when checking `impl Trait for Struct`.
+          and not (
+            sym.is_parameter
+            and sym.name == "self"
+            and isinstance(sym.symbol_type, TraitType)
+          )
           and sym.symbol_type
           and sym.symbol_type.is_move_only_type(self.symbol_table)
         ):

@@ -109,6 +109,7 @@ class BaseTranspilerRaiiMixin(
       RefType,
       SharedRefType,
       StructType,
+      TraitType,
     )
 
     if isinstance(type_obj, OptionalType):
@@ -119,6 +120,11 @@ class BaseTranspilerRaiiMixin(
       return "Ref"
     if isinstance(type_obj, SharedRefType):
       return "SharedRef"
+    if isinstance(type_obj, TraitType):
+      # Erased non-@extern trait values may wrap a move-only implementor with
+      # `__del__()` or owned `Ref<T>` fields; `_sapphire_del` dispatches
+      # dynamically and is a no-op for non-destructible implementors.
+      return None if type_obj.is_extern_handle else "Trait"
     if isinstance(type_obj, ArrayType):
       # Arrays holding destructible elements require deterministic element
       # teardown on scope exit/overwrite to match native LLVM semantics.
@@ -344,10 +350,52 @@ class BaseTranspilerRaiiMixin(
       "SharedRef",
     )
 
+  def _register_consuming_param_destructibles(
+    self, parameters: list[Any], body: Any
+  ) -> None:
+    """Registers destructible `move` parameters on *body* for callee RAII
+    teardown.
+    """
+    if not isinstance(body, BlockNode):
+      return
+    for p in parameters:
+      if p.name == "self" or not getattr(p, "is_move", False):
+        continue
+      p_t = (
+        self.get_inferred_type(p.param_type)
+        if p.param_type is not None
+        else self.get_inferred_type(p)
+      )
+      st_name = self._type_needs_destructor(p_t)
+      if st_name is None and p.param_type is not None:
+        raw_t = extract_type_name(p.param_type)
+        if raw_t and raw_t in self.structs_with_destructor:
+          st_name = raw_t
+      if st_name is None:
+        continue
+      m_name = self._mangle_name(p.name)
+      self.variable_types[m_name] = st_name
+      block_list = self._block_destructibles.setdefault(body, [])
+      if m_name not in block_list:
+        block_list.append(m_name)
+
   def _record_borrowed_call_moves(self, node: CallNode) -> None:
     """Records consumed `move` args when *node* borrows rather than owns."""
-    if not self._call_takes_arg_ownership(node):
+    if self._call_takes_arg_ownership(node):
+      return
+    c_res = self.get_call_resolution(node)
+    move_slots = c_res.move_param_slots if c_res is not None else set()
+    if not move_slots:
       self._record_consumed_call_moves(node.arguments)
+      return
+    eval_slots = c_res.eval_order_slots if c_res is not None else []
+    borrowed_args = [
+      arg
+      for idx, arg in enumerate(node.arguments)
+      if (eval_slots[idx] if idx < len(eval_slots) else idx) not in move_slots
+    ]
+    if borrowed_args:
+      self._record_consumed_call_moves(borrowed_args)
 
   def _record_consumed_call_moves(self, args: list[Any]) -> None:
     """Schedules deterministic teardown for destructible vars moved into
@@ -685,6 +733,7 @@ class BaseTranspilerRaiiMixin(
       RefType,
       SharedRefType,
       StructType,
+      TraitType,
       WeakRefType,
     )
 
@@ -706,6 +755,8 @@ class BaseTranspilerRaiiMixin(
       ),
     ):
       return True
+    if isinstance(typ, TraitType):
+      return typ.is_extern_handle
     if isinstance(typ, StructType):
       if typ.is_prototype:
         return True
@@ -733,6 +784,7 @@ class BaseTranspilerRaiiMixin(
       SharedRefType,
       StringType,
       StructType,
+      TraitType,
       WeakRefType,
     )
 
@@ -754,6 +806,8 @@ class BaseTranspilerRaiiMixin(
       ),
     ):
       return True
+    if isinstance(typ, TraitType):
+      return typ.is_extern_handle
     return isinstance(typ, StructType) and bool(typ.is_prototype)
 
   _NON_COPY_EXPR_TYPES = (
@@ -800,9 +854,14 @@ class BaseTranspilerRaiiMixin(
       m_res = self.get_member_resolution(expr.callee)
       if not (
         isinstance(expr.callee, MemberAccessNode)
-        and expr.callee.member == "get"
         and m_res is not None
-        and (m_res.is_array_method or m_res.is_map_method)
+        and (
+          (
+            expr.callee.member == "get"
+            and (m_res.is_array_method or m_res.is_map_method)
+          )
+          or (expr.callee.member == "get_or_insert" and m_res.is_map_method)
+        )
       ):
         return "NONE", None
     inferred = self.get_inferred_type(expr)

@@ -290,13 +290,19 @@ class _MirTraitsLoweringMixin:
         ast_params = member_node.parameters if member_node is not None else []
         for idx, p_sema_t in enumerate(fn_type.param_types):
           p_tid = self._intern_sema_type(p_sema_t, member_node)
-          is_mut_param = (
-            idx < len(ast_params) and ast_params[idx].is_mutable
-          ) or (
-            idx < len(fn_type.param_mutabilities)
-            and fn_type.param_mutabilities[idx]
+          is_move_param = (
+            idx < len(ast_params) and getattr(ast_params[idx], "is_move", False)
+          ) or (idx < len(fn_type.param_moves) and fn_type.param_moves[idx])
+          is_mut_param = not is_move_param and (
+            (idx < len(ast_params) and ast_params[idx].is_mutable)
+            or (
+              idx < len(fn_type.param_mutabilities)
+              and fn_type.param_mutabilities[idx]
+            )
           )
-          if is_mut_param:
+          if is_move_param:
+            pass
+          elif is_mut_param:
             p_tid = self._interner.intern(BorrowType(inner=p_tid, mutable=True))
           elif self._param_passed_by_borrow(p_tid):
             p_tid = self._interner.intern(

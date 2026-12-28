@@ -211,8 +211,8 @@ class TestGenericsChecker(unittest.TestCase):
   def test_generic_function_inference_with_trait_type(self):
     self._check_code("""
     trait Speak { func say(): int; }
-    func id<T>(x: T): T { return copy x; }
-    func take(s: Speak) { let _ = id(s); }
+    func observe<T>(x: T): bool { return true; }
+    func take(s: Speak) { let _ = observe(s); }
     """)
 
   def test_dynamic_array_reverse_map_sort_preserves_dynamic_mutability(self):
@@ -834,7 +834,8 @@ class TestCanonicalTypeKeysAndMangling(unittest.TestCase):
       self.assertIn("E_INVALID_OPERATION", str(ctx_diag.exception))
       self.assertIn("bad_add<String>", str(ctx_diag.exception))
 
-    # 2. Move-only type arg on trait-implementing generic struct is rejected
+    # 2. Move-only type arg on trait-implementing generic struct is allowed
+    # because erased traits are move-only by default, while copying is rejected
     src_move_trait = """
     struct Res { var id: int; }
     impl Res { func __del__() {} }
@@ -844,13 +845,31 @@ class TestCanonicalTypeKeysAndMangling(unittest.TestCase):
       func tag(): int { return 1; }
     }
     func main(): int {
-      let w = Wrap<Res> { item = Res { id = 7 } };
+      let w: Holder = Wrap<Res> { item = Res { id = 7 } };
       return w.tag();
     }
     """
+    TypeChecker(source_content=src_move_trait).check(
+      parse_source(src_move_trait)
+    )
+
+    src_move_trait_copy = """
+    struct Res { var id: int; }
+    impl Res { func __del__() {} }
+    trait Holder { func tag(): int; }
+    struct Wrap<T> { var item: T; }
+    impl Holder for Wrap<T> {
+      func tag(): int { return 1; }
+    }
+    func main(): int {
+      let w: Holder = Wrap<Res> { item = Res { id = 7 } };
+      let w2: Holder = copy w;
+      return w2.tag();
+    }
+    """
     with self.assertRaises(SemanticError) as ctx_move_trait:
-      TypeChecker(source_content=src_move_trait).check(
-        parse_source(src_move_trait)
+      TypeChecker(source_content=src_move_trait_copy).check(
+        parse_source(src_move_trait_copy)
       )
     self.assertIn("E_INVALID_TRAIT_IMPL", str(ctx_move_trait.exception))
 

@@ -81,6 +81,8 @@ class Type:
     """Returns True if values of this type have Move-Only ownership."""
     if isinstance(self, (RefType, ArenaType, CoroutineType)):
       return True
+    if isinstance(self, TraitType):
+      return not self.is_extern_handle
     if isinstance(self, OptionalType):
       return self.base_type.is_move_only_type(symbol_table, _seen)
     if isinstance(self, ArrayType):
@@ -152,6 +154,13 @@ class Type:
       )
     if isinstance(self, (ArenaType, CoroutineType)):
       return False, f"Type '{self}' is not copyable."
+    if isinstance(self, TraitType) and not self.is_extern_handle:
+      return (
+        False,
+        f"Trait value '{self}' is move-only and cannot be copied; copy the "
+        "concrete struct before coercing to the trait or define an explicit "
+        "cloning method.",
+      )
     if isinstance(self, RefType):
       ok, err = self.inner_type.is_explicitly_copyable_type(
         symbol_table, _seen, _is_top_level=False

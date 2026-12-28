@@ -18,7 +18,6 @@ from sapphire.parser.ast import (
   TraitMemberNode,
   TypeNode,
 )
-from sapphire.semantics.arena_checker import ArenaChecker
 from sapphire.semantics.generics_mangle import (
   canonical_type_key,
   mangle_generic_name,
@@ -476,29 +475,9 @@ class GenericsChecker:
       )
     mono_struct_type.add_implemented_trait(inst_trait)
     looked_up.add_implementor(mono_struct_type)
-    if (
-      layouts_resolved
-      and not looked_up.is_arena_safe
-      and ArenaChecker.type_can_hold_arena_ref(
-        mono_struct_type, is_box_check=True
-      )
-    ):
-      checker.error(
-        f"Arena-backed type '{mono_struct_type.name}' cannot "
-        f"implement heap-safe trait '{looked_up.name}'; "
-        "annotate the trait with '@arena_safe' to allow "
-        "proto/arena implementors.",
-        node=cloned_impl,
-      )
-    if layouts_resolved and mono_struct_type.is_move_only_type(
-      checker.symbol_table
-    ):
-      checker.error(
-        f"Move-only type '{mono_struct_type.name}' cannot "
-        f"implement trait '{looked_up.name}'; traits require "
-        "copyable implementors (use generic '<T>' functions for "
-        "move-only types).",
-        node=cloned_impl,
+    if layouts_resolved:
+      checker._check_trait_impl_contracts(
+        mono_struct_type, looked_up, cloned_impl
       )
     return looked_up
 

@@ -1347,9 +1347,8 @@ impl Actor for Dog {
   func update() { /* Dog update */ }
 }
 
-func update_actor(actor: Actor): Actor {
+func update_actor(var actor: Actor) {
   actor.update();
-  return copy actor;
 }
 ```
 
@@ -1358,11 +1357,16 @@ func update_actor(actor: Actor): Actor {
   struct that nominally implements the trait (including transitively across
   modules)—is implicitly assignable to targets expecting the trait type or
   `Trait?`.
-* **Ownership & copyable implementors**: Trait values are non-implicitly-
-  copyable (local bindings create NLL scoped borrows; explicit `copy` duplicates
-  trait values). Move-only structs (defining `__del__()` or containing `Ref<T>`,
-  `Arena`, or `Coroutine<T>`) cannot currently implement traits; use generic
-  `<T>` functions for move-only types.
+* **Ownership & move-only erased trait values**: Type-erased `Trait` values
+  (other than `@extern trait` host handles) are **move-only** by default:
+  transferring an erased trait value requires `move`, copying an already-erased
+  `Trait` value via `copy` is rejected, and destroying an erased trait value
+  runs the concrete implementor's `__del__()` / owned-field teardown
+  deterministically. Move-only structs (defining `__del__()` or containing
+  `Ref<T>`, `Arena` on `@arena_safe` traits, or `Coroutine<T>`) can implement
+  traits directly (unless the trait declares an instance coroutine method,
+  which would borrow move-only `self` across `yield`). Copyable concrete
+  structs can still be copied *before* coercion (`let t: Trait = copy s;`).
 * **Partial trait overrides**: A child struct (`struct Child: Parent`) may
   write an `impl Trait for Child { ... }` block containing *only* the methods
   it overrides; non-overridden methods are satisfied by inherited parent

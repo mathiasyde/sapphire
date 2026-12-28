@@ -19,6 +19,7 @@ from sapphire.mir import (
   DirectCallee,
   DropStmt,
   EndLocalStmt,
+  ExplicitCopyRvalue,
   ExternCFunc,
   FieldDef,
   FieldProj,
@@ -1440,6 +1441,58 @@ class MirVerifierTest(unittest.TestCase):
     self.assertTrue(
       any("TraitMethod Api.scale expects 2 args, got 1" in e for e in bad_errs),
       f"unexpected errors: {bad_errs}",
+    )
+
+  def test_explicit_copy_rejects_trait_union(self) -> None:
+    prog = MirProgram(
+      types=(
+        VoidType(),
+        StructType(def_id=0),
+        TraitUnionType(def_id=1),
+      ),
+      type_defs=(
+        MirTypeDef(
+          id=0,
+          name="Item",
+          kind=StructDef(fields=(), traits=(TraitImplEntry(1, ()),)),
+        ),
+        MirTypeDef(
+          id=1,
+          name="Token",
+          kind=TraitDef(is_arena_safe=False, methods=(), implementors=(0,)),
+        ),
+      ),
+      functions=(
+        MirFunction(
+          id=0,
+          name="bad_copy",
+          kind=NormalFunc(),
+          params=(1,),
+          return_type=0,
+          locals=(
+            LocalDecl(id=0, name=None, type_id=0, mutable=True),
+            LocalDecl(id=1, name="t", type_id=2),
+            LocalDecl(id=2, name="t2", type_id=2, mutable=True),
+          ),
+          blocks=(
+            BasicBlock(
+              id=0,
+              statements=(
+                AssignStmt(
+                  lvalue=Lvalue(local=2),
+                  rvalue=ExplicitCopyRvalue(lvalue=Lvalue(local=1)),
+                ),
+              ),
+              terminator=ReturnTerm(),
+            ),
+          ),
+        ),
+      ),
+    )
+    errs = verify_mir(prog)
+    self.assertTrue(
+      any("ExplicitCopy cannot copy move-only TraitUnion" in e for e in errs),
+      f"unexpected errors: {errs}",
     )
 
 

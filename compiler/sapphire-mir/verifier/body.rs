@@ -283,9 +283,7 @@ impl MirVerifier<'_> {
                 arena,
                 overrides,
             } => self.verify_clone_proto(proto, arena.as_ref(), overrides, func, context),
-            Rvalue::ExplicitCopy { lvalue } => self
-                .verify_lvalue(lvalue, func, context)
-                .map(ResolvedType::Concrete),
+            Rvalue::ExplicitCopy { lvalue } => self.verify_explicit_copy(lvalue, func, context),
             Rvalue::MakeClosure { func_id, env } => {
                 let et = self.verify_operand(env, func, context);
                 self.verify_make_closure_types(*func_id, et.as_ref(), dest_t, context);
@@ -316,6 +314,21 @@ impl MirVerifier<'_> {
                 context,
             )),
         }
+    }
+
+    fn verify_explicit_copy(
+        &mut self,
+        lvalue: &Lvalue,
+        func: &MirFunction,
+        context: &str,
+    ) -> Option<super::checks::ResolvedType> {
+        let target = self.verify_lvalue(lvalue, func, context);
+        if let Some(MirType::TraitUnion { .. }) = target {
+            self.record_error(format!(
+                "{context}: ExplicitCopy cannot copy move-only TraitUnion"
+            ));
+        }
+        target.map(super::checks::ResolvedType::Concrete)
     }
 
     fn verify_make_trait_rvalue(

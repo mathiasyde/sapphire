@@ -6,21 +6,25 @@
  */
 
 // 1. Opaque resource handles for Python binary data and server instances
+@extern
 trait BytesHandle {
   func decode(): String;
 }
 
+@extern
 trait WsgiServer {
   func server_close();
 }
 
 // 2. Trait method aliasing: maps Sapphire method call to Python's `str.encode`
+@extern
 trait StrEncoder {
   @export("encode")
   func to_bytes(text: String, encoding: String = "utf-8"): BytesHandle;
 }
 
 // 3. Module interface for Python's `wsgiref.simple_server`
+@extern
 trait WsgiModule {
   func make_server(
       host: String, port: int,

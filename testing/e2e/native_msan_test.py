@@ -121,8 +121,7 @@ class NativeMsanRegressionTest(unittest.TestCase):
     }
 
     func read_measure(m: Measure): int {
-      let copied = m;
-      return copied.value();
+      return m.value();
     }
 
     @test
@@ -130,7 +129,8 @@ class NativeMsanRegressionTest(unittest.TestCase):
       var item: Measure = Tiny { flag = true };
       let first = read_measure(item);
       item = Wide { a = 10, b = 20, c = 7 };
-      let second = read_measure(item);
+      let moved = move item;
+      let second = read_measure(moved);
       return first + second;
     }
     """

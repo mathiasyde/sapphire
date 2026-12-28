@@ -109,6 +109,7 @@ class BaseTranspilerRaiiMixin(
       RefType,
       SharedRefType,
       StructType,
+      TraitType,
     )
 
     if isinstance(type_obj, OptionalType):
@@ -119,6 +120,11 @@ class BaseTranspilerRaiiMixin(
       return "Ref"
     if isinstance(type_obj, SharedRefType):
       return "SharedRef"
+    if isinstance(type_obj, TraitType):
+      # Erased non-@extern trait values may wrap a move-only implementor with
+      # `__del__()` or owned `Ref<T>` fields; `_sapphire_del` dispatches
+      # dynamically and is a no-op for non-destructible implementors.
+      return None if type_obj.is_extern_handle else "Trait"
     if isinstance(type_obj, ArrayType):
       # Arrays holding destructible elements require deterministic element
       # teardown on scope exit/overwrite to match native LLVM semantics.

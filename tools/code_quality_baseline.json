@@ -247,7 +247,6 @@
     "sapphire/semantics/generics_mangle.py:mangle_type_name",
     "sapphire/semantics/generics_mangle.py:prepare_cross_module_type_args",
     "sapphire/semantics/impl_registrar.py:ImplRegistrarMixin._attach_default_trait_methods",
-    "sapphire/semantics/impl_registrar.py:ImplRegistrarMixin._validate_trait_arena_safety",
     "sapphire/semantics/import_loader.py:ImportLoaderMixin._extract_module_exports",
     "sapphire/semantics/import_loader.py:ImportLoaderMixin._parse_and_check_imported_module",
     "sapphire/semantics/lambda_and_init_visitor.py:LambdaAndInitMixin.visit_ArrayLiteralNode",

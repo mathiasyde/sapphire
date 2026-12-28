@@ -41,7 +41,7 @@ evaluation`** (still weighing whether the change is worth adding), and
 | P0 | [Branch-aware `if` and `else` NLL unfreezing](#branch-aware-if-and-else-nll-unfreezing) | Implemented |
 | P0 | [Field-path closure capture aliasing and local constant index disjointness](#field-path-closure-capture-aliasing-and-local-constant-index-disjointness) | Implemented |
 | P0 | [Opaque `@extern` host handles](#opaque-extern-host-handles) | Implemented |
-| P0 | [Move-only traits (`Trait` move-only by default vs. `@move_only trait`)](#move-only-traits) | Needs design |
+| P0 | [Move-only traits (`Trait` move-only by default)](#move-only-traits) | Implemented |
 | P0 | [Consuming parameters and consuming optional unwraps](#consuming-parameters-and-consuming-optional-unwraps) | Needs design |
 | P0 | [Optional ownership extraction (`opt.extract()`)](#optional-ownership-extraction-optextract) | Needs design |
 | P0 | [Escaping closure value and move captures](#escaping-closure-value-and-move-captures) | Needs design |
@@ -204,44 +204,25 @@ evaluation`** (still weighing whether the change is worth adding), and
 
 ### Move-only traits
 
-* **Status**: Needs design.
+* **Status**: Implemented.
 * **Priority**: `P0` — Major ownership blocker in real-world code: polymorphic
   types (game scenes, entities, stateful systems) routinely hold a
-  `Coroutine<T>?`, `Ref<T>`, `Arena`, or `__del__()` handle, which today
-  disqualifies them from implementing any `trait` without fake `__copy__` hooks
-  or `SharedRef` wrappers. Zero native backend cost: `trait_lowering` already
-  stores `TraitUnion` variants in `Optional` slots with per-variant RAII drops.
-* **Context**: In `0.1`, trait values are copyable via explicit `copy` and
-  cannot erase move-only ownership: implementing a `trait` for a move-only
-  `struct` (defining `__del__()` or holding `Ref<T>`, `Arena`, or
-  `Coroutine<T>`) is rejected at compile time so trait-typed bindings never
-  cause duplicate destruction. Callers needing polymorphism over move-only
-  types (such as game states holding `Coroutine?` fields) currently use generic
-  `<T>` functions, fake `__copy__()` hooks, or `SharedRef` wrappers.
-* **Design options**:
-  1. **Move-only erased `Trait` values by default (Recommended — zero new
-     annotations)**: Make type-erased `Trait` values move-only by default in
-     post-`0.1`. Any struct (including RAII / `Coroutine?` structs) can then
-     implement any `trait` without new annotations. Copying a *concrete*
-     copyable struct *before* trait coercion (`EventData { initiator = copy
-     player }`) continues to work unchanged; only copying an already-erased
-     `Trait`-typed variable (`let b = copy entity;`) is rejected unless the
-     trait explicitly defines a copy method. This avoids annotation bloat and
-     preserves separate compilation in native AOT (no whole-program copyability
-     analysis).
-  2. **Additive `@move_only trait` fallback**: Mirror `@arena_safe trait` so
-     only annotated traits allow move-only implementors and reject `copy` on
-     erased values—useful only if strict `0.1` backwards compatibility on
-     copying erased `Trait` values outweighs adding another trait annotation.
-* **Sequencing**: Ship after or alongside
-  [Opaque `@extern` host handles](#opaque-extern-host-handles) (`P0`) so Love2D
-  host handles (`Image`, `Font`, `Canvas`, `Quad`) remain `O(1)` copyable
-  instead of breaking existing `copy` sites when erased `Trait` values become
-  move-only by default.
-* **Decision**: Defer ahead of `0.1` stabilization; pair with
-  [Opaque `@extern` host handles](#opaque-extern-host-handles) and
-  [Generic trait bounds](#generic-trait-bounds) (`<T: Trait>`) in a dedicated
-  design pass, keeping `Dynamic<Trait>` in Phase 2.
+  `Coroutine<T>?`, `Ref<T>`, `Arena`, or `__del__()` handle, which previously
+  disqualified them from implementing any `trait` without fake `__copy__` hooks
+  or `SharedRef` wrappers.
+* **Shipped behavior**:
+  * Type-erased `Trait` values (other than `@extern trait` host handles) are
+    **move-only** by default, with zero new annotations.
+  * Move-only structs (`__del__()`, `Ref<T>`, `Arena` on `@arena_safe` traits,
+    `Coroutine<T>?`) can implement traits directly (except traits declaring
+    instance coroutine methods, which would borrow move-only `self` across
+    `yield`).
+  * Copying a concrete copyable struct *before* coercion (`copy base`) works
+    unchanged; `copy` on an already-erased `Trait` value is rejected in both
+    the semantic checker and the Python/Rust MIR verifiers.
+  * Python, Lua, and native LLVM (`trait_lowering`) all execute deterministic
+    LIFO RAII teardown on erased trait locals, overwritten `var` slots, and
+    `[Trait]` / `[K: Trait]` containers.
 
 ### Operator overloading
 

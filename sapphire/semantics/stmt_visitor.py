@@ -36,6 +36,7 @@ from sapphire.semantics.symbol_table import (
   PrimitiveType,
   StringType,
   StructType,
+  TraitType,
   Type,
   VariableSymbol,
   describe_invariance_mismatch,
@@ -1006,6 +1007,14 @@ class StmtVisitorMixin(LvalueCheckerMixin):
           and sym not in self.moved_symbols
           and sym not in self.uninitialized_symbols
           and not (sym.is_parameter and sym.name != "self")
+          # Inside a trait default method body, `self` is typed as the
+          # trait placeholder rather than a concrete struct; move-only
+          # implementors are rejected when checking `impl Trait for Struct`.
+          and not (
+            sym.is_parameter
+            and sym.name == "self"
+            and isinstance(sym.symbol_type, TraitType)
+          )
           and sym.symbol_type
           and sym.symbol_type.is_move_only_type(self.symbol_table)
         ):

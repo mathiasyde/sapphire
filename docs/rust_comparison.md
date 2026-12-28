@@ -171,9 +171,10 @@ Sapphire targets a different balance:
      ([docs/SPEC.md (Traits)](SPEC.md#traits-compile-time-contracts-and-implicit-subtyping)).
      The native compiler synthesizes an internal closed tagged union (sum type)
      with contiguous memory layout and inlinable jump/branch tables to direct
-     static function calls. *(In `0.1`, traits implemented by `proto` require
-     `@arena_safe`, and move-only structs cannot implement traits yet—see
-     [docs/proposals.md (Move-only traits)](proposals.md#move-only-traits).)*
+     static function calls. Erased `Trait` values are move-only by default, so
+     RAII (`__del__()`), `Ref<T>`, and `Coroutine<T>?` structs implement traits
+     directly with deterministic per-variant teardown (while `proto`
+     implementors still require `@arena_safe`).
   3. **Data-only dynamic delegation**: Methods on `proto` objects are
      dispatched statically based on concrete type; only state delegation is
      dynamic.
@@ -252,7 +253,7 @@ where Rust chooses absolute fine-grained control:
 | **Escaping-closure captures (`0.1`)** | `move \|\|` closures can move owned structs and `Vec`s (`Fn`/`FnMut`/`FnOnce`). | Escaping closures capture Tier 1 `let` values and `SharedRef<T>` handles (no `FnOnce` split). | **Trade-off:** Capturing owned structs or `var` scalars in escaping closures requires wrapping in `SharedRef<T>` or extracting Tier 1 fields in `0.1`; explicit capture lists are tracked in [docs/proposals.md](proposals.md). |
 | **Dynamic pairwise mutation** | `slice::split_at_mut` / `get_disjoint_mut` yield disjoint `&mut T` views at runtime indices. | `arr.swap(i, j)` and constant-index disjointness; general dynamic pairs pass indices and the mutable array (`func update(i: int, j: int, var arr: [Item])`). | **Trade-off:** Avoids lifetime-bound split slices in exchange for explicit index-based helpers (flow-sensitive `if i != j` narrowing is evaluated in [docs/proposals.md](proposals.md)). |
 | **Dynamic proto indirection** | Flat memory layouts; all layout known statically. | Standard `struct`s are flat; `proto` types use lookup and shadow tables. | **Trade-off:** Cloned `proto` property lookups carry minor pointer-chasing overhead. In exchange, grants dynamic live state delegation. |
-| **Closed vs. open polymorphism** | Trait objects (`dyn Trait`) can be extended across crates without recompilation (open set); `Drop` types implement traits freely. | Closed-world `trait` contracts with zero implicit vtables (`0.1` restricts traits to copyable implementors; move-only traits leaning approved post-`0.1`). | **Trade-off:** Internal collections require whole-program or module visibility of implementors for zero-vtable optimization, and RAII trait impls await post-`0.1`. |
+| **Closed vs. open polymorphism** | Trait objects (`dyn Trait`) can be extended across crates without recompilation (open set); `Drop` types implement traits freely. | Closed-world `trait` contracts with zero implicit vtables; erased `Trait` values are move-only by default so RAII/`Ref<T>`/`Coroutine<T>?` structs implement traits directly. | **Trade-off:** Internal collections require whole-program or module visibility of implementors for zero-vtable optimization. |
 | **Toolchain & native target** | Mature LLVM native compiler producing optimized machine code. | Transpiles to Python and Lua and compiles natively via its Stage 1 Rust/LLVM 18 backend (`-t native` / `-t llvm`); Stage 2 pure-Rust frontend and DWARF debug info remain on the roadmap. | **Trade-off:** Sapphire's native backend is younger than `rustc`, but shares one frontend across scripting hosts and standalone native binaries. |
 
 ## 4. Feature-by-feature comparison matrix

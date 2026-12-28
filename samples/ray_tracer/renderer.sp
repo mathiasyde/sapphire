@@ -116,7 +116,9 @@ func trace_ray(
     return sky_color(ray, world.sun_dir);
   }
 
-  let mat = world.materials[hit.material_id];
+  guard let mat ?= world.materials.get(hit.material_id) else {
+    return vec3.Vec3 {};
+  }
   guard let scattered ?= mat.scatter(
     ray, hit.point, hit.normal, hit.front_face, rng
   ) else {

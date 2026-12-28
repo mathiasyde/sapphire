@@ -964,3 +964,75 @@ fn verifies_static_trait_method_receiver_arg_count() {
         "unexpected errors: {errors:?}"
     );
 }
+
+#[test]
+fn rejects_explicit_copy_of_trait_union() {
+    let program = MirProgram {
+        schema_version: MIR_SCHEMA_VERSION.to_string(),
+        types: vec![
+            MirType::Void,
+            MirType::Struct { def_id: 0 },
+            MirType::TraitUnion { def_id: 1 },
+        ],
+        type_defs: vec![
+            MirTypeDef {
+                id: 0,
+                name: "Item".to_string(),
+                kind: TypeDefKind::Struct {
+                    fields: vec![],
+                    destructor: None,
+                    copy_hook: None,
+                    has_diamond_destructor: false,
+                    parent_destructors: vec![],
+                    traits: vec![TraitImplEntry {
+                        trait_def: 1,
+                        methods: vec![],
+                    }],
+                },
+            },
+            MirTypeDef {
+                id: 1,
+                name: "Token".to_string(),
+                kind: TypeDefKind::Trait {
+                    is_arena_safe: false,
+                    methods: vec![],
+                    implementors: vec![0],
+                },
+            },
+        ],
+        globals: vec![],
+        init_globals: None,
+        functions: vec![MirFunction {
+            id: 0,
+            name: "bad_copy".to_string(),
+            kind: FuncKind::Normal,
+            params: vec![1],
+            return_type: 0,
+            locals: vec![
+                LocalDecl::temp(0, 0),
+                LocalDecl::named(1, "t", 2, false),
+                LocalDecl::temp(2, 2),
+            ],
+            blocks: vec![BasicBlock {
+                id: 0,
+                statements: vec![Statement::Assign {
+                    lvalue: Lvalue::local(2),
+                    rvalue: Rvalue::ExplicitCopy {
+                        lvalue: Lvalue::local(1),
+                    },
+                    span: MirSpan::default(),
+                }],
+                terminator: Terminator::Return,
+            }],
+            span: MirSpan::default(),
+        }],
+        entry_point: None,
+    };
+    let errors = verify_mir(&program, VerifyOptions::default());
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("ExplicitCopy cannot copy move-only TraitUnion")),
+        "unexpected errors: {errors:?}"
+    );
+}

@@ -254,12 +254,50 @@ class ImplRegistrarMixin(EffectScannerMixin):
             if isinstance(gp_type, StructType):
               stack.append(gp_type)
 
+  @staticmethod
+  def _trait_instance_coroutine_method(trait_type: TraitType) -> str | None:
+    """Returns the first instance coroutine method name on *trait_type*."""
+    from sapphire.semantics.symbol_table import CoroutineType
+
+    for m_name, m_sig in trait_type.methods.items():
+      if (
+        len(m_sig.return_types) == 1
+        and isinstance(m_sig.return_types[0], CoroutineType)
+        and getattr(m_sig.ast_decl, "modifier", None) != "static"
+      ):
+        return m_name
+    return None
+
+  def _check_trait_impl_contracts(
+    self, struct_type: StructType, trait_type: TraitType, node: Any
+  ) -> None:
+    """Validates `@arena_safe` and coroutine-self safety for a trait impl."""
+    if not trait_type.is_arena_safe and ArenaChecker.type_can_hold_arena_ref(
+      struct_type, is_box_check=True
+    ):
+      self.error(
+        f"Arena-backed type '{struct_type.name}' cannot implement "
+        f"heap-safe trait '{trait_type.name}'; annotate the trait with "
+        "'@arena_safe' to allow proto/arena implementors.",
+        node=node,
+      )
+    coro_method = self._trait_instance_coroutine_method(trait_type)
+    if coro_method is not None and struct_type.is_move_only_type(
+      self.symbol_table
+    ):
+      self.error(
+        f"Move-only type '{struct_type.name}' cannot implement trait "
+        f"'{trait_type.name}' because instance coroutine method "
+        f"'{coro_method}' would borrow 'self' across 'yield'.",
+        node=node,
+        code="E_INVALID_COROUTINE",
+      )
+
   def _validate_trait_arena_safety(self, program: ProgramNode) -> None:
-    """Pass 3.25: enforces local `@arena_safe` contract on trait impls.
+    """Pass 3.25: enforces `@arena_safe` and coroutine-self trait contracts.
 
     Runs after struct field layouts are resolved so structs transitively
-    holding `proto` or `Arena` fields are checked accurately. Checks explicit
-    `impl Trait for Struct` blocks first so diagnostics point at the `impl`.
+    holding `proto`, `Arena`, or move-only fields are checked accurately.
     """
     checked: set[tuple[int, int]] = set()
     for decl in program.declarations:
@@ -276,35 +314,11 @@ class ImplRegistrarMixin(EffectScannerMixin):
         if key in checked:
           continue
         checked.add(key)
-        if (
-          not trait_type.is_arena_safe
-          and ArenaChecker.type_can_hold_arena_ref(
-            struct_type, is_box_check=True
-          )
-        ):
-          self.error(
-            f"Arena-backed type '{struct_type.name}' cannot implement "
-            f"heap-safe trait '{trait_type.name}'; annotate the trait with "
-            "'@arena_safe' to allow proto/arena implementors.",
-            node=decl,
-          )
-        if struct_type.is_move_only_type(self.symbol_table):
-          self.error(
-            f"Move-only type '{struct_type.name}' cannot implement trait "
-            f"'{trait_type.name}'; traits require copyable implementors "
-            "(use generic '<T>' functions for move-only types).",
-            node=decl,
-          )
+        self._check_trait_impl_contracts(struct_type, trait_type, decl)
     for decl in program.declarations:
       if isinstance(decl, StructDeclNode) and not decl.type_params:
         struct_type = self.symbol_table.lookup_type(decl.name)
         if not isinstance(struct_type, StructType):
-          continue
-        is_arena_backed = ArenaChecker.type_can_hold_arena_ref(
-          struct_type, is_box_check=True
-        )
-        is_move_only = struct_type.is_move_only_type(self.symbol_table)
-        if not is_arena_backed and not is_move_only:
           continue
         trait_list = struct_type.implemented_trait_instances or list(
           struct_type.implemented_trait_types.values()
@@ -315,20 +329,7 @@ class ImplRegistrarMixin(EffectScannerMixin):
           if key in checked:
             continue
           checked.add(key)
-          if is_arena_backed and not t_obj.is_arena_safe:
-            self.error(
-              f"Arena-backed type '{struct_type.name}' cannot implement "
-              f"heap-safe trait '{t_obj.name}'; annotate the trait with "
-              "'@arena_safe' to allow proto/arena implementors.",
-              node=decl,
-            )
-          if is_move_only:
-            self.error(
-              f"Move-only type '{struct_type.name}' cannot implement trait "
-              f"'{t_obj.name}'; traits require copyable implementors "
-              "(use generic '<T>' functions for move-only types).",
-              node=decl,
-            )
+          self._check_trait_impl_contracts(struct_type, t_obj, decl)
 
   def _attach_default_trait_methods(self, program: ProgramNode) -> None:
     """Sub-pass 2c: attaches non-overridden trait default methods to structs.

@@ -60,9 +60,9 @@ copy and whether it owns external resources:
 
 | Tier | Types | `let b = a;` / `var b = a;` | Pass to `func(x)` | Put in `arr.push(x)` |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. Trivially copyable** | `int`, `float`, `bool`, `String`, `enum`, `Range`, `WeakRef<T>`, `[T; N]` / `T?` of Tier 1 | Copies value | Copies value | Copies value |
-| **2. Copyable non-trivial** | Plain `struct`, `trait`, `[T]`, `[K: V]` (no `__del__` or `Ref`) | Scoped borrow (`let` read-only, `var` mutable; freezes `a`) | Read-only borrow (free) | Moves local `x`; borrowed param needs `copy x` |
-| **3. Move-only resources** | Structs with `__del__()`, `Ref<T>`, `Arena`, `Coroutine<T>`, structs/collections/optionals containing them | Compile error: write `move a` (or `copy a` if `__copy__` or `Ref<copyable>` exists) | Read-only borrow (free) | Requires explicit `move x` |
+| **1. Trivially copyable** | `int`, `float`, `bool`, `String`, `enum`, `Range`, `WeakRef<T>`, `@extern trait`, `[T; N]` / `T?` of Tier 1 | Copies value | Copies value | Copies value |
+| **2. Copyable non-trivial** | Plain `struct`, `[T]`, `[K: V]` (no `__del__`, `Ref`, or `trait`) | Scoped borrow (`let` read-only, `var` mutable; freezes `a`) | Read-only borrow (free) | Moves local `x`; borrowed param needs `copy x` |
+| **3. Move-only resources** | Structs with `__del__()`, `trait` values, `Ref<T>`, `Arena`, `Coroutine<T>`, structs/collections/optionals containing them | Compile error: write `move a` (or `copy a` if `__copy__` or `Ref<copyable>` exists) | Read-only borrow (free) | Requires explicit `move x` |
 | **4. Explicit shared / arena** | `SharedRef<T>`, `proto` in `Arena` | `SharedRef`: `.share()` or `move`; `proto`: handle copy inside arena | Read-only borrow / handle | `SharedRef`: `.share()` or `move`; `proto`: stays in arena |
 
 Why four tiers instead of one rule for everything?

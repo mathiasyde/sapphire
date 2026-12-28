@@ -432,4 +432,11 @@ EXPECTATIONS: dict[str, dict[str, object]] = {
         "test_trait_and_lazy_cow_optional_equality": 63,
         "test_nan_container_and_struct_equality": 255,
     },
+    "move_only_traits_test.sp": {
+        "test_trait_raii_lifo_teardown": 821,
+        "test_trait_var_overwrite_and_move_teardown": 1134,
+        "test_trait_array_heterogeneous_raii_and_ref": 4165,
+        "test_trait_with_coroutine_field": 717,
+        "test_trait_concrete_copy_before_erasure": 99,
+    },
 }

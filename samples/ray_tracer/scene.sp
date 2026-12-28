@@ -408,8 +408,8 @@ func build_showcase_scene(): Scene {
   ];
 
   return Scene {
-    objects = objects,
-    materials = materials,
+    objects = move objects,
+    materials = move materials,
     sun_dir = vec3.vec3(0.65, 0.85, 0.45).unit(),
     sun_color = vec3.vec3(1.15, 1.08, 0.95),
   };

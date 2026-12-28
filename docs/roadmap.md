@@ -162,4 +162,7 @@ and the Stage 1 native LLVM backend alike.
   performance profile, and source maps.
 * [Sapphire MIR design](mir_design.md) — Sapphire-specific MIR specification,
   pass pipeline, native runtime ABI, and staged Rust/LLVM ADRs.
+* [Rust frontend and emitter design](rust_frontend_design.md) — Stage 2 Rust
+  frontend architecture, differential verification, optional Stage 3 emitters,
+  and ADRs 6–10.
 * [Language specification](SPEC.md) — Full syntax and semantic rules.

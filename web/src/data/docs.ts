@@ -102,6 +102,13 @@ export const DOC_PAGES: DocPageMeta[] = [
     summary: 'Sapphire-specific MIR data model, canonical `dump-mir` syntax, pass pipeline, native runtime ABI, and Rust/LLVM ADRs.',
   },
   {
+    slug: 'rust-frontend-design',
+    file: 'rust_frontend_design.md',
+    title: 'Rust frontend & emitter design',
+    group: 'Compiler & contributing',
+    summary: 'Stage 2 Rust parser, semantics, and MIR lowering architecture, optional Stage 3 emitters, differential verification, and ADRs 6–10.',
+  },
+  {
     slug: 'roadmap',
     file: 'roadmap.md',
     title: 'Roadmap & native backend',

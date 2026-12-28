@@ -57,6 +57,9 @@ rendered docs and try code in the browser at
 * [mir_design.md](mir_design.md) — Sapphire Mid-level Intermediate
   Representation (MIR) specification, pass pipeline, and staged Rust/LLVM
   architecture.
+* [rust_frontend_design.md](rust_frontend_design.md) — Stage 2 Rust frontend
+  (`sapphire-parser`, `sapphire-semantics`, `sapphire-frontend-mir`), optional
+  Stage 3 Rust emitters, differential verification, and ADRs 6–10.
 * [roadmap.md](roadmap.md) — What is implemented across Python, Lua, and the
   Stage 1 native LLVM backend today, plus Stage 2 and future exploration.
 * [proposals.md](proposals.md) — Evaluated language and standard library

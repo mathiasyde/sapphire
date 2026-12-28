@@ -451,8 +451,15 @@ Sapphire enforces two straightforward rules to prevent dangling references:
   `float`, `bool`, `String`, `enum`, `Range`, `WeakRef<T>`, and fixed-size
   Tier 1 arrays) by value—and implicitly retain (`.share()`) captured
   `SharedRef<T>` / `SharedRef<T>?` handles on creation and release them on
-  drop—but cannot capture `var` locals or non-copyable stack borrows
+  drop—but cannot implicitly capture `var` locals or non-copyable stack borrows
   (`E_BORROW_ESCAPE`).
+* **Explicit capture lists (`[move cfg, copy count] (x: int) -> ...`):** To
+  capture an owned non-RAII Tier 2 value (struct, array, map, `SharedRef<T>`)
+  or snapshot a mutable `var` primitive into an escaping closure, list each
+  capture explicitly with `move` or `copy`. Captured bindings are immutable
+  inside the closure body (use `SharedRef<T>` for shared state across
+  callbacks); RAII/move-only types (`__del__()`, `Ref<T>`, `Arena`,
+  `Coroutine<T>`, `Trait`) and `proto` handles remain excluded.
 
 ```sapphire
 func make_greeter(prefix: String): (String) -> String {
@@ -460,9 +467,18 @@ func make_greeter(prefix: String): (String) -> String {
   return name -> f"{tag}: {name}";
 }
 
+func make_offset_adder(var start: int): (int) -> int {
+  let cb = [copy start] (delta: int) -> start + delta;
+  start = 999; // does not affect the snapshotted closure
+  return cb;
+}
+
 func main() {
   let greet = make_greeter("Hello");
-  print(greet("Sapphire"));
+  var n = 10;
+  let add = make_offset_adder(n);
+  let msg = greet("Sapphire");
+  print(f"{msg} {add(5)}");
 }
 ```
 

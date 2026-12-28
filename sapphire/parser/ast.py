@@ -1161,6 +1161,14 @@ class CopyNode(ExprNode):
 
 
 @dataclass(eq=False, slots=True)
+class LambdaCaptureNode(ASTNode):
+  """Represents one explicit capture item (`move x` or `copy x`) on a lambda."""
+
+  mode: str  # "move" or "copy"
+  name: str
+
+
+@dataclass(eq=False, slots=True)
 class LambdaParamNode(ASTNode):
   """Represents a parameter in a lambda expression."""
 
@@ -1171,12 +1179,13 @@ class LambdaParamNode(ASTNode):
 @dataclass(eq=False, slots=True)
 class LambdaNode(ExprNode):
   """Represents an anonymous lambda function (e.g. '(x: int) -> int { return x;
-  }').
+  }' or '[move p, copy q] (x: int) -> ...').
   """
 
   parameters: list[LambdaParamNode]
   return_type: TypeNode | None
   body: BlockNode | ASTNode
+  captures: list[LambdaCaptureNode] = field(default_factory=list)
 
 
 @dataclass(eq=False, slots=True)

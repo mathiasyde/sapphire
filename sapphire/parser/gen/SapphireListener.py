@@ -710,6 +710,24 @@ class SapphireListener(ParseTreeListener):
         pass
 
 
+    # Enter a parse tree produced by SapphireParser#lambdaCaptureList.
+    def enterLambdaCaptureList(self, ctx:SapphireParser.LambdaCaptureListContext):
+        pass
+
+    # Exit a parse tree produced by SapphireParser#lambdaCaptureList.
+    def exitLambdaCaptureList(self, ctx:SapphireParser.LambdaCaptureListContext):
+        pass
+
+
+    # Enter a parse tree produced by SapphireParser#lambdaCaptureItem.
+    def enterLambdaCaptureItem(self, ctx:SapphireParser.LambdaCaptureItemContext):
+        pass
+
+    # Exit a parse tree produced by SapphireParser#lambdaCaptureItem.
+    def exitLambdaCaptureItem(self, ctx:SapphireParser.LambdaCaptureItemContext):
+        pass
+
+
     # Enter a parse tree produced by SapphireParser#lambdaParameters.
     def enterLambdaParameters(self, ctx:SapphireParser.LambdaParametersContext):
         pass

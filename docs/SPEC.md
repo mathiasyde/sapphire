@@ -878,6 +878,25 @@ let add = (a: int, b: int) -> int {
   `SharedRef<T>?` implicitly retain (`.share()` / increment strong count) the
   handle when the closure is created and release it when the closure is
   dropped.
+* **Explicit capture lists (`[move p, copy q] (x: int) -> ...`)**: Any lambda
+  may prefix its parameter list with a bracketed capture list whose entries
+  have the form `move <ident>` or `copy <ident>` (separated from the parameter
+  list by a single space; C++-style `[=]`, `[&]`, init-captures, and reference
+  captures are forbidden):
+  * `[move p]` moves an owned, non-RAII, non-arena Tier 2 local (such as a
+    plain value struct, array, map, or `SharedRef<T>`) into the closure
+    environment and invalidates `p` in the enclosing scope.
+  * `[copy q]` snapshots a copyable Tier 2 value (running `__copy__()` when
+    defined), retains a `SharedRef<T>`, or snapshots a mutable `var` Tier 1
+    variable at closure creation time. Immutable `let` Tier 1 values (including
+    `String`) remain implicitly captured by value without requiring a capture
+    list.
+  * RAII/move-only types (`__del__()`, `Ref<T>`, `Arena`, `Coroutine<T>`,
+    erased `Trait`) and arena-backed `proto` values cannot be captured in
+    capture lists.
+  * Explicitly captured bindings are immutable (`let`) inside the closure body
+    (with a compiler hint recommending `SharedRef<T>` for shared mutable state
+    across callbacks), and unused explicit captures emit a compiler warning.
 * **Syntax disambiguation**:
   * An expression-body lambda returning a struct literal must parenthesize the
     struct literal (`(n: int) -> (Point {})`); without parentheses,

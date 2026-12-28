@@ -1618,6 +1618,43 @@ class TestASTBuilder(unittest.TestCase):
       [("alias_mod", "alias_mod"), ("Box", "Box")],
     )
 
+  def test_lambda_capture_list_and_array_disambiguation(self):
+    """Verifies `[move p, copy q]` lambdas disambiguate cleanly from arrays."""
+    from sapphire.parser.ast import ArrayLiteralNode, LambdaNode
+
+    ast = self._get_ast("""
+    func main() {
+      let arr1 = [1, 2];
+      let arr2 = [move x];
+      let arr3 = [copy y];
+      let f1 = [move p, copy q] (x: int) -> x + q;
+      let f2 = [copy n] y -> y + n;
+    }
+    """)
+    stmts = ast.declarations[0].body.statements
+    self.assertIsInstance(stmts[0].exprs[0], ArrayLiteralNode)
+    self.assertIsInstance(stmts[1].exprs[0], ArrayLiteralNode)
+    self.assertIsInstance(stmts[2].exprs[0], ArrayLiteralNode)
+
+    f1 = stmts[3].exprs[0]
+    self.assertIsInstance(f1, LambdaNode)
+    self.assertEqual(
+      [(c.mode, c.name) for c in f1.captures], [("move", "p"), ("copy", "q")]
+    )
+
+    f2 = stmts[4].exprs[0]
+    self.assertIsInstance(f2, LambdaNode)
+    self.assertEqual([(c.mode, c.name) for c in f2.captures], [("copy", "n")])
+
+    # Reject C++-style [=], [&], and init-captures.
+    for bad in (
+      "let f = [=] () -> 1;",
+      "let f = [&x] () -> 1;",
+      "let f = [x = 1] () -> x;",
+    ):
+      with self.assertRaises(SyntaxError):
+        self._get_ast(f"func main() {{ {bad} }}")
+
 
 if __name__ == "__main__":
   unittest.main()

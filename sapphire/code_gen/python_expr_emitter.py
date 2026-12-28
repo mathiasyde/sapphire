@@ -629,14 +629,18 @@ class PythonExprMixin(_PythonTranspilerBase):
       return
 
     params = [self._mangle_name(p.name) for p in node.parameters]
-    param_raw_names = {p.name for p in node.parameters}
+    explicit_pairs = self._collect_explicit_py_captures(node)
+    explicit_arg_map = dict(explicit_pairs)
+    param_raw_names = {p.name for p in node.parameters} | {
+      c.name for c in node.captures
+    }
     caps = self._find_captured_loop_vars(node.body, param_raw_names)
     sref_caps = self._find_captured_shared_refs(node)
     sref_cap_set = set(sref_caps)
-    bound_params = list(caps)
-    for sc in sref_caps:
-      if sc not in bound_params:
-        bound_params.append(sc)
+    bound_params = [name for name, _ in explicit_pairs]
+    for c_name in (*caps, *sref_caps):
+      if c_name not in bound_params:
+        bound_params.append(c_name)
     ret_types = self._resolve_func_return_types(node)
     ret_t = ret_types[0] if ret_types else None
 
@@ -675,13 +679,16 @@ class PythonExprMixin(_PythonTranspilerBase):
       self.emit(hoist_sym)
       return
 
-    with self.bind_var_param_boxes(
-      node.parameters, "[0]", inherit_outer=True
+    with (
+      self.bind_var_param_boxes(node.parameters, "[0]", inherit_outer=True),
+      self.shadow_local_names([c.name for c in node.captures]),
     ):
       if bound_params:
         cap_param_str = ", ".join(bound_params)
         cap_arg_str = ", ".join(
-          f"_sapphire_retain_shared_ref({c})" if c in sref_cap_set else c
+          explicit_arg_map[c]
+          if c in explicit_arg_map
+          else (f"_sapphire_retain_shared_ref({c})" if c in sref_cap_set else c)
           for c in bound_params
         )
         self.emit(f"((lambda {cap_param_str}: (lambda {', '.join(params)}: ")

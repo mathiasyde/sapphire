@@ -44,7 +44,7 @@ evaluation`** (still weighing whether the change is worth adding), and
 | P0 | [Move-only traits (`Trait` move-only by default)](#move-only-traits) | Implemented |
 | P0 | [Consuming parameters and consuming optional unwraps](#consuming-parameters-and-consuming-optional-unwraps) | Implemented |
 | P0 | [Optional ownership extraction (`opt.extract()`)](#optional-ownership-extraction-optextract) | Implemented |
-| P0 | [Escaping closure value and move captures](#escaping-closure-value-and-move-captures) | Needs design |
+| P0 | [Escaping closure value and move captures](#escaping-closure-value-and-move-captures) | Implemented |
 | P0 | [Lazy and in-place `map.get_or_insert`](#lazy-and-in-place-mapget_or_insert) | Needs design |
 | P1 | [First-class `Set<T>` collection](#first-class-set-collection) | Ready |
 | P1 | [`std.random` seedable PRNG](#seedable-random-number-generator) | Ready |
@@ -650,7 +650,7 @@ evaluation`** (still weighing whether the change is worth adding), and
 
 ### Escaping closure value and move captures
 
-* **Status**: Needs design.
+* **Status**: Implemented.
 * **Priority**: `P0` — Frequently hit in UI callbacks, event handlers, and
   deferred actions that capture a config struct, collection, or `var` primitive
   and currently fail with `E_BORROW_ESCAPE`. Zero native backend cost: LLVM

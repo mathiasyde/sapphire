@@ -453,4 +453,11 @@ EXPECTATIONS: dict[str, dict[str, object]] = {
         "test_consuming_optional_unwraps_if_and_guard": 5102,
         "test_first_class_consuming_function_value": 562,
     },
+    "escaping_closure_captures_test.sp": {
+        "test_escaping_move_struct_and_array": 48,
+        "test_escaping_copy_snapshot_isolates_mutations": 1504,
+        "test_loop_var_snapshot_captures": 70,
+        "test_shared_ref_copy_and_move_captures_and_let_string": 3242,
+        "test_copy_from_borrowed_var_param_and_custom_copy_hook": 12757,
+    },
 }

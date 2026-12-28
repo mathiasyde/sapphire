@@ -171,6 +171,7 @@ class VariableSymbol(Symbol):
     "implicit_move_line",
     "is_borrowed_local",
     "is_borrowed_unwrap",
+    "is_closure_capture",
     "is_constant_expr",
     "is_consuming_param",
     "is_extern",
@@ -193,11 +194,13 @@ class VariableSymbol(Symbol):
     is_mutable: bool,
     is_parameter: bool = False,
     is_consuming_param: bool = False,
+    is_closure_capture: bool = False,
   ):
     super().__init__(name, symbol_type)
     self.is_mutable = is_mutable
     self.is_parameter = is_parameter
     self.is_consuming_param = is_consuming_param
+    self.is_closure_capture = is_closure_capture
     self.arena_dependency: str | None = None
     self.arena_generation: int = 0
     self.arena_dep_records: list[tuple[str, int]] = []

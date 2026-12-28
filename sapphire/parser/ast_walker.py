@@ -171,13 +171,21 @@ class ScopedASTWalker[ScopeState]:
             self.walk(case_node.body, state)
           finally:
             self.restore_scope(state, saved)
-      case LambdaNode(parameters=params, body=body):
-        saved = self.snapshot_scope(state)
-        try:
-          for param in params:
-            self.bind_name(state, param.name, node=param)
-          self.walk(body, state)
-        finally:
-          self.restore_scope(state, saved)
+      case LambdaNode():
+        self._walk_lambda(node, state)
       case ASTNode():
         self.visit_node(node, state)
+
+  def _walk_lambda(self, node: LambdaNode, state: ScopeState) -> None:
+    """Walks lambda captures in enclosing scope, then body in lambda scope."""
+    for cap in node.captures:
+      self.walk(cap, state)
+    saved = self.snapshot_scope(state)
+    try:
+      for cap in node.captures:
+        self.bind_name(state, cap.name, node=cap)
+      for param in node.parameters:
+        self.bind_name(state, param.name, node=param)
+      self.walk(node.body, state)
+    finally:
+      self.restore_scope(state, saved)

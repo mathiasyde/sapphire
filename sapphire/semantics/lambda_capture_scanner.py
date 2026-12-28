@@ -119,8 +119,11 @@ class LambdaCaptureScannerMixin(_TypeCheckerBase):
       local_names.update(node.names)
       return
     if isinstance(node, LambdaNode):
+      for cap in node.captures:
+        self._record_stack_borrow_ident(cap.name, local_names, borrows)
       saved = set(local_names)
       local_names.update(p.name for p in node.parameters)
+      local_names.update(c.name for c in node.captures)
       self._walk_stack_borrow_node(node.body, local_names, borrows)
       local_names.clear()
       local_names.update(saved)
@@ -187,7 +190,9 @@ class LambdaCaptureScannerMixin(_TypeCheckerBase):
 
   def _scan_lambda_stack_borrows(self, lambda_node: LambdaNode) -> set[str]:
     """Finds enclosing local stack non-copyable or var bindings in lambda."""
-    local_names: set[str] = {p.name for p in lambda_node.parameters}
+    local_names: set[str] = {p.name for p in lambda_node.parameters} | {
+      c.name for c in lambda_node.captures
+    }
     borrows: set[str] = set()
     self._walk_stack_borrow_node(lambda_node.body, local_names, borrows)
     return borrows
@@ -503,8 +508,11 @@ class LambdaCaptureScannerMixin(_TypeCheckerBase):
       self._walk_lambda_capture_call(node, state)
       return
     if isinstance(node, LambdaNode):
+      for cap in node.captures:
+        self._record_lambda_ident_read(cap.name, state)
       saved = set(state.local_names)
       state.local_names.update(p.name for p in node.parameters)
+      state.local_names.update(c.name for c in node.captures)
       self._walk_lambda_capture_node(node.body, state)
       state.local_names.clear()
       state.local_names.update(saved)
@@ -544,7 +552,10 @@ class LambdaCaptureScannerMixin(_TypeCheckerBase):
     while root_scope.parent is not None:
       root_scope = root_scope.parent
     state = _LambdaCaptureState(
-      local_names={p.name for p in lambda_node.parameters},
+      local_names=(
+        {p.name for p in lambda_node.parameters}
+        | {c.name for c in lambda_node.captures}
+      ),
       root_scope=root_scope,
     )
     self._walk_lambda_capture_node(lambda_node.body, state)
@@ -558,3 +569,46 @@ class LambdaCaptureScannerMixin(_TypeCheckerBase):
       state.mutated_paths,
       state.read_paths,
     )
+
+  @staticmethod
+  def _lambda_body_uses_names(lambda_node: LambdaNode) -> set[str]:
+    """Collects free identifier names referenced inside *lambda_node.body*."""
+    from typing import override
+
+    from sapphire.parser.ast_walker import ScopedASTWalker
+
+    used: set[str] = set()
+
+    class _FreeNameWalker(ScopedASTWalker[set[str]]):
+      @override
+      def snapshot_scope(self, state: set[str]) -> set[str]:
+        return set(state)
+
+      @override
+      def restore_scope(self, state: set[str], saved: set[str]) -> None:
+        state.clear()
+        state.update(saved)
+
+      @override
+      def bind_name(
+        self, state: set[str], name: str, *, node: ASTNode | None = None
+      ) -> None:
+        _ = node
+        state.add(name)
+
+      @override
+      def visit_node(self, node: ASTNode, state: set[str]) -> None:
+        if isinstance(node, (IdentifierNode, MoveNode)):
+          if node.name not in state:
+            used.add(node.name)
+          return
+        if hasattr(node, "mode") and hasattr(node, "name"):
+          cap_name = getattr(node, "name", None)
+          if isinstance(cap_name, str) and cap_name not in state:
+            used.add(cap_name)
+          return
+        self.walk_children(node, state)
+
+    walker = _FreeNameWalker()
+    walker.walk(lambda_node.body, {p.name for p in lambda_node.parameters})
+    return used

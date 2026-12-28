@@ -49,6 +49,7 @@ _EXCLUDED_NODES = {
     "ParameterNode",
     "ArgumentNode",
     "LambdaParamNode",
+    "LambdaCaptureNode",
     "ExportSpecifierNode",
     "HeaderBindingNode",
     "EnumMemberNode",

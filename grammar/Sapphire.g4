@@ -285,8 +285,16 @@ postfixExpression
     ;
 
 lambdaExpression
-    : lambdaParameters ARROW type block
-    | lambdaParameters ARROW (block | expression)
+    : lambdaCaptureList? lambdaParameters ARROW type block
+    | lambdaCaptureList? lambdaParameters ARROW (block | expression)
+    ;
+
+lambdaCaptureList
+    : LBRACKET lambdaCaptureItem (COMMA lambdaCaptureItem)* RBRACKET
+    ;
+
+lambdaCaptureItem
+    : (MOVE | COPY) IDENTIFIER
     ;
 
 lambdaParameters

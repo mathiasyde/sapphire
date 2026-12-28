@@ -2243,6 +2243,206 @@ class TestControlFlowDiagnostics(TypeCheckerTestBase, unittest.TestCase):
       """)
     self.assertIn("moved", str(ctx_uam.exception).lower())
 
+  def test_escaping_closure_capture_list_semantics(self):
+    """Verifies `[move x, copy y]` capture list rules, hints, and warnings."""
+    # 1. Reject `[move x]` on Tier 1 primitives and String.
+    with self.assertRaises(SemanticError) as ctx_int:
+      self._check("""
+      func main() {
+        var n = 1;
+        let _ = [move n] () -> n;
+      }
+      """)
+    self.assertIn("trivially copyable", str(ctx_int.exception))
+    self.assertIn("[copy n]", str(ctx_int.exception))
+
+    with self.assertRaises(SemanticError) as ctx_str:
+      self._check("""
+      func main() {
+        var s = "hi";
+        let _ = [move s] () -> s.size();
+      }
+      """)
+    self.assertIn("trivially copyable", str(ctx_str.exception))
+
+    # 2. Reject `[move p]` on borrowed param (suggests `[copy p]`).
+    with self.assertRaises(SemanticError) as ctx_param:
+      self._check("""
+      func f(xs: [int]): () -> int {
+        return [move xs] () -> xs.size();
+      }
+      """)
+    self.assertIn("borrowed parameter", str(ctx_param.exception))
+    self.assertIn("[copy xs]", str(ctx_param.exception))
+
+    # 3. Reject RAII / Ref / proto / arena captures.
+    with self.assertRaises(SemanticError) as ctx_raii:
+      self._check("""
+      struct Handle { let id: int; }
+      impl Handle { func __del__() {} }
+      func main() {
+        let h = Handle { id = 1 };
+        let _ = [move h] () -> h.id;
+      }
+      """)
+    self.assertIn("move-only or RAII", str(ctx_raii.exception))
+    self.assertIn("SharedRef<T>", str(ctx_raii.exception))
+
+    with self.assertRaises(SemanticError) as ctx_proto:
+      self._check("""
+      proto Node { var v: int; }
+      func main() {
+        var a = Arena();
+        let n = Node { v = 1 } in a;
+        let _ = [copy n] () -> n.v;
+      }
+      """)
+    self.assertIn("arena-allocated", str(ctx_proto.exception))
+
+    # 4. Reject duplicates, globals, param shadowing, and use-after-move.
+    with self.assertRaises(SemanticError) as ctx_dup:
+      self._check("""
+      func main() {
+        var x = 1;
+        let _ = [copy x, copy x] () -> x;
+      }
+      """)
+    self.assertIn("Duplicate capture", str(ctx_dup.exception))
+
+    with self.assertRaises(SemanticError) as ctx_glob:
+      self._check("""
+      let g = [1];
+      func main() {
+        let _ = [copy g] () -> g.size();
+      }
+      """)
+    self.assertIn("module-level variable", str(ctx_glob.exception))
+
+    with self.assertRaises(SemanticError) as ctx_shadow:
+      self._check("""
+      func main() {
+        var x = 1;
+        let _ = [copy x] (x: int) -> x;
+      }
+      """)
+    self.assertIn("shadows explicit capture", str(ctx_shadow.exception))
+
+    with self.assertRaises(SemanticError) as ctx_uam:
+      self._check("""
+      func main() {
+        let xs = [1, 2];
+        let _ = [move xs] () -> xs.size();
+        let _ = xs.size();
+      }
+      """)
+    self.assertIn("moved", str(ctx_uam.exception).lower())
+
+    # 5. Captured bindings are immutable with a SharedRef<T> hint.
+    for snippet in (
+      "var n = 1; let _ = [copy n] () -> { n = 2; };",
+      "var xs = [1]; let _ = [move xs] () -> { xs[0] = 2; };",
+      "var xs = [1]; let _ = [move xs] () -> { xs.push(2); };",
+    ):
+      with self.assertRaises(SemanticError) as ctx_mut:
+        self._check(f"func main() {{ {snippet} }}")
+      self.assertIn("SharedRef<T>", str(ctx_mut.exception))
+
+    # 6. Unused explicit capture emits a warning.
+    checker = self._check("""
+    func main() {
+      var n = 1;
+      let cb = [copy n] () -> 42;
+      let _ = cb();
+    }
+    """)
+    self.assertTrue(
+      any("Unused capture 'n'" in w for w in checker.warnings),
+      f"expected unused capture warning, got {checker.warnings}",
+    )
+
+    # 7. Undefined, uninitialized, moved, frozen, and nested explicit captures.
+    for snippet, expected in (
+      ("let _ = [copy ghost] () -> ghost;", "Undefined variable 'ghost'"),
+      (
+        "let xs = [1]; let y = move xs; let _ = [copy xs] () -> xs.size();",
+        "moved variable 'xs'",
+      ),
+      (
+        "var xs = [1]; var b = xs; let _ = [copy xs] () -> xs.size(); b.push(2);",
+        "E_FROZEN_LVALUE",
+      ),
+    ):
+      with self.assertRaises(SemanticError) as ctx_cap:
+        self._check(f"func main() {{ {snippet} }}")
+      self.assertIn(expected, str(ctx_cap.exception))
+
+    with self.assertRaises(SemanticError) as ctx_uninit:
+      self._check("""
+      struct Box { var v: int; }
+      func main() {
+        var u: Box;
+        let _ = [copy u] () -> u.v;
+      }
+      """)
+    self.assertIn("uninitialized", str(ctx_uninit.exception))
+
+    self._check("""
+    func make_nested(): () -> (() -> int) {
+      var a = 1;
+      var b = 2;
+      return [copy a, copy b] () -> (() -> int) {
+        return [copy a, copy b] () -> a + b;
+      };
+    }
+    """)
+
+  def test_optional_extract_receiver_edge_cases(self):
+    """Covers .extract() errors on temporaries, immutable containers, and ?.."""
+    for src, expected in (
+      (
+        """
+        struct Box { var slot: int?; }
+        func make_box(): Box { return Box { slot = 1 }; }
+        func bad() { let _ = make_box().slot.extract(); }
+        """,
+        "temporary",
+      ),
+      (
+        """
+        func bad() {
+          let arr: [int?] = [1];
+          let _ = arr[0].extract();
+        }
+        """,
+        "immutable variable 'arr'",
+      ),
+      (
+        """
+        struct Box { var slot: int?; }
+        func bad() {
+          var opt_b: Box? = Box { slot = 1 };
+          let _ = opt_b?.slot.extract();
+        }
+        """,
+        "optional chaining",
+      ),
+      (
+        """
+        struct Item { var x: int; }
+        struct Holder { var slot: Item?; }
+        func bad() {
+          var h = Holder { slot = Item { x = 1 } };
+          var b = h.slot;
+          let _ = b.extract();
+        }
+        """,
+        "borrowed local",
+      ),
+    ):
+      with self.assertRaises(SemanticError) as ctx:
+        self._check(src)
+      self.assertIn(expected, str(ctx.exception))
+
 
 if __name__ == "__main__":
   unittest.main()

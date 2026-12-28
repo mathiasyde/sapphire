@@ -168,6 +168,35 @@ class LowererClosuresTest(unittest.TestCase):
     program = lower_source(src)
     assert_valid_mir(program)
 
+  def test_explicit_move_and_copy_closure_captures(self) -> None:
+    """Covers MIR lowering of `[move x, copy y]` escaping closures."""
+    src = """
+    struct Config {
+      var scale: int;
+    }
+    func make_fn(var base: int): (int) -> int {
+      var cfg = Config { scale = 3 };
+      var weights: [int] = [1, 2];
+      var shared = SharedRef<Config>(Config { scale = 5 });
+      let inner = [move cfg, move weights, copy base, copy shared] (
+        x: int
+      ) -> int {
+        return x * cfg.scale + weights[0] + base + shared.scale;
+      };
+      return inner;
+    }
+    func exercise(): int {
+      var b = 4;
+      let fn = make_fn(b);
+      var data: [int] = [10, 20];
+      let snap = [copy data] (idx: int) -> data[idx];
+      data.push(30);
+      return fn(2) + snap(1);
+    }
+    """
+    program = lower_source(src)
+    assert_valid_mir(program)
+
 
 if __name__ == "__main__":
   unittest.main()

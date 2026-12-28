@@ -399,6 +399,16 @@ class SapphireVisitor(ParseTreeVisitor):
         return self.visitChildren(ctx)
 
 
+    # Visit a parse tree produced by SapphireParser#lambdaCaptureList.
+    def visitLambdaCaptureList(self, ctx:SapphireParser.LambdaCaptureListContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by SapphireParser#lambdaCaptureItem.
+    def visitLambdaCaptureItem(self, ctx:SapphireParser.LambdaCaptureItemContext):
+        return self.visitChildren(ctx)
+
+
     # Visit a parse tree produced by SapphireParser#lambdaParameters.
     def visitLambdaParameters(self, ctx:SapphireParser.LambdaParametersContext):
         return self.visitChildren(ctx)

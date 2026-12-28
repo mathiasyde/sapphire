@@ -168,28 +168,195 @@ class LambdaAndInitMixin(_TypeCheckerBase):
 
     return scan(body)
 
-  def visit_LambdaNode(self, node: LambdaNode) -> Type:
-    if self.is_in_del and self._ast_references_self(node.body):
+  def _apply_explicit_capture_mode(
+    self,
+    cap: ASTNode,
+    sym: VariableSymbol,
+    cap_type: Type,
+    explicit_moves: list[str],
+    explicit_copies: list[str],
+  ) -> bool:
+    """Applies `move` invalidation or `copy` freeze validation for *cap*."""
+    from sapphire.parser.ast import LambdaCaptureNode
+
+    assert isinstance(cap, LambdaCaptureNode)
+    if cap.mode == "move":
+      if cap_type.is_implicitly_copyable_type(self.symbol_table):
+        self.error(
+          f"Cannot capture trivially copyable type '{cap_type}' by 'move' "
+          f"in closure capture list.",
+          node=cap,
+          code="E_OWNERSHIP_TRANSFER",
+          hint=(
+            f"Use '[copy {cap.name}]' to snapshot a 'var' binding, or capture "
+            "an immutable 'let' value directly."
+          ),
+        )
+        return False
+      block_reason = self._why_cannot_move_local(IdentifierNode(cap.name))
+      if block_reason is not None:
+        self.error(
+          f"Cannot move {block_reason} '{cap.name}' into closure capture list.",
+          node=cap,
+          code="E_OWNERSHIP_TRANSFER",
+          hint=f"Use '[copy {cap.name}]' to capture an owned snapshot instead.",
+        )
+        return False
+      sym.is_moved = True
+      sym.move_line = cap.start_line
+      sym.move_node = cap
+      self.moved_symbols.add(sym)
+      explicit_moves.append(cap.name)
+      return True
+    freeze = self.get_frozen_lvalue(cap.name, [], require_write=False)
+    if freeze is not None:
       self.error(
-        "Cannot capture 'self' in a closure inside destructor '__del__'.",
-        node=node,
+        f"Cannot copy '{cap.name}' into closure while it is mutably "
+        f"borrowed ({freeze.reason}).",
+        node=cap,
+        code="E_FROZEN_LVALUE",
+        hint=self.format_frozen_lvalue_hint(freeze),
+        related=self.build_frozen_lvalue_related(freeze),
       )
-    pre_lambda_arena = self._snapshot_arena_state()
-    self.symbol_table.enter_scope()
-    pre_lambda_moved = set(self.moved_symbols)
-    pre_lambda_uninit = set(self.uninitialized_symbols)
+      return False
+    explicit_copies.append(cap.name)
+    return True
 
-    expected_func = self.expected_type
-    from sapphire.semantics.symbol_table import OptionalType
+  def _validate_single_explicit_capture(
+    self,
+    cap: ASTNode,
+    seen: set[str],
+    explicit_moves: list[str],
+    explicit_copies: list[str],
+    explicit_cap_types: dict[str, Type],
+  ) -> None:
+    """Validates one `[move x]` / `[copy x]` capture item in enclosing scope."""
+    from sapphire.parser.ast import LambdaCaptureNode
 
-    if isinstance(expected_func, OptionalType):
-      expected_func = expected_func.base_type
+    assert isinstance(cap, LambdaCaptureNode)
+    if cap.name in seen:
+      self.error(
+        f"Duplicate capture '{cap.name}' in closure capture list.", node=cap
+      )
+      return
+    seen.add(cap.name)
+    sym = self.symbol_table.lookup(cap.name)
+    if not isinstance(sym, VariableSymbol):
+      self.error(
+        f"Undefined variable '{cap.name}' in closure capture list.", node=cap
+      )
+      return
+    if sym.scope_defined is None or sym.scope_defined.parent is None:
+      self.error(
+        f"Cannot explicitly capture module-level variable '{cap.name}'; "
+        "module globals are accessed directly.",
+        node=cap,
+      )
+      return
+    if sym in self.uninitialized_symbols:
+      self.error(
+        f"Cannot capture uninitialized variable '{cap.name}'.", node=cap
+      )
+      return
+    if sym in self.moved_symbols:
+      self.error(
+        f"Cannot capture moved variable '{cap.name}'.",
+        node=cap,
+        code="E_USE_AFTER_MOVE",
+      )
+      return
+    cap_type = sym.symbol_type
+    if sym.arena_dep_records or ArenaChecker.type_can_hold_arena_ref(
+      cap_type, symbol_table=self.symbol_table
+    ):
+      self.error(
+        f"Cannot capture arena-allocated or prototype value '{cap.name}' by "
+        f"'{cap.mode}' in a closure; arena references cannot escape.",
+        node=cap,
+        code="E_ARENA_ESCAPE",
+      )
+      return
+    if cap_type.is_move_only_type(self.symbol_table):
+      self.error(
+        f"Cannot capture move-only or RAII value '{cap.name}' of type "
+        f"'{cap_type}' in a closure capture list.",
+        node=cap,
+        code="E_OWNERSHIP_TRANSFER",
+        hint=(
+          "Closures are reference-counted and may be called multiple times; "
+          "wrap shared data in 'SharedRef<T>' or pass move-only resources "
+          "as parameters."
+        ),
+      )
+      return
+    if self._apply_explicit_capture_mode(
+      cap, sym, cap_type, explicit_moves, explicit_copies
+    ):
+      explicit_cap_types[cap.name] = cap_type
 
+  def _validate_explicit_lambda_captures(
+    self, node: LambdaNode
+  ) -> tuple[list[str], list[str], dict[str, Type]]:
+    """Validates all explicit `[move x, copy y]` captures on *node*."""
+    explicit_moves: list[str] = []
+    explicit_copies: list[str] = []
+    explicit_cap_types: dict[str, Type] = {}
+    if not node.captures:
+      return explicit_moves, explicit_copies, explicit_cap_types
+    seen: set[str] = set()
+    for cap in node.captures:
+      self._validate_single_explicit_capture(
+        cap, seen, explicit_moves, explicit_copies, explicit_cap_types
+      )
+    return explicit_moves, explicit_copies, explicit_cap_types
+
+  def _define_explicit_captures_in_lambda(
+    self, explicit_cap_types: dict[str, Type]
+  ) -> None:
+    """Defines immutable capture bindings inside the lambda body scope."""
+    for cap_name, cap_t in explicit_cap_types.items():
+      self.symbol_table.define(
+        cap_name,
+        VariableSymbol(
+          cap_name,
+          cap_t,
+          is_mutable=False,
+          is_parameter=True,
+          is_closure_capture=True,
+        ),
+      )
+
+  def _warn_unused_explicit_captures(
+    self, node: LambdaNode, explicit_cap_types: dict[str, Type]
+  ) -> None:
+    """Warns on explicit capture-list items not referenced in the body."""
+    if not node.captures or not explicit_cap_types:
+      return
+    used = self._lambda_body_uses_names(node)
+    for cap in node.captures:
+      if cap.name in explicit_cap_types and cap.name not in used:
+        self.warning(
+          f"Unused capture '{cap.name}' in closure capture list.",
+          node=cap,
+        )
+
+  def _resolve_lambda_params(
+    self,
+    node: LambdaNode,
+    expected_func: Type | None,
+    explicit_cap_types: dict[str, Type],
+  ) -> list[Type]:
+    """Resolves, validates, and defines lambda parameters in lambda scope."""
     seen_param_names: set[str] = set()
-    param_types = []
+    param_types: list[Type] = []
     for idx, p in enumerate(node.parameters):
       if p.name in seen_param_names:
         self.error(f"Duplicate parameter name '{p.name}' in lambda.", node=node)
+      elif p.name in explicit_cap_types:
+        self.error(
+          f"Closure parameter '{p.name}' shadows explicit capture '{p.name}'.",
+          node=p,
+        )
       seen_param_names.add(p.name)
       if p.param_type:
         ptype = self._resolve_type_node(p.param_type)
@@ -216,6 +383,35 @@ class LambdaAndInitMixin(_TypeCheckerBase):
         VariableSymbol(p.name, ptype, is_mutable=False, is_parameter=True),
       )
       param_types.append(ptype)
+    return param_types
+
+  def visit_LambdaNode(self, node: LambdaNode) -> Type:
+    if self.is_in_del and (
+      self._ast_references_self(node.body)
+      or any(c.name == "self" for c in node.captures)
+    ):
+      self.error(
+        "Cannot capture 'self' in a closure inside destructor '__del__'.",
+        node=node,
+      )
+    pre_lambda_arena = self._snapshot_arena_state()
+    explicit_moves, explicit_copies, explicit_cap_types = (
+      self._validate_explicit_lambda_captures(node)
+    )
+    self.symbol_table.enter_scope()
+    pre_lambda_moved = set(self.moved_symbols)
+    pre_lambda_uninit = set(self.uninitialized_symbols)
+    self._define_explicit_captures_in_lambda(explicit_cap_types)
+
+    expected_func = self.expected_type
+    from sapphire.semantics.symbol_table import OptionalType
+
+    if isinstance(expected_func, OptionalType):
+      expected_func = expected_func.base_type
+
+    param_types = self._resolve_lambda_params(
+      node, expected_func, explicit_cap_types
+    )
 
     old_func = self.current_function
     old_func_scope = self.current_function_scope
@@ -355,19 +551,28 @@ class LambdaAndInitMixin(_TypeCheckerBase):
     if node.return_type:
       ret_type = declared_ret or self._resolve_type_node(node.return_type)
 
+    self._warn_unused_explicit_captures(node, explicit_cap_types)
     self._restore_moved_symbols(pre_lambda_moved)
     self.uninitialized_symbols = pre_lambda_uninit
     self.symbol_table.exit_scope()
     post_lambda_arena = self._snapshot_arena_state()
     self._merge_arena_states([pre_lambda_arena, post_lambda_arena])
-    self._record_lambda_closure_captures(node)
+    self._record_lambda_closure_captures(
+      node, explicit_moves, explicit_copies, explicit_cap_types
+    )
     return FunctionType(
       resolved_param_types,
       ret_type,
       param_names=[p.name for p in node.parameters],
     )
 
-  def _record_lambda_closure_captures(self, node: LambdaNode) -> None:
+  def _record_lambda_closure_captures(
+    self,
+    node: LambdaNode,
+    explicit_moves: list[str] | None = None,
+    explicit_copies: list[str] | None = None,
+    explicit_cap_types: dict[str, Type] | None = None,
+  ) -> None:
     """Scans and records closure captures and field paths for *node*."""
     self.context.stack_borrow_symbols[node] = self._scan_lambda_stack_borrows(
       node
@@ -379,7 +584,7 @@ class LambdaAndInitMixin(_TypeCheckerBase):
       mut_paths,
       read_paths,
     ) = self._scan_lambda_capture_modes(node)
-    cap_types: dict[str, Type] = {}
+    cap_types: dict[str, Type] = dict(explicit_cap_types or {})
     sref_caps: set[str] = set()
     for cap_name in read_caps | mut_caps | value_read_caps:
       cap_sym = self.symbol_table.lookup(cap_name)
@@ -402,6 +607,8 @@ class LambdaAndInitMixin(_TypeCheckerBase):
         value_reads=value_read_caps,
         captured_types=cap_types,
         shared_ref_captures=sref_caps,
+        explicit_moves=list(explicit_moves or []),
+        explicit_copies=list(explicit_copies or []),
       ),
     )
 

@@ -732,7 +732,7 @@ class BaseTranspiler(BaseTranspilerLoweringMixin, BaseTranspilerRaiiMixin, ABC):
     for p in parameters:
       if p.name == "self":
         continue
-      if getattr(p, "is_mutable", False):
+      if self._is_var_param(p):
         mangled = self._mangle_name(p.name)
         self.state.var_param_boxes[p.name] = mangled
         self.state.identifier_map[p.name] = f"{mangled}{index_suffix}"

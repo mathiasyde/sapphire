@@ -446,4 +446,11 @@ EXPECTATIONS: dict[str, dict[str, object]] = {
         "test_extract_array_and_map_single_eval_index": 11146645,
         "test_extract_global_and_self_reassignment": 42910,
     },
+    "consuming_params_and_unwraps_test.sp": {
+        "test_consuming_tree_builder_with_default_none": 1625,
+        "test_consuming_param_raii_drop_and_early_return": 147,
+        "test_consuming_move_var_param_mutation_and_transfer": 9099,
+        "test_consuming_optional_unwraps_if_and_guard": 5102,
+        "test_first_class_consuming_function_value": 562,
+    },
 }

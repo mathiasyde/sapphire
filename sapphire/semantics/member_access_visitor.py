@@ -926,17 +926,16 @@ class MemberAccessVisitorMixin(_TypeCheckerBase):
     res.is_instance_method = False
 
     mt = method.method_type
-    self_mut = method.modifier == "var"
     fn_t = FunctionType(
-      param_types=[self.current_struct, *list(mt.param_types)],
+      param_types=[self.current_struct, *mt.param_types],
       return_type=mt.return_type,
-      param_names=["self", *list(mt.param_names)],
-      param_mutabilities=[self_mut, *list(mt.param_mutabilities)],
-      has_self=False,
-      num_defaults=mt.num_defaults,
-      param_defaults=[None, *list(mt.param_defaults)],
-      ast_decl=mt.ast_decl,
+      param_names=["self", *mt.param_names],
+      param_mutabilities=[method.modifier == "var", *mt.param_mutabilities],
+      param_moves=[False, *mt.param_moves],
+      has_self=False, num_defaults=mt.num_defaults,
+      param_defaults=[None, *mt.param_defaults], ast_decl=mt.ast_decl,
     )
-    # Explicit `self` is passed as argument 0, so disable implicit-self slicing.
+    # FunctionType.__init__ sets has_self=True when param_names[0] == "self";
+    # clear it because qualified ancestor calls pass `self` explicitly.
     fn_t.has_self = False
     return fn_t

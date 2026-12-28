@@ -75,18 +75,22 @@ def _struct_constructor_signature(st: Any) -> FunctionType | None:
       param_names = list(m_type.param_names)
       param_types = list(m_type.param_types)
       param_mutabilities = list(m_type.param_mutabilities)
+      param_moves = list(m_type.param_moves)
       param_defaults = list(m_type.param_defaults)
       if param_names and param_names[0] == "self":
         param_names = param_names[1:]
         param_types = param_types[1:]
         if param_mutabilities:
           param_mutabilities = param_mutabilities[1:]
+        if param_moves:
+          param_moves = param_moves[1:]
         if param_defaults:
           param_defaults = param_defaults[1:]
       ctor_sig = FunctionType(
         param_types,
         st,
         param_mutabilities=param_mutabilities,
+        param_moves=param_moves,
         param_names=param_names,
         num_defaults=m_type.num_defaults,
         param_defaults=param_defaults,
@@ -449,6 +453,44 @@ class SignatureProvider:
       return _struct_constructor_signature(st)
     return None
 
+  @staticmethod
+  def _format_signature_params(
+    func_type: FunctionType, callee_name: str
+  ) -> tuple[list[str], list[ParameterInformation]]:
+    """Builds display labels and LSP ParameterInformation for *func_type*."""
+    param_names = list(func_type.param_names)
+    param_types = list(func_type.param_types)
+    param_mutabilities = list(func_type.param_mutabilities)
+    param_moves = list(func_type.param_moves)
+
+    if (
+      func_type.has_self
+      and param_names
+      and param_names[0] == "self"
+      and "." in callee_name
+    ):
+      param_names = param_names[1:]
+      param_types = param_types[1:]
+      if param_mutabilities:
+        param_mutabilities = param_mutabilities[1:]
+      if param_moves:
+        param_moves = param_moves[1:]
+
+    param_infos = []
+    param_strs = []
+    for idx, p_name in enumerate(param_names):
+      p_type = param_types[idx] if idx < len(param_types) else "Any"
+      is_move = param_moves[idx] if idx < len(param_moves) else False
+      is_mut = (
+        param_mutabilities[idx] if idx < len(param_mutabilities) else False
+      )
+      move_str = "move " if is_move else ""
+      mut_str = "var " if is_mut else ""
+      p_label = f"{move_str}{mut_str}{p_name}: {p_type}"
+      param_strs.append(p_label)
+      param_infos.append(ParameterInformation(label=p_label))
+    return param_strs, param_infos
+
   @classmethod
   def provide_signature_help(
     cls, ls: Any, params: SignatureHelpParams
@@ -495,32 +537,9 @@ class SignatureProvider:
     if not func_type or not isinstance(func_type, FunctionType):
       return None
 
-    param_names = list(func_type.param_names)
-    param_types = list(func_type.param_types)
-    param_mutabilities = list(func_type.param_mutabilities)
-
-    if (
-      func_type.has_self
-      and param_names
-      and param_names[0] == "self"
-      and "." in callee_name
-    ):
-      param_names = param_names[1:]
-      param_types = param_types[1:]
-      if param_mutabilities:
-        param_mutabilities = param_mutabilities[1:]
-
-    param_infos = []
-    param_strs = []
-    for idx, p_name in enumerate(param_names):
-      p_type = param_types[idx] if idx < len(param_types) else "Any"
-      is_mut = (
-        param_mutabilities[idx] if idx < len(param_mutabilities) else False
-      )
-      mut_str = "var " if is_mut else ""
-      p_label = f"{mut_str}{p_name}: {p_type}"
-      param_strs.append(p_label)
-      param_infos.append(ParameterInformation(label=p_label))
+    param_strs, param_infos = cls._format_signature_params(
+      func_type, callee_name
+    )
 
     sig_label = (
       f"{fn_display_name}({', '.join(param_strs)}) -> {func_type.return_type}"

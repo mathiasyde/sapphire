@@ -379,8 +379,7 @@ class PythonStmtLiftingMixin(PythonClosureAnalysisMixin):
         if idx < last_special and not self._is_eval_order_trivial(expr):
           self._hoist_expr_to_temp(expr)
 
-    if not self._call_takes_arg_ownership(node):
-      self._record_consumed_call_moves(node.arguments)
+    self._record_borrowed_call_moves(node)
 
     res_var = self._next_temp_name("_vcall")
     self.newline()

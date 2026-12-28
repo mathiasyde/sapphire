@@ -2154,6 +2154,95 @@ class TestControlFlowDiagnostics(TypeCheckerTestBase, unittest.TestCase):
       """)
     self.assertIn("E_BORROW_ESCAPE", str(ctx_closure.exception))
 
+  def test_consuming_move_params_and_unwraps_semantics(self):
+    """Verifies consuming `move`/`move var` params and consuming unwraps."""
+    # 1. Reject `move` on Tier 1 primitives and `String`.
+    with self.assertRaises(SemanticError) as ctx_int:
+      self._check("func f(move x: int): int { return x; }")
+    self.assertIn("trivially copyable type 'int'", str(ctx_int.exception))
+
+    with self.assertRaises(SemanticError) as ctx_str:
+      self._check("func f(move s: String): String { return s; }")
+    self.assertIn("immutable O(1) handles", str(ctx_str.exception))
+
+    # 2. Allow fresh rvalue default on `move` param; reject lvalue default.
+    self._check("""
+    struct Node { var v: int; }
+    func make(move n: Ref<Node>? = none): Ref<Node>? { return move n; }
+    func main() { let _ = make(); }
+    """)
+    with self.assertRaises(SemanticError) as ctx_def:
+      self._check("""
+      let g: [int] = [1];
+      func take(move xs: [int] = g): [int] { return move xs; }
+      """)
+    self.assertIn("fresh owned expression", str(ctx_def.exception))
+
+    # 3. Call sites require explicit `move` or `copy` for lvalues and reject
+    # borrowed collection views; fresh rvalues pass directly.
+    with self.assertRaises(SemanticError) as ctx_lval:
+      self._check("""
+      func take(move xs: [int]): int { return xs.size(); }
+      func main() {
+        let a = [1, 2];
+        let _ = take(a);
+      }
+      """)
+    self.assertIn("consumes ownership", str(ctx_lval.exception))
+
+    with self.assertRaises(SemanticError) as ctx_view:
+      self._check("""
+      struct Item { var v: int; }
+      func take(move it: Item?): int { return 0; }
+      func main() {
+        let items = [Item { v = 1 }];
+        let _ = take(items.get(0));
+      }
+      """)
+    self.assertIn("borrowed collection view", str(ctx_view.exception))
+
+    self._check("""
+    func take(move xs: [int]): int { return xs.size(); }
+    func main() {
+      let a = [1, 2];
+      let _ = take(copy a);
+      let _ = take(move a);
+      let _ = take([3, 4]);
+    }
+    """)
+
+    # 4. FunctionType distinguishes `(move T) -> R` from `(T) -> R`.
+    with self.assertRaises(SemanticError) as ctx_fn:
+      self._check("""
+      func take(move xs: [int]): int { return xs.size(); }
+      func main() {
+        let bad: ([int]) -> int = take;
+      }
+      """)
+    self.assertIn("Cannot assign", str(ctx_fn.exception))
+
+    # 5. Trait method `move` modifier must match in `impl Trait for Struct`.
+    with self.assertRaises(SemanticError) as ctx_trait:
+      self._check("""
+      trait Sink { func eat(move xs: [int]): int; }
+      struct S {}
+      impl Sink for S { func eat(xs: [int]): int { return xs.size(); } }
+      """)
+    self.assertIn("signature", str(ctx_trait.exception).lower())
+
+    # 6. Consuming optional unwraps invalidate moved optional source.
+    with self.assertRaises(SemanticError) as ctx_uam:
+      self._check("""
+      struct Item { var v: int; }
+      func main() {
+        let opt: Item? = Item { v = 1 };
+        guard let it ?= move opt else { return; }
+        let _ = it.v;
+        let _ = opt;
+      }
+      """)
+    self.assertIn("moved", str(ctx_uam.exception).lower())
+
 
 if __name__ == "__main__":
   unittest.main()

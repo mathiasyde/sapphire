@@ -275,6 +275,17 @@ returning `x` from a function.
   parameter `p` is only *borrowed* from the caller—the function does not own
   `p`, so it cannot give `p` away to `dst`. Write `dst.push(copy p)` to store a
   duplicate explicitly.
+* **Consuming parameter (`func store(move p: Pos, var dst: [Pos])`):** Declaring
+  a parameter `move` (or `move var` for local mutability inside the callee)
+  transfers ownership into the callee. Callers write `store(move p, dst)` for
+  lvalues or pass fresh rvalues directly (`store(Pos { x = 1, y = 2 }, dst)`),
+  and the callee can `move` the parameter into structs, collections, or return
+  values—or let callee scope exit drop it cleanly. Tier 1 values (including
+  `String`, which is an immutable `O(1)` handle) cannot be declared `move`.
+* **Consuming optional unwraps (`guard let x ?= move opt`, `if var x ?=
+  self.head.extract()`):** Placing `move opt` or an owned rvalue like
+  `.extract()` on the right-hand side of `?=` moves the unwrapped payload into
+  an owned local binding rather than borrowing the source optional.
 
 ```sapphire
 struct Pos {

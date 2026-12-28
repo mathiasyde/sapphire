@@ -65,6 +65,15 @@ class BaseTranspilerLoweringMixin:
   _method_unboxed_slots_cache: dict[int, set[int]]
   _copyable_structs: set[str]
 
+  @staticmethod
+  def _is_var_param(param: Any) -> bool:
+    """Returns True if *param* is a borrowed mutable `var` parameter (not a
+    consuming `move var` parameter, which takes ownership by value).
+    """
+    return bool(getattr(param, "is_mutable", False)) and not bool(
+      getattr(param, "is_move", False)
+    )
+
   def _init_lowering_state(self) -> None:
     """Initializes or resets per-module lowering analysis caches."""
     self._hoisted_lambdas = []
@@ -237,7 +246,7 @@ class BaseTranspilerLoweringMixin:
     candidates: dict[str, int] = {}
     for idx, (p, pt) in enumerate(zip(non_self, param_types, strict=False)):
       if (
-        getattr(p, "is_mutable", False)
+        self._is_var_param(p)
         and p.default_expr is None
         and self._is_mutable_container_var_param_type(pt)
       ):
@@ -405,7 +414,7 @@ class BaseTranspilerLoweringMixin:
         zip(decl.parameters, param_types, strict=False)
       ):
         if (
-          getattr(p, "is_mutable", False)
+          self._is_var_param(p)
           and p.default_expr is None
           and self._is_mutable_container_var_param_type(pt)
         ):
@@ -442,7 +451,7 @@ class BaseTranspilerLoweringMixin:
               cp = callee_decl.parameters[arg_idx]
             if (
               cp is not None
-              and getattr(cp, "is_mutable", False)
+              and self._is_var_param(cp)
               and (cp.name not in callee_cands or cp.name in callee_mb)
             ):
               mb.add(pname)

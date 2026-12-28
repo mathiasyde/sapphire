@@ -149,6 +149,11 @@ class SapphireVisitor(ParseTreeVisitor):
         return self.visitChildren(ctx)
 
 
+    # Visit a parse tree produced by SapphireParser#functionParamType.
+    def visitFunctionParamType(self, ctx:SapphireParser.FunctionParamTypeContext):
+        return self.visitChildren(ctx)
+
+
     # Visit a parse tree produced by SapphireParser#functionParamTypes.
     def visitFunctionParamTypes(self, ctx:SapphireParser.FunctionParamTypesContext):
         return self.visitChildren(ctx)

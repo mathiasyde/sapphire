@@ -260,27 +260,23 @@ class DeclarationPass(ImportLoaderMixin):
         else checker._resolve_type_node(p.param_type)
         for p in member.parameters
       ]
-      ret_t = checker._resolve_return_types(member)
       param_names = [p.name for p in member.parameters]
       extern_name = next(
-        (
-          ann.arg
-          for ann in member.annotations
-          if ann.name == "export" and ann.arg
-        ),
+        (a.arg for a in member.annotations if a.name == "export" and a.arg),
         None,
       )
       param_defaults = [p.default_expr for p in member.parameters]
       trait_type.methods[member.name] = FunctionType(
         p_types,
-        ret_t,
-        [p.is_mutable for p in member.parameters],
+        checker._resolve_return_types(member),
+        [p.is_mutable and not p.is_move for p in member.parameters],
         param_names=param_names,
         has_self=bool(param_names) and param_names[0] == "self",
         extern_name=extern_name,
         num_defaults=sum(1 for d in param_defaults if d is not None),
         param_defaults=param_defaults,
         ast_decl=member,
+        param_moves=[p.is_move for p in member.parameters],
       )
       if member.body is not None:
         trait_type.default_methods[member.name] = member
@@ -395,9 +391,11 @@ class DeclarationPass(ImportLoaderMixin):
         checker.symbol_table.define_type(tp, GenericTypeParameter(tp))
     param_types = []
     param_mutabilities = []
+    param_moves = []
     for p in decl.parameters:
       param_types.append(checker._resolve_type_node(p.param_type))
-      param_mutabilities.append(p.is_mutable)
+      param_mutabilities.append(p.is_mutable and not p.is_move)
+      param_moves.append(p.is_move)
     ret_type = checker._resolve_return_types(decl)
     if decl.type_params:
       checker.symbol_table.exit_scope()
@@ -411,6 +409,7 @@ class DeclarationPass(ImportLoaderMixin):
       num_defaults=num_defaults,
       param_defaults=param_defaults,
       ast_decl=decl,
+      param_moves=param_moves,
     )
     checker.symbol_table.define(
       decl.name,

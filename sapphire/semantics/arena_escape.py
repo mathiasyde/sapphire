@@ -95,8 +95,16 @@ class ArenaEscapeMixin(ArenaDepsMixin):
     if not target_sym.scope_defined or not arena_sym.scope_defined:
       return False
     if arena_sym.scope_defined == target_sym.scope_defined:
-      target_is_input = target_sym.is_parameter or target_sym.name == "self"
-      arena_is_input = arena_sym.is_parameter or arena_sym.name == "self"
+      target_is_input = (
+        target_sym.is_parameter
+        or target_sym.is_consuming_param
+        or target_sym.name == "self"
+      )
+      arena_is_input = (
+        arena_sym.is_parameter
+        or arena_sym.is_consuming_param
+        or arena_sym.name == "self"
+      )
       if target_is_input and arena_is_input:
         if target_sym.is_mutable and not arena_sym.is_mutable:
           return True
@@ -146,7 +154,7 @@ class ArenaEscapeMixin(ArenaDepsMixin):
       return False
     if sym.has_param_arena_ref:
       return True
-    if sym.is_parameter or sym.name == "self":
+    if sym.is_parameter or sym.is_consuming_param or sym.name == "self":
       if ArenaEscapeMixin.type_can_hold_arena_ref(
         sym.symbol_type, is_box_check=True
       ):

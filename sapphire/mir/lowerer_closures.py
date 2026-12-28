@@ -168,10 +168,14 @@ class _MirClosuresLoweringMixin:
     """Interns a Sapphire `FunctionType` using standard MIR borrow ABI."""
     param_tids: list[TypeId] = []
     muts = sema_fn.param_mutabilities
+    moves = sema_fn.param_moves
     for idx, p_sema in enumerate(sema_fn.param_types):
       base_tid = self._intern_sema_type(p_sema, node)
-      is_var = idx < len(muts) and bool(muts[idx])
-      if is_var:
+      is_move = idx < len(moves) and bool(moves[idx])
+      is_var = idx < len(muts) and bool(muts[idx]) and not is_move
+      if is_move:
+        param_tids.append(base_tid)
+      elif is_var:
         param_tids.append(
           self._interner.intern(BorrowType(inner=base_tid, mutable=True))
         )
@@ -525,6 +529,8 @@ class _MirClosuresLoweringMixin:
       ):
         deref_lv = Lvalue(local=plid, projections=(DerefProj(),))
         fwd_args.append(CopyOperand(deref_lv))
+      elif not isinstance(p_mir_t, BorrowType) and self._type_needs_drop(p_tid):
+        fwd_args.append(MoveOperand(Lvalue(local=plid)))
       else:
         fwd_args.append(CopyOperand(Lvalue(local=plid)))
 

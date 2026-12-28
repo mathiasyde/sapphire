@@ -114,6 +114,7 @@ class ImplRegistrarMixin(EffectScannerMixin):
         func_decl = member.func_decl
         param_types = []
         param_mutabilities = []
+        param_moves = []
         for p in func_decl.parameters:
           if p.name == "self" and p.param_type is None:
             ptype: Type = trait_type or struct_type
@@ -124,7 +125,8 @@ class ImplRegistrarMixin(EffectScannerMixin):
               node=p,
             )
           param_types.append(ptype)
-          param_mutabilities.append(p.is_mutable)
+          param_mutabilities.append(p.is_mutable and not p.is_move)
+          param_moves.append(p.is_move)
         ret_type = self._resolve_return_types(func_decl)
         num_defaults = sum(
           1 for p in func_decl.parameters if p.default_expr is not None
@@ -138,6 +140,7 @@ class ImplRegistrarMixin(EffectScannerMixin):
           num_defaults=num_defaults,
           param_defaults=param_defaults,
           ast_decl=func_decl,
+          param_moves=param_moves,
         )
 
         method = StructMethod(

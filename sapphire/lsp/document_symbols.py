@@ -129,9 +129,10 @@ def _format_func_signature(
   """Formats parameter list and return types into a signature string."""
   params_parts = []
   for p in parameters:
+    move_pfx = "move " if getattr(p, "is_move", False) else ""
     mut = "var " if p.is_mutable else ""
     t_str = f": {_format_type_node(p.param_type)}" if p.param_type else ""
-    params_parts.append(f"{mut}{p.name}{t_str}")
+    params_parts.append(f"{move_pfx}{mut}{p.name}{t_str}")
   params_str = ", ".join(params_parts)
   ret_str = ""
   if return_types:

@@ -876,6 +876,7 @@ class LuaTranspiler(
       self._emit_default_params(
         node.parameters, has_opt_default, use_varargs=use_varargs
       )
+      self._register_consuming_param_destructibles(node.parameters, node.body)
 
       unboxed_names = self._unboxed_var_params_by_decl.get(id(node), set())
       var_params_to_box = (
@@ -884,7 +885,7 @@ class LuaTranspiler(
         else [
           p
           for p in node.parameters
-          if not (getattr(p, "is_mutable", False) and p.name in unboxed_names)
+          if not (self._is_var_param(p) and p.name in unboxed_names)
         ]
       )
       with self.bind_var_param_boxes(var_params_to_box, "[1]"):

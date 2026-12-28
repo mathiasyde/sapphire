@@ -731,12 +731,30 @@ Callers have explicit control over parameter mutability and ownership transfer:
   lvalues, `[T; N]` to `var [T]`, `[Dog]` to `var [Animal]`, and `[int]` to
   `var [int?]`), with exceptions only for passing a concrete `var` struct to a
   `var target: Trait` parameter and fresh rvalues to `var x: T?`.
-* **Ownership transfer (`move`)**: Callers pass `move <identifier>` (e.g.
-  `consume(move resource)`). Ownership is transferred into the function, and
-  the caller's variable is statically invalidated in the current scope. Moving
-  is permitted on both `let` constants and `var` variables.
-  * **No moving out of parameters**: Borrowed function parameters cannot be
+* **Consuming parameter (`move` / `move var`)**: Declared with `move` or
+  `move var` in a function, method, or trait signature (e.g.
+  `func make_node(val: int, move left: Ref<Node>? = none): Ref<Node>` or
+  `func transform(move var item: Boxed): Boxed`). Ownership transfers into the
+  callee, which owns the parameter like a local binding—allowing `move x`,
+  `return move x`, field mutation/reassignment (for `move var`), and
+  deterministic callee RAII teardown on exit or early return if not moved out.
+  * Call sites must pass `move lval` (or `copy lval` for copyable types) for
+    lvalues; fresh owned rvalues (`Ref(Node {})`, `none`,
+    `self.head.extract()`) pass directly without redundant `move`.
+  * Fresh owned rvalue defaults (such as `= none` or `= []`) are allowed on
+    `move` parameters; lvalue defaults are rejected.
+  * Consuming mode is part of `FunctionType` (`(move T) -> R` is distinct from
+    `(T) -> R`), and `move` is rejected on Tier 1 trivially copyable types—
+    including `String`, whose immutable `O(1)` handle copies without copying
+    buffers.
+  * **No moving out of borrowed parameters**: Non-`move` parameters cannot be
     moved out of (`Cannot move out of borrowed parameter`).
+* **Consuming optional unwraps (`if let/var x ?= move opt`, `guard let/var x ?=
+  opt.extract()`)**: Passing `move opt` or a freshly owned optional rvalue
+  (such as `self.head.extract()`) on the right-hand side of `?=` transfers
+  ownership into a fresh owned binding `x` (mutable when `var`, immutable when
+  `let`) rather than borrowing the source optional.
+* **Move invalidation and shared references**:
   * **Branch-union move invalidation**: If a variable is moved inside any
     branch of an `if`/`else` chain or `match` expression (and not reassigned
     along that branch), it is statically invalidated after the construct.

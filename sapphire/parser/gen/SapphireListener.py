@@ -260,6 +260,15 @@ class SapphireListener(ParseTreeListener):
         pass
 
 
+    # Enter a parse tree produced by SapphireParser#functionParamType.
+    def enterFunctionParamType(self, ctx:SapphireParser.FunctionParamTypeContext):
+        pass
+
+    # Exit a parse tree produced by SapphireParser#functionParamType.
+    def exitFunctionParamType(self, ctx:SapphireParser.FunctionParamTypeContext):
+        pass
+
+
     # Enter a parse tree produced by SapphireParser#functionParamTypes.
     def enterFunctionParamTypes(self, ctx:SapphireParser.FunctionParamTypesContext):
         pass

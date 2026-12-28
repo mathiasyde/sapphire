@@ -350,10 +350,52 @@ class BaseTranspilerRaiiMixin(
       "SharedRef",
     )
 
+  def _register_consuming_param_destructibles(
+    self, parameters: list[Any], body: Any
+  ) -> None:
+    """Registers destructible `move` parameters on *body* for callee RAII
+    teardown.
+    """
+    if not isinstance(body, BlockNode):
+      return
+    for p in parameters:
+      if p.name == "self" or not getattr(p, "is_move", False):
+        continue
+      p_t = (
+        self.get_inferred_type(p.param_type)
+        if p.param_type is not None
+        else self.get_inferred_type(p)
+      )
+      st_name = self._type_needs_destructor(p_t)
+      if st_name is None and p.param_type is not None:
+        raw_t = extract_type_name(p.param_type)
+        if raw_t and raw_t in self.structs_with_destructor:
+          st_name = raw_t
+      if st_name is None:
+        continue
+      m_name = self._mangle_name(p.name)
+      self.variable_types[m_name] = st_name
+      block_list = self._block_destructibles.setdefault(body, [])
+      if m_name not in block_list:
+        block_list.append(m_name)
+
   def _record_borrowed_call_moves(self, node: CallNode) -> None:
     """Records consumed `move` args when *node* borrows rather than owns."""
-    if not self._call_takes_arg_ownership(node):
+    if self._call_takes_arg_ownership(node):
+      return
+    c_res = self.get_call_resolution(node)
+    move_slots = c_res.move_param_slots if c_res is not None else set()
+    if not move_slots:
       self._record_consumed_call_moves(node.arguments)
+      return
+    eval_slots = c_res.eval_order_slots if c_res is not None else []
+    borrowed_args = [
+      arg
+      for idx, arg in enumerate(node.arguments)
+      if (eval_slots[idx] if idx < len(eval_slots) else idx) not in move_slots
+    ]
+    if borrowed_args:
+      self._record_consumed_call_moves(borrowed_args)
 
   def _record_consumed_call_moves(self, args: list[Any]) -> None:
     """Schedules deterministic teardown for destructible vars moved into

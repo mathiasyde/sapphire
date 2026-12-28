@@ -453,7 +453,7 @@ class PythonClosureAnalysisMixin(_PythonTranspilerBase):
     prev_id_map = self._identifier_map.copy()
     prev_var_boxes = self._var_param_boxes.copy()
     for p in node.parameters:
-      if getattr(p, "is_mutable", False):
+      if self._is_var_param(p):
         mangled_p = self._mangle_name(p.name)
         self._var_param_boxes[p.name] = mangled_p
         self._identifier_map[p.name] = f"{mangled_p}[0]"
@@ -535,12 +535,12 @@ class PythonClosureAnalysisMixin(_PythonTranspilerBase):
           self._identifier_map = {
             p.name: f"{self._mangle_name(p.name)}[0]"
             for p in node.parameters
-            if getattr(p, "is_mutable", False)
+            if self._is_var_param(p)
           }
           self._var_param_boxes = {
             p.name: self._mangle_name(p.name)
             for p in node.parameters
-            if getattr(p, "is_mutable", False)
+            if self._is_var_param(p)
           }
           try:
             with self.scoped_buffer() as buf:

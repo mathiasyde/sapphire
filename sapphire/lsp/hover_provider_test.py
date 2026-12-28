@@ -334,6 +334,38 @@ class TestHoverProvider(unittest.TestCase):
     self.assertNotIn("Foo", res_a.contents.value)
     self.assertIn("`Foo?`", res_b.contents.value)
 
+  def test_consuming_move_param_hover(self):
+    from unittest.mock import MagicMock
+
+    from sapphire.lsp.server import SapphireLanguageServer, validate_source
+    from testing.test_utils import FakeWorkspace
+
+    ls = SapphireLanguageServer("test-lsp", "0.1.0", workspace=FakeWorkspace())
+    ls.text_document_publish_diagnostics = MagicMock()
+    doc_uri = "file:///move_param_hover.sp"
+    code = (
+      "struct Item { var v: int; }\n"
+      "func consume(move var it: Item, move opt: Item? = none): int {\n"
+      "  return it.v;\n"
+      "}\n"
+      "func main() {\n"
+      "  let _ = consume(Item { v = 1 });\n"
+      "}\n"
+    )
+    ls.workspace.put_document(doc_uri, code)
+    validate_source(ls, doc_uri, code)
+    res = HoverProvider.provide_hover(
+      ls,
+      HoverParams(
+        text_document=TextDocumentIdentifier(uri=doc_uri),
+        position=Position(line=5, character=11),
+      ),
+    )
+    self.assertIsNotNone(res)
+    assert res is not None
+    self.assertIn("move var it: Item", res.contents.value)
+    self.assertIn("move opt: Item? = none", res.contents.value)
+
 
 if __name__ == "__main__":
   unittest.main()

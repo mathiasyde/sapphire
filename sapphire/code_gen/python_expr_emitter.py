@@ -436,7 +436,7 @@ class PythonExprMixin(_PythonTranspilerBase):
     param_types, param_names = self._get_call_param_signature(node)
 
     if isinstance(node.callee, MemberAccessNode) and node.callee.is_optional:
-      self._record_consumed_call_moves(node.arguments)
+      self._record_borrowed_call_moves(node)
       m_res = self.get_member_resolution(node.callee)
       member_name = (
         m_res.target_name
@@ -475,8 +475,7 @@ class PythonExprMixin(_PythonTranspilerBase):
         self.emit(") is not None else None)")
       return
 
-    if not self._call_takes_arg_ownership(node):
-      self._record_consumed_call_moves(node.arguments)
+    self._record_borrowed_call_moves(node)
 
     self.visit(node.callee)
     self.emit("(")

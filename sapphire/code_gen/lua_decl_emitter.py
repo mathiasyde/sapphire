@@ -687,7 +687,7 @@ class LuaDeclMixin(_LuaTranspilerBase):
       if p.default_expr is None:
         continue
       pname = self._mangle_name(p.name)
-      is_var_param = bool(getattr(p, "is_mutable", False))
+      is_var_param = self._is_var_param(p)
       is_opt = isinstance(p.param_type, OptionalTypeNode)
       if is_opt:
         if (
@@ -789,10 +789,11 @@ class LuaDeclMixin(_LuaTranspilerBase):
         else [
           p
           for p in non_self_params
-          if not (getattr(p, "is_mutable", False) and p.name in unboxed_names)
+          if not (self._is_var_param(p) and p.name in unboxed_names)
         ]
       )
       with self.bind_var_param_boxes(boxed_params, "[1]"):
+        self._register_consuming_param_destructibles(func.parameters, func.body)
         self._emit_impl_member_body(node, func, struct_name, params)
     finally:
       self._in_function_depth -= 1
@@ -860,7 +861,7 @@ class LuaDeclMixin(_LuaTranspilerBase):
         else {
           i
           for i, p in enumerate(p_init_params)
-          if getattr(p, "is_mutable", False)
+          if self._is_var_param(p)
         }
       )
 

@@ -739,8 +739,8 @@ class LuaStmtLiftingMixin(LuaMatchLiftingMixin):
     # Lifted out-of-order calls bypass `visit_CallNode`, so register consumed
     # `move` arguments here to keep caller-side RAII drop tracking in parity
     # with Python (`python_stmt_lifting.py`).
-    if not is_struct_ctor and not self._call_takes_arg_ownership(node):
-      self._record_consumed_call_moves(node.arguments)
+    if not is_struct_ctor:
+      self._record_borrowed_call_moves(node)
 
     recv_tmp: str | None = None
     fn_tmp: str | None = None

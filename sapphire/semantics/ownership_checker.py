@@ -529,7 +529,7 @@ class OwnershipCheckerMixin(_TypeCheckerBase):
     for idx, p in enumerate(parameters):
       if p.name == "self":
         continue
-      if getattr(p, "is_mutable", False):
+      if getattr(p, "is_mutable", False) and not getattr(p, "is_move", False):
         self.error(
           f"Coroutine parameter '{p.name}' cannot be declared 'var' because "
           "mutations inside a suspended coroutine cannot write back to the "
@@ -560,3 +560,71 @@ class OwnershipCheckerMixin(_TypeCheckerBase):
               "'SharedRef<T>'."
             ),
           )
+
+  def _check_move_params(
+    self,
+    parameters: list[ParameterNode],
+    resolved_types: list[Type],
+  ) -> None:
+    """Rejects `move` modifier on Tier 1 trivially copyable parameters."""
+    from sapphire.semantics.symbol_table import (
+      ErrorType,
+      GenericTypeParameter,
+      StringType,
+    )
+
+    for p, ptype in zip(parameters, resolved_types, strict=False):
+      if not p.is_move or p.name == "self":
+        continue
+      if isinstance(ptype, (GenericTypeParameter, ErrorType)):
+        continue
+      if ptype.is_implicitly_copyable_type(self.symbol_table):
+        if isinstance(ptype, StringType):
+          self.error(
+            f"Parameter '{p.name}' of type 'String' cannot be declared "
+            "'move'; Sapphire strings are immutable O(1) handles and copy "
+            "trivially without 'move'.",
+            node=p,
+            code="E_OWNERSHIP_TRANSFER",
+          )
+        else:
+          self.error(
+            f"Parameter '{p.name}' of trivially copyable type '{ptype}' "
+            "cannot be declared 'move'; Tier 1 values copy bitwise.",
+            node=p,
+            code="E_OWNERSHIP_TRANSFER",
+          )
+
+  def _check_parameter_defaults(
+    self,
+    parameters: list[ParameterNode],
+    resolved_types: list[Type],
+  ) -> None:
+    """Type-checks parameter default expressions against declared parameter
+    types.
+    """
+    for p, ptype in zip(parameters, resolved_types, strict=False):
+      if p.name == "self" or p.default_expr is None:
+        continue
+      old_expected = self.expected_type
+      self.expected_type = ptype
+      try:
+        expr_type = self.visit(p.default_expr)
+      finally:
+        self.expected_type = old_expected
+      if not expr_type.is_compatible(ptype):
+        self.error(
+          f"Default expression of type '{expr_type}' is not compatible "
+          f"with parameter '{p.name}' of type '{ptype}'.",
+          node=p,
+        )
+      elif p.is_move and isinstance(
+        p.default_expr, (IdentifierNode, MemberAccessNode, IndexExprNode)
+      ):
+        self.error(
+          f"Default value for consuming 'move' parameter '{p.name}' must be "
+          "a fresh owned expression (such as 'none', a literal, or a "
+          "constructor).",
+          node=p.default_expr,
+          code="E_OWNERSHIP_TRANSFER",
+        )

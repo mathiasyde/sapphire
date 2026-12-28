@@ -616,30 +616,6 @@ class DeclVisitorMixin(_TypeCheckerBase):
             return True
     return False
 
-  def _check_parameter_defaults(
-    self,
-    parameters: list[ParameterNode],
-    resolved_types: list[Type],
-  ) -> None:
-    """Type-checks parameter default expressions against declared parameter
-    types.
-    """
-    for p, ptype in zip(parameters, resolved_types, strict=False):
-      if p.name == "self" or p.default_expr is None:
-        continue
-      old_expected = self.expected_type
-      self.expected_type = ptype
-      try:
-        expr_type = self.visit(p.default_expr)
-      finally:
-        self.expected_type = old_expected
-      if not expr_type.is_compatible(ptype):
-        self.error(
-          f"Default expression of type '{expr_type}' is not compatible "
-          f"with parameter '{p.name}' of type '{ptype}'.",
-          node=p,
-        )
-
   def _check_missing_return(
     self,
     func_decl: FuncDeclNode | TraitMemberNode,
@@ -668,6 +644,29 @@ class DeclVisitorMixin(_TypeCheckerBase):
         "return a value on all code paths.",
         node=func_decl,
       )
+
+  def _define_method_params(
+    self,
+    parameters: list[ParameterNode],
+    resolved_params: list[Type],
+  ) -> None:
+    """Validates and defines non-self parameters in the current scope."""
+    self._check_move_params(parameters, resolved_params)
+    self._check_parameter_defaults(parameters, resolved_params)
+    for p, ptype in zip(parameters, resolved_params, strict=False):
+      if p.name == "self":
+        continue
+      self.symbol_table.define(
+        p.name,
+        VariableSymbol(
+          p.name,
+          ptype,
+          p.is_mutable,
+          is_parameter=not p.is_move,
+          is_consuming_param=p.is_move,
+        ),
+      )
+    self._on_parameters_defined(parameters, resolved_params)
 
   def visit_ImplMemberNode(self, node: ImplMemberNode) -> None:
     func_decl = node.func_decl
@@ -712,16 +711,7 @@ class DeclVisitorMixin(_TypeCheckerBase):
           resolved_params.append(ErrorType())
         else:
           resolved_params.append(ptype)
-    self._check_parameter_defaults(func_decl.parameters, resolved_params)
-
-    # Define parameters in scope before evaluating base initializers
-    for p, ptype in zip(func_decl.parameters, resolved_params, strict=False):
-      if p.name == "self":
-        continue
-      self.symbol_table.define(
-        p.name, VariableSymbol(p.name, ptype, p.is_mutable, is_parameter=True)
-      )
-    self._on_parameters_defined(func_decl.parameters, resolved_params)
+    self._define_method_params(func_decl.parameters, resolved_params)
 
     # Reject base initializers on non-init methods
     if func_decl.base_initializers and func_decl.name != "__init__":
@@ -906,6 +896,7 @@ class DeclVisitorMixin(_TypeCheckerBase):
         checked_param_types = self._check_non_void_params(
           member.parameters, fn_type.param_types
         )
+        self._check_move_params(member.parameters, checked_param_types)
         self._check_parameter_defaults(member.parameters, checked_param_types)
         self._check_coroutine_var_params(
           member.parameters, fn_type.return_types, checked_param_types
@@ -940,7 +931,13 @@ class DeclVisitorMixin(_TypeCheckerBase):
             if p.name != "self":
               self.symbol_table.define(
                 p.name,
-                VariableSymbol(p.name, ptype, p.is_mutable, is_parameter=True),
+                VariableSymbol(
+                  p.name,
+                  ptype,
+                  p.is_mutable,
+                  is_parameter=not p.is_move,
+                  is_consuming_param=p.is_move,
+                ),
               )
           self._on_parameters_defined(member.parameters, checked_param_types)
           self.current_function = fn_type
@@ -985,6 +982,7 @@ class DeclVisitorMixin(_TypeCheckerBase):
           self._resolve_type_node(p.param_type) for p in node.parameters
         ]
         self._check_non_void_params(node.parameters, resolved_generic_params)
+        self._check_move_params(node.parameters, resolved_generic_params)
         self._check_coroutine_var_params(
           node.parameters,
           self._resolve_return_types(node),
@@ -1007,15 +1005,26 @@ class DeclVisitorMixin(_TypeCheckerBase):
       node.parameters,
       [self._resolve_type_node(p.param_type) for p in node.parameters],
     )
+    self._check_move_params(node.parameters, resolved_params)
     self._check_parameter_defaults(node.parameters, resolved_params)
 
     for p, ptype in zip(node.parameters, resolved_params, strict=False):
       self.symbol_table.define(
-        p.name, VariableSymbol(p.name, ptype, p.is_mutable, is_parameter=True)
+        p.name,
+        VariableSymbol(
+          p.name,
+          ptype,
+          p.is_mutable,
+          is_parameter=not p.is_move,
+          is_consuming_param=p.is_move,
+        ),
       )
     self._on_parameters_defined(node.parameters, resolved_params)
 
-    param_mutabilities = [p.is_mutable for p in node.parameters]
+    param_mutabilities = [
+      p.is_mutable and not p.is_move for p in node.parameters
+    ]
+    param_moves = [p.is_move for p in node.parameters]
     ret_types = self._resolve_return_types(node)
     self._check_coroutine_var_params(
       node.parameters, ret_types, resolved_params
@@ -1030,6 +1039,7 @@ class DeclVisitorMixin(_TypeCheckerBase):
       num_defaults=num_defaults,
       param_defaults=param_defaults,
       ast_decl=node,
+      param_moves=param_moves,
     )
 
     self.visit(node.body)

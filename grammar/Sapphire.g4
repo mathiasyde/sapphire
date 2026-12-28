@@ -110,7 +110,7 @@ parameterList
     ;
 
 parameter
-    : VAR? (SELF | IDENTIFIER) (COLON type)? (ASSIGN expression)?
+    : MOVE? VAR? (SELF | IDENTIFIER) (COLON type)? (ASSIGN expression)?
     ;
 
 type
@@ -133,8 +133,12 @@ baseType
     | identifierPath typeArgumentList?
     ;
 
+functionParamType
+    : MOVE? type
+    ;
+
 functionParamTypes
-    : type (COMMA type)*
+    : functionParamType (COMMA functionParamType)*
     ;
 
 multiReturnTypeList

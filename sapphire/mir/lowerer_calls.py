@@ -706,13 +706,14 @@ class _MirCallsLoweringMixin:
         if raw_slot < arg_slot_offset or raw_slot in call_res.omitted_arg_slots:
           continue
         param_idx = raw_slot - arg_slot_offset
-        is_mut = param_idx < len(params) and params[param_idx].is_mutable
+        pnode = params[param_idx] if param_idx < len(params) else None
+        is_move = pnode is not None and pnode.is_move
         slot_ops[param_idx] = self._lower_single_call_arg(
           fb,
           call_res.resolved_arguments[raw_slot],
           param_tids[param_idx],
-          is_mutable=is_mut,
-          force_by_value=force_by_value,
+          is_mutable=pnode is not None and pnode.is_mutable and not is_move,
+          force_by_value=force_by_value or is_move,
           span=span,
         )
 
@@ -731,8 +732,8 @@ class _MirCallsLoweringMixin:
           fb,
           pnode.default_expr,
           param_tids[param_idx],
-          is_mutable=pnode.is_mutable,
-          force_by_value=force_by_value,
+          is_mutable=pnode.is_mutable and not pnode.is_move,
+          force_by_value=force_by_value or pnode.is_move,
           span=span,
         )
 

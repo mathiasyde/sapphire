@@ -302,6 +302,7 @@ class TypeResolverMixin(ImplRegistrarMixin):
         "fn",
         tuple(TypeResolverMixin._trait_arg_cache_key(p) for p in t.param_types),
         tuple(t.param_mutabilities),
+        tuple(t.param_moves),
         TypeResolverMixin._trait_arg_cache_key(t.return_type),
       )
     if isinstance(t, StructType):
@@ -402,6 +403,7 @@ class TypeResolverMixin(ImplRegistrarMixin):
             num_defaults=sub_sig.num_defaults,
             param_defaults=sub_sig.param_defaults,
             ast_decl=sub_sig.ast_decl,
+            param_moves=sub_sig.param_moves,
           )
         inst.methods[m_name] = sub_sig
     return inst
@@ -479,6 +481,7 @@ class TypeResolverMixin(ImplRegistrarMixin):
         num_defaults=t.num_defaults,
         param_defaults=t.param_defaults,
         ast_decl=t.ast_decl,
+        param_moves=t.param_moves,
       )
     return t
 
@@ -742,24 +745,31 @@ class TypeResolverMixin(ImplRegistrarMixin):
         return ArrayType(elem_type, size=node.size, is_fixed_size=True)
       if node.size_expr is not None:
         resolved_size = self._resolve_array_const_size(node)
-        if resolved_size is not None:
-          return ArrayType(elem_type, size=resolved_size, is_fixed_size=True)
-        return ArrayType(elem_type)
+        return (
+          ArrayType(elem_type, size=resolved_size, is_fixed_size=True)
+          if resolved_size is not None
+          else ArrayType(elem_type)
+        )
       return ArrayType(elem_type)
     if isinstance(node, MapTypeNode):
       return self._resolve_map_type(node.key_type, node.val_type, node)
     if isinstance(node, FunctionTypeNode):
-      param_types = [
-        self._reject_non_value_type(
-          self._resolve_type_node(t),
-          "a function parameter type",
-          node=t,
-        )
-        for t in node.param_types
-      ]
-      ret_types = self._resolve_return_types(node)
-      return FunctionType(param_types, ret_types)
+      return self._resolve_function_type_node(node)
     return PrimitiveType("none")
+
+  def _resolve_function_type_node(self, node: FunctionTypeNode) -> FunctionType:
+    """Resolves a `(move? T, ...) -> R` function type annotation."""
+    p_types = [
+      self._reject_non_value_type(
+        self._resolve_type_node(t), "a function parameter type", node=t
+      )
+      for t in node.param_types
+    ]
+    return FunctionType(
+      p_types,
+      self._resolve_return_types(node),
+      param_moves=list(node.param_moves),
+    )
 
   # ==========================================
   # Visitor Dispatcher

@@ -75,7 +75,6 @@
     "sapphire/lsp/server.py:validate_source": 126,
     "sapphire/lsp/signature_provider.py:SignatureProvider._parse_active_call": 122,
     "sapphire/lsp/signature_provider.py:SignatureProvider._resolve_member_callee": 133,
-    "sapphire/lsp/signature_provider.py:SignatureProvider.provide_signature_help": 98,
     "sapphire/parser/ast_builder_exprs.py:ASTBuilderExprsMixin._scan_fstring_brace_end": 89,
     "sapphire/parser/ast_walker.py:ScopedASTWalker.walk": 92,
     "sapphire/semantics/arena_deps.py:ArenaDepsMixin._collect_lambda_capture_dep_entries": 130,

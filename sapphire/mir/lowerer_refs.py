@@ -88,6 +88,9 @@ class _MirRefsLoweringMixin:
     def _try_resolve_lvalue(
       self, fb: _FunctionBuilder, expr: ASTNode
     ) -> tuple[Lvalue, TypeId] | None: ...
+    def _try_resolve_mut_lvalue(
+      self, fb: _FunctionBuilder, expr: ASTNode
+    ) -> tuple[Lvalue, TypeId] | None: ...
     def _borrow_expr(
       self,
       fb: _FunctionBuilder,
@@ -512,4 +515,28 @@ class _MirRefsLoweringMixin:
       )
     raise self._error(
       f"Auto-deref method '.{method}()' on '{recv_t}' is not supported", call
+    )
+
+  def _lower_optional_extract(
+    self,
+    fb: _FunctionBuilder,
+    call: CallNode,
+    callee: MemberAccessNode,
+    dest_lvalue: Lvalue | None,
+    span: MirSpan,
+  ) -> tuple[Operand, TypeId]:
+    """Lowers `opt.extract()` to `@intrinsic(Optional.extract)`."""
+    resolved = self._try_resolve_mut_lvalue(fb, callee.receiver)
+    if resolved is None:
+      raise self._error(
+        "'.extract()' requires a mutable optional lvalue receiver", call
+      )
+    recv_lv, opt_tid = resolved
+    return self._emit_intrinsic_call(
+      fb,
+      "Optional.extract",
+      (BorrowVarOperand(recv_lv),),
+      opt_tid,
+      dest_lvalue,
+      span,
     )

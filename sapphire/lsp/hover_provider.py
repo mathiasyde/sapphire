@@ -335,6 +335,27 @@ class HoverProvider:
 
     return node_name, category
 
+  @staticmethod
+  def _format_param_modifier(
+    node_type: FunctionType, ast_params: Any, idx: int
+  ) -> str:
+    """Formats `move` / `var` prefix for parameter at *idx*."""
+    is_move = (
+      node_type.param_moves[idx] if idx < len(node_type.param_moves) else False
+    )
+    is_mut = (
+      node_type.param_mutabilities[idx]
+      if idx < len(node_type.param_mutabilities)
+      else False
+    ) or (
+      is_move
+      and bool(ast_params)
+      and idx < len(ast_params)
+      and ast_params[idx].is_mutable
+    )
+    move_str = "move " if is_move else ""
+    return f"{move_str}{'var ' if is_mut else ''}"
+
   @classmethod
   def _format_function_hover(
     cls,
@@ -372,12 +393,7 @@ class HoverProvider:
         if idx < len(node_type.param_names)
         else f"p{idx}"
       )
-      is_mut = (
-        node_type.param_mutabilities[idx]
-        if idx < len(node_type.param_mutabilities)
-        else False
-      )
-      mut_str = "var " if is_mut else ""
+      mut_str = cls._format_param_modifier(node_type, ast_params, idx)
 
       default_str = ""
       if ast_params and idx < len(ast_params):

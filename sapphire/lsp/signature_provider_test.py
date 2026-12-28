@@ -365,6 +365,31 @@ class TestSignatureProviderIntegration(unittest.TestCase):
       res.signatures[0].label,
     )
 
+  def test_consuming_move_param_signature_help(self):
+    code = (
+      "struct Item { var v: int; }\n"
+      "func consume(move it: Item, move opt: Item? = none): int {\n"
+      "  return it.v;\n"
+      "}\n"
+      "func main() {\n"
+      "  let _ = consume(Item { v = 1 }, )\n"
+      "}\n"
+    )
+    uri = "file:///sig_move.sp"
+    ls = self._make_server_with_doc(uri, code)
+    res = SignatureProvider.provide_signature_help(
+      ls,
+      SignatureHelpParams(
+        text_document=TextDocumentIdentifier(uri=uri),
+        position=Position(line=5, character=34),
+      ),
+    )
+    self.assertIsNotNone(res)
+    assert res is not None
+    self.assertEqual(res.active_parameter, 1)
+    self.assertIn("move it: Item", res.signatures[0].label)
+    self.assertIn("move opt: Item?", res.signatures[0].label)
+
 
 if __name__ == "__main__":
   unittest.main()

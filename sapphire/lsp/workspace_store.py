@@ -154,6 +154,11 @@ class WorkspaceStore:
     self.symbol_table_cache: dict[str, Any] = NormalizedUriDict()
     self.mtime_cache: dict[str, tuple[int, int]] = NormalizedUriDict()
     self.syntax_error_uris: set[str] = set()
+    # Reverse-import graph used to scope open-dependent revalidation on edits
+    # instead of re-checking every unrelated open tab in the workspace.
+    self.imports_by_uri: dict[str, set[str]] = NormalizedUriDict()
+    self.dependents_by_uri: dict[str, set[str]] = NormalizedUriDict()
+    self.unresolved_import_uris: set[str] = set()
 
   def is_open(self, uri: str) -> bool:
     """Returns True when *uri* is currently open in the editor workspace."""
@@ -188,14 +193,72 @@ class WorkspaceStore:
     """Returns True when *uri* currently has active syntax errors."""
     return normalize_uri(uri) in self.syntax_error_uris
 
+  def update_dependencies(
+    self,
+    uri: str,
+    imported_uris: Iterable[str],
+    *,
+    has_unresolved: bool = False,
+  ) -> None:
+    """Updates outgoing/incoming import edges for *uri*."""
+    src = normalize_uri(uri)
+    new_deps = {
+      normalize_uri(dep) for dep in imported_uris if dep and dep != uri
+    }
+    new_deps.discard(src)
+    old_deps = self.imports_by_uri.get(src, set())
+    for removed in old_deps - new_deps:
+      dependents = self.dependents_by_uri.get(removed)
+      if dependents is not None:
+        dependents.discard(src)
+        if not dependents:
+          self.dependents_by_uri.pop(removed, None)
+    for added in new_deps - old_deps:
+      self.dependents_by_uri.setdefault(added, set()).add(src)
+    self.imports_by_uri[src] = new_deps
+    if has_unresolved:
+      self.unresolved_import_uris.add(src)
+    else:
+      self.unresolved_import_uris.discard(src)
+
+  def has_indexed_dependencies(self, uri: str) -> bool:
+    """Returns True when *uri* has recorded import metadata."""
+    return uri in self.imports_by_uri
+
+  def has_unresolved_imports(self, uri: str) -> bool:
+    """Returns True when *uri* had at least one unresolved import."""
+    return normalize_uri(uri) in self.unresolved_import_uris
+
+  def get_transitive_dependents(self, changed_uris: Iterable[str]) -> set[str]:
+    """Returns normalized URIs that directly or transitively import any seed."""
+    seeds = {normalize_uri(u) for u in changed_uris if u}
+    visited: set[str] = set()
+    stack = list(seeds)
+    while stack:
+      cur = stack.pop()
+      for dep in self.dependents_by_uri.get(cur, ()):
+        if dep not in visited and dep not in seeds:
+          visited.add(dep)
+          stack.append(dep)
+    return visited
+
   def evict(self, uri: str) -> None:
     """Removes all cached metadata for *uri* (e.g. on `did_close`)."""
+    norm = normalize_uri(uri)
+    old_deps = self.imports_by_uri.pop(norm, set())
+    for dep in old_deps:
+      dependents = self.dependents_by_uri.get(dep)
+      if dependents is not None:
+        dependents.discard(norm)
+        if not dependents:
+          self.dependents_by_uri.pop(dep, None)
+    self.unresolved_import_uris.discard(norm)
     self.tokens_cache.pop(uri, None)
     self.ast_cache.pop(uri, None)
     self.node_types_cache.pop(uri, None)
     self.symbol_table_cache.pop(uri, None)
     self.mtime_cache.pop(uri, None)
-    self.syntax_error_uris.discard(normalize_uri(uri))
+    self.syntax_error_uris.discard(norm)
 
   def invalidate_watched_files(self, uris: Iterable[str]) -> None:
     """Invalidates on-disk dependency caches without clobbering open buffers."""

@@ -3,6 +3,7 @@
 This server provides diagnostics (syntax and semantic errors) and semantic
 tokens for accurate syntax highlighting in Visual Studio Code.
 """
+import asyncio
 import contextlib
 import os
 from dataclasses import fields as dataclass_fields
@@ -80,20 +81,68 @@ from sapphire.lsp.semantic_tokens import (
   encode_semantic_tokens,
   find_node_at_position,
 )
-from sapphire.lsp.workspace_store import WorkspaceStore
+from sapphire.lsp.workspace_store import (
+  NormalizedUriDict,
+  WorkspaceStore,
+  normalize_uri,
+)
 from sapphire.parser.ast import ASTNode, ProgramNode
 from sapphire.parser.ast_builder import ASTBuilder
 from sapphire.parser.gen.SapphireLexer import SapphireLexer
 from sapphire.parser.gen.SapphireParser import SapphireParser
 
+DEFAULT_DEBOUNCE_MS = 150.0
+DEFAULT_DEPENDENT_DEBOUNCE_MS = 400.0
+
 
 class SapphireLanguageServer(LanguageServer):
   """Language Server instance for Sapphire."""
 
-  def __init__(self, *args, workspace: Any | None = None, **kwargs):
+  def __init__(
+    self,
+    *args,
+    workspace: Any | None = None,
+    debounce_ms: float = DEFAULT_DEBOUNCE_MS,
+    dependent_debounce_ms: float = DEFAULT_DEPENDENT_DEBOUNCE_MS,
+    **kwargs,
+  ):
     super().__init__(*args, **kwargs)
     self._custom_workspace = workspace
     self.store = WorkspaceStore(lambda: self.workspace)
+    self.debounce_ms: float = max(0.0, float(debounce_ms))
+    self.dependent_debounce_ms: float = max(0.0, float(dependent_debounce_ms))
+    self._pending_validation_timers: dict[str, asyncio.TimerHandle] = (
+      NormalizedUriDict()
+    )
+    self._doc_generations: dict[str, int] = NormalizedUriDict()
+    self._pending_dependent_timer: asyncio.TimerHandle | None = None
+    self._pending_dependent_uris: set[str] = set()
+
+  def bump_generation(self, uri: str) -> int:
+    """Increments and returns the monotonic edit generation for *uri*."""
+    next_gen = self._doc_generations.get(uri, 0) + 1
+    self._doc_generations[uri] = next_gen
+    return next_gen
+
+  def cancel_pending_validation(self, uri: str) -> None:
+    """Cancels any scheduled debounced validation timer for *uri*."""
+    handle = self._pending_validation_timers.pop(uri, None)
+    if handle is not None:
+      handle.cancel()
+
+  def cancel_pending_dependents(self) -> None:
+    """Cancels any scheduled debounced dependent-revalidation timer."""
+    if self._pending_dependent_timer is not None:
+      self._pending_dependent_timer.cancel()
+      self._pending_dependent_timer = None
+
+  def cancel_all_pending_timers(self) -> None:
+    """Cancels all pending validation and dependent timers."""
+    for handle in list(self._pending_validation_timers.values()):
+      handle.cancel()
+    self._pending_validation_timers.clear()
+    self.cancel_pending_dependents()
+    self._pending_dependent_uris.clear()
 
   @property
   def tokens_cache(self) -> dict[str, list[int]]:
@@ -204,65 +253,90 @@ def _is_uri_open_in_workspace(ls: SapphireLanguageServer, uri: str) -> bool:
   return ls.store.is_open(uri)
 
 
+def _record_ast_dependencies(
+  ls: SapphireLanguageServer,
+  doc_uri: str,
+  ast: ProgramNode,
+  ws_root: str | None = None,
+) -> list[tuple[str, str]]:
+  """Records resolved import URIs for *doc_uri* and returns `(path, uri)`."""
+  from pygls.uris import from_fs_path
+
+  from sapphire.code_gen.intrinsics import is_builtin_module
+
+  resolved_mods: list[tuple[str, str]] = []
+  imported_uris: list[str] = []
+  has_unresolved = False
+  for s_decl in ast.imports:
+    if not s_decl.path:
+      continue
+    mod_path_fs = _resolve_module_path(doc_uri, s_decl.path, ws_root)
+    if mod_path_fs and Path(mod_path_fs).is_file():
+      abs_mod_path = str(Path(mod_path_fs).resolve())
+      mod_uri = from_fs_path(abs_mod_path)
+      if mod_uri:
+        resolved_mods.append((abs_mod_path, mod_uri))
+        imported_uris.append(mod_uri)
+      else:
+        has_unresolved = True
+    elif not is_builtin_module(s_decl.path):
+      has_unresolved = True
+  ls.store.update_dependencies(
+    doc_uri, imported_uris, has_unresolved=has_unresolved
+  )
+  return resolved_mods
+
+
 def _preload_module_dependencies(
   ls: SapphireLanguageServer,
   doc_uri: str,
   ast: ProgramNode,
   ws_root: str | None = None,
 ) -> None:
-  from pygls.uris import from_fs_path
+  resolved_mods = _record_ast_dependencies(ls, doc_uri, ast, ws_root)
+  for abs_mod_path, mod_uri in resolved_mods:
+    # Do not clobber unsaved in-memory editor buffers with stale on-disk files.
+    if ls.store.is_open(mod_uri) and mod_uri in ls.store.ast_cache:
+      continue
+    try:
+      stat_res = Path(abs_mod_path).stat()
+      mtime_key = (stat_res.st_mtime_ns, stat_res.st_size)
+    except OSError:
+      mtime_key = None
 
-  for s_decl in ast.imports:
-    if s_decl.path:
-      mod_path_fs = _resolve_module_path(doc_uri, s_decl.path, ws_root)
-      if mod_path_fs and Path(mod_path_fs).is_file():
-        abs_mod_path = str(Path(mod_path_fs).resolve())
-        mod_uri = from_fs_path(abs_mod_path)
-        if not mod_uri:
-          continue
-        # Do not clobber unsaved in-memory editor buffers with stale on-disk
-        # files.
-        if ls.store.is_open(mod_uri) and mod_uri in ls.store.ast_cache:
-          continue
-        try:
-          stat_res = Path(abs_mod_path).stat()
-          mtime_key = (stat_res.st_mtime_ns, stat_res.st_size)
-        except OSError:
-          mtime_key = None
-
-        cached_mtime = ls.store.mtime_cache.get(mod_uri)
-        if mod_uri not in ls.store.ast_cache or (
-          mtime_key is not None and cached_mtime != mtime_key
-        ):
-          try:
-            with Path(mod_path_fs).open(encoding="utf-8") as f:
-              sub_code = f.read()
-            sub_stream = InputStream(sub_code)
-            sub_lexer = SapphireLexer(sub_stream)
-            sub_lexer.removeErrorListeners()
-            sub_parser = SapphireParser(CommonTokenStream(sub_lexer))
-            sub_parser.removeErrorListeners()
-            sub_tree = sub_parser.program()
-            sub_ast = ASTBuilder().visit(sub_tree)
-            if sub_ast:
-              _mark_file_uri(sub_ast, mod_uri)
-              sub_checker = SemanticTokensTypeChecker(
-                sub_code,
-                source_file_path=mod_path_fs,
-                source_overrides=_collect_open_source_overrides(ls),
-              )
-              with contextlib.suppress(Exception):
-                sub_checker.check(sub_ast)
-              ls.store.update_analysis(
-                mod_uri,
-                sub_ast,
-                sub_checker.node_types,
-                sub_checker.symbol_table,
-                mtime_key=mtime_key,
-              )
-              _preload_module_dependencies(ls, mod_uri, sub_ast, ws_root)
-          except Exception:  # pragma: no cover
-            pass
+    cached_mtime = ls.store.mtime_cache.get(mod_uri)
+    if mod_uri not in ls.store.ast_cache or (
+      mtime_key is not None and cached_mtime != mtime_key
+    ):
+      try:
+        with Path(abs_mod_path).open(encoding="utf-8") as f:
+          sub_code = f.read()
+        sub_stream = InputStream(sub_code)
+        sub_lexer = SapphireLexer(sub_stream)
+        sub_lexer.removeErrorListeners()
+        sub_parser = SapphireParser(CommonTokenStream(sub_lexer))
+        sub_parser.removeErrorListeners()
+        sub_tree = sub_parser.program()
+        sub_ast = ASTBuilder().visit(sub_tree)
+        if sub_ast:
+          _mark_file_uri(sub_ast, mod_uri)
+          sub_checker = SemanticTokensTypeChecker(
+            sub_code,
+            source_file_path=abs_mod_path,
+            source_overrides=_collect_open_source_overrides(ls),
+          )
+          with contextlib.suppress(Exception):
+            sub_checker.check(sub_ast)
+          ls.store.update_analysis(
+            mod_uri,
+            sub_ast,
+            sub_checker.node_types,
+            sub_checker.symbol_table,
+            mtime_key=mtime_key,
+          )
+          _preload_module_dependencies(ls, mod_uri, sub_ast, ws_root)
+      except Exception:  # pragma: no cover
+        pass
 
 
 def _collect_open_source_overrides(
@@ -292,9 +366,7 @@ def _collect_open_source_overrides(
 def _revalidate_open_dependents(
   ls: SapphireLanguageServer, changed_uris: list[str]
 ) -> None:
-  """Re-validates open workspace buffers that may depend on *changed_uris*."""
-  from sapphire.lsp.workspace_store import normalize_uri
-
+  """Re-validates open workspace buffers that depend on *changed_uris*."""
   workspace = ls.workspace
   if workspace is None:
     return
@@ -302,12 +374,23 @@ def _revalidate_open_dependents(
   if not isinstance(open_docs, dict):
     return
   changed_norm = {normalize_uri(u) for u in changed_uris if u}
+  dependents = ls.store.get_transitive_dependents(changed_norm)
   for key, doc in list(open_docs.items()):
     doc_uri = getattr(doc, "uri", None) or key
     source = getattr(doc, "source", None)
     if not isinstance(doc_uri, str) or not isinstance(source, str):
       continue
-    if normalize_uri(doc_uri) in changed_norm:
+    norm_doc_uri = normalize_uri(doc_uri)
+    if norm_doc_uri in changed_norm:
+      continue
+    # Only re-validate open buffers that transitively import a changed file,
+    # have not yet been indexed, or previously had unresolved imports that a
+    # newly created/updated file might now satisfy.
+    if (
+      norm_doc_uri not in dependents
+      and ls.store.has_indexed_dependencies(norm_doc_uri)
+      and not ls.store.has_unresolved_imports(norm_doc_uri)
+    ):
       continue
     validate_source(ls, doc_uri, source)
 
@@ -541,9 +624,69 @@ def validate_source(
   )
 
 
+def _get_running_loop() -> asyncio.AbstractEventLoop | None:
+  """Returns the active asyncio event loop, or None in synchronous callers."""
+  try:
+    return asyncio.get_running_loop()
+  except RuntimeError:
+    return None
+
+
+def _flush_pending_dependents(
+  ls: SapphireLanguageServer, extra_uris: list[str] | None = None
+) -> None:
+  """Re-validates open dependents for accumulated + *extra_uris* immediately."""
+  ls.cancel_pending_dependents()
+  pending = list(ls._pending_dependent_uris)
+  ls._pending_dependent_uris.clear()
+  if extra_uris:
+    pending.extend(extra_uris)
+  if pending:
+    _revalidate_open_dependents(ls, pending)
+
+
+def _schedule_dependent_revalidation(
+  ls: SapphireLanguageServer, changed_uris: list[str]
+) -> None:
+  """Coalesces dependent revalidation after *changed_uris* settle."""
+  for uri in changed_uris:
+    if uri:
+      ls._pending_dependent_uris.add(normalize_uri(uri))
+  if not ls._pending_dependent_uris:
+    return
+  ls.cancel_pending_dependents()
+  loop = _get_running_loop()
+  remaining_ms = max(0.0, ls.dependent_debounce_ms - ls.debounce_ms)
+  if loop is not None and remaining_ms > 0.0:
+    ls._pending_dependent_timer = loop.call_later(
+      remaining_ms / 1000.0, _flush_pending_dependents, ls
+    )
+  else:
+    _flush_pending_dependents(ls)
+
+
+def _run_debounced_validation(
+  ls: SapphireLanguageServer, doc_uri: str, expected_gen: int
+) -> None:
+  """Timer callback that validates *doc_uri* if no newer edit arrived."""
+  ls._pending_validation_timers.pop(doc_uri, None)
+  if ls._doc_generations.get(doc_uri, 0) != expected_gen:
+    return
+  if not ls.store.is_open(doc_uri):
+    return
+  try:
+    doc = ls.workspace.get_text_document(doc_uri)
+  except (OSError, KeyError):
+    return
+  validate_source(ls, doc.uri, doc.source)
+  _schedule_dependent_revalidation(ls, [doc.uri])
+
+
 def did_open(ls: SapphireLanguageServer, params):
   """Triggered when a document is opened in the editor."""
   doc = ls.workspace.get_text_document(params.text_document.uri)
+  ls.bump_generation(doc.uri)
+  ls.cancel_pending_validation(doc.uri)
   validate_source(ls, doc.uri, doc.source)
 
 
@@ -551,6 +694,16 @@ def did_change(ls: SapphireLanguageServer, params):
   """Triggered when a document is modified."""
   doc = ls.workspace.get_text_document(params.text_document.uri)
   ls.store.invalidate_mtime(doc.uri)
+  gen = ls.bump_generation(doc.uri)
+  ls.cancel_pending_validation(doc.uri)
+  loop = _get_running_loop()
+  if loop is not None and ls.debounce_ms > 0.0:
+    # Delay dependent revalidation until this edit burst settles too.
+    ls.cancel_pending_dependents()
+    ls._pending_validation_timers[doc.uri] = loop.call_later(
+      ls.debounce_ms / 1000.0, _run_debounced_validation, ls, doc.uri, gen
+    )
+    return
   validate_source(ls, doc.uri, doc.source)
   _revalidate_open_dependents(ls, [doc.uri])
 
@@ -558,6 +711,8 @@ def did_change(ls: SapphireLanguageServer, params):
 def did_close(ls: SapphireLanguageServer, params):
   """Triggered when a document is closed in the editor."""
   uri = params.text_document.uri
+  ls.bump_generation(uri)
+  ls.cancel_pending_validation(uri)
   ls.store.evict(uri)
   ls.text_document_publish_diagnostics(
     PublishDiagnosticsParams(uri=uri, diagnostics=[])
@@ -567,9 +722,11 @@ def did_close(ls: SapphireLanguageServer, params):
 def did_save(ls: SapphireLanguageServer, params):
   """Triggered when a document is saved."""
   doc = ls.workspace.get_text_document(params.text_document.uri)
+  ls.bump_generation(doc.uri)
+  ls.cancel_pending_validation(doc.uri)
   ls.store.invalidate_mtime(doc.uri)
   validate_source(ls, doc.uri, doc.source)
-  _revalidate_open_dependents(ls, [doc.uri])
+  _flush_pending_dependents(ls, extra_uris=[doc.uri])
 
 
 def did_change_watched_files(ls: SapphireLanguageServer, params):
@@ -578,7 +735,7 @@ def did_change_watched_files(ls: SapphireLanguageServer, params):
   changed_uris = [getattr(change, "uri", "") for change in changes]
   ls.store.invalidate_watched_files(changed_uris)
   if any(changed_uris):
-    _revalidate_open_dependents(ls, changed_uris)
+    _flush_pending_dependents(ls, extra_uris=changed_uris)
 
 
 def semantic_tokens_full(
@@ -754,18 +911,31 @@ def create_server(
   version: str | None = None,
   *,
   workspace: Any | None = None,
+  debounce_ms: float = DEFAULT_DEBOUNCE_MS,
+  dependent_debounce_ms: float = DEFAULT_DEPENDENT_DEBOUNCE_MS,
 ) -> SapphireLanguageServer:
   """Creates a fresh SapphireLanguageServer with all LSP features registered.
   """
   resolved_version = _get_server_version() if version is None else version
-  ls = SapphireLanguageServer(name, resolved_version, workspace=workspace)
+  ls = SapphireLanguageServer(
+    name,
+    resolved_version,
+    workspace=workspace,
+    debounce_ms=debounce_ms,
+    dependent_debounce_ms=dependent_debounce_ms,
+  )
   register_features(ls)
   return ls
 
 
-def main():  # pragma: no cover
+def main(
+  debounce_ms: float = DEFAULT_DEBOUNCE_MS,
+  dependent_debounce_ms: float = DEFAULT_DEPENDENT_DEBOUNCE_MS,
+):  # pragma: no cover
   # Start the language server over standard I/O (stdio)
-  create_server().start_io()
+  create_server(
+    debounce_ms=debounce_ms, dependent_debounce_ms=dependent_debounce_ms
+  ).start_io()
 
 
 if __name__ == "__main__":  # pragma: no cover

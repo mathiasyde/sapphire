@@ -421,6 +421,117 @@ class TestLspServerStdio(unittest.TestCase):
       if proc.stderr:
         proc.stderr.close()
 
+  def test_stdio_debounce_coalescing_and_selective_dependents(self):
+    import pathlib
+    import tempfile
+
+    env = os.environ.copy()
+    env["PYTHONPATH"] = _REPO_ROOT + (
+        os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else ""
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "sapphire.lsp.server"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=_REPO_ROOT,
+        env=env,
+    )
+    client = _StdioLspClient(proc)
+    try:
+      client.request(
+          "initialize",
+          {"processId": os.getpid(), "rootUri": f"file://{_REPO_ROOT}", "capabilities": {}},
+      )
+      client.notify("initialized", {})
+
+      with tempfile.TemporaryDirectory() as tmp_dir:
+        dep_path = os.path.join(tmp_dir, "dep.sp")
+        caller_path = os.path.join(tmp_dir, "caller.sp")
+        unrelated_path = os.path.join(tmp_dir, "unrelated.sp")
+        dep_uri = pathlib.Path(dep_path).as_uri()
+        caller_uri = pathlib.Path(caller_path).as_uri()
+        unrelated_uri = pathlib.Path(unrelated_path).as_uri()
+
+        dep_v1 = "export { val }\nlet val: int = 1;\n"
+        caller_src = "import dep;\nfunc use_val(): int { return dep.val; }\n"
+        unrelated_src = "func solo(): int { return 99; }\n"
+
+        for path, text in (
+            (dep_path, dep_v1),
+            (caller_path, caller_src),
+            (unrelated_path, unrelated_src),
+        ):
+          with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+        for doc_uri, text in (
+            (dep_uri, dep_v1),
+            (caller_uri, caller_src),
+            (unrelated_uri, unrelated_src),
+        ):
+          client.notify(
+              "textDocument/didOpen",
+              {
+                  "textDocument": {
+                      "uri": doc_uri,
+                      "languageId": "sapphire",
+                      "version": 1,
+                      "text": text,
+                  }
+              },
+          )
+          diag = client.wait_for_diagnostics(doc_uri, min_count=1)
+          self.assertEqual(diag["params"]["diagnostics"], [])
+
+        # Fire a rapid burst of edits to dep.sp ending in a breaking type change.
+        edits = [
+            "export { val }\nlet val: int = 2;\n",
+            "export { val }\nlet val: int = 3;\n",
+            'export { val }\nlet val: String = "oops";\n',
+        ]
+        for idx, text in enumerate(edits, start=2):
+          client.notify(
+              "textDocument/didChange",
+              {
+                  "textDocument": {"uri": dep_uri, "version": idx},
+                  "contentChanges": [{"text": text}],
+              },
+          )
+
+        # Wait for debounced dep validation and coalesced caller revalidation.
+        client.wait_for_diagnostics(dep_uri, min_count=2)
+        caller_diag = client.wait_for_diagnostics(caller_uri, min_count=2)
+        self.assertGreater(len(caller_diag["params"]["diagnostics"]), 0)
+
+        # Verify burst coalesced (< 1 + len(edits)) and unrelated.sp was untouched.
+        dep_diags = [
+            n for n in client.notifications
+            if n.get("method") == "textDocument/publishDiagnostics"
+            and n.get("params", {}).get("uri") == dep_uri
+        ]
+        unrelated_diags = [
+            n for n in client.notifications
+            if n.get("method") == "textDocument/publishDiagnostics"
+            and n.get("params", {}).get("uri") == unrelated_uri
+        ]
+        self.assertLess(len(dep_diags), 1 + len(edits))
+        self.assertEqual(len(unrelated_diags), 1)
+
+      client.request("shutdown")
+      client.notify("exit")
+      self.assertEqual(proc.wait(timeout=10), 0)
+    finally:
+      if proc.poll() is None:
+        proc.kill()
+        proc.wait(timeout=5)
+      if proc.stdin:
+        proc.stdin.close()
+      if proc.stdout:
+        proc.stdout.close()
+      if proc.stderr:
+        proc.stderr.close()
+
 
 if __name__ == "__main__":
   unittest.main()

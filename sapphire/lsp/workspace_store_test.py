@@ -157,6 +157,40 @@ class WorkspaceStoreTest(unittest.TestCase):
       link_path.symlink_to(root / "src" / "a.sp")
       self.assertEqual([p.name for p in iter_workspace_sp_paths([root])], ["a.sp", "b.sp"])
 
+  def test_dependency_graph_transitive_cycles_and_eviction(self):
+    store = WorkspaceStore(lambda: None)
+    a_uri = "file:///tmp/my%20proj/a.sp"
+    a_raw = "file:///tmp/my proj/a.sp"
+    b_uri = "file:///tmp/my%20proj/b.sp"
+    c_uri = "file:///tmp/my%20proj/c.sp"
+    unrelated_uri = "file:///tmp/my%20proj/unrelated.sp"
+
+    # c -> b -> a, plus cycle a -> c and unrelated with no imports
+    store.update_dependencies(b_uri, [a_uri])
+    store.update_dependencies(c_uri, [b_uri], has_unresolved=True)
+    store.update_dependencies(a_uri, [c_uri])
+    store.update_dependencies(unrelated_uri, [])
+
+    self.assertTrue(store.has_indexed_dependencies(a_raw))
+    self.assertTrue(store.has_indexed_dependencies(unrelated_uri))
+    self.assertTrue(store.has_unresolved_imports(c_uri))
+    self.assertFalse(store.has_unresolved_imports(b_uri))
+
+    # Transitive dependents of a include both b and c (but not a or unrelated)
+    deps = store.get_transitive_dependents([a_raw])
+    self.assertEqual(deps, {b_uri, c_uri})
+
+    # Removing edge c -> b drops c from a's dependents and clears unresolved flag
+    store.update_dependencies(c_uri, [], has_unresolved=False)
+    self.assertFalse(store.has_unresolved_imports(c_uri))
+    self.assertEqual(store.get_transitive_dependents([a_uri]), {b_uri})
+
+    # Evicting b removes b's outgoing edge to a (keeping graph clean)
+    store.evict(b_uri)
+    self.assertFalse(store.has_indexed_dependencies(b_uri))
+    self.assertEqual(store.get_transitive_dependents([a_uri]), set())
+    self.assertNotIn(a_uri, store.dependents_by_uri)
+
 
 if __name__ == "__main__":
   unittest.main()

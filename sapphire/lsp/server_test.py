@@ -2842,6 +2842,146 @@ func run_draw(x: float) {
     )
     self.assertEqual(res.data, [])
 
+  def test_selective_dependent_revalidation_skips_unrelated_open_tabs(self):
+    import tempfile
+    from pathlib import Path
+
+    from sapphire.lsp.server import _revalidate_open_dependents
+    from testing.test_utils import FakeWorkspace
+
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      dep_path = root / "dep.sp"
+      caller_path = root / "caller.sp"
+      unrelated_path = root / "unrelated.sp"
+
+      dep_src = "export { val }\nlet val: int = 1;\n"
+      caller_src = "import dep;\nfunc f(): int { return dep.val; }\n"
+      unrelated_src = "func g(): int { return 42; }\n"
+
+      dep_path.write_text(dep_src, encoding="utf-8")
+      caller_path.write_text(caller_src, encoding="utf-8")
+      unrelated_path.write_text(unrelated_src, encoding="utf-8")
+
+      dep_uri = dep_path.as_uri()
+      caller_uri = caller_path.as_uri()
+      unrelated_uri = unrelated_path.as_uri()
+
+      ws = FakeWorkspace(
+        {dep_uri: dep_src, caller_uri: caller_src, unrelated_uri: unrelated_src}
+      )
+      ls = SapphireLanguageServer("test-lsp", "0.1.0", workspace=ws, debounce_ms=0)
+      ls.text_document_publish_diagnostics = MagicMock()
+
+      # Index all three open buffers.
+      validate_source(ls, dep_uri, dep_src)
+      validate_source(ls, caller_uri, caller_src)
+      validate_source(ls, unrelated_uri, unrelated_src)
+      ls.text_document_publish_diagnostics.reset_mock()
+
+      # Changing dep.sp must revalidate caller.sp but NOT unrelated.sp.
+      _revalidate_open_dependents(ls, [dep_uri])
+      published_uris = [
+        call[0][0].uri
+        for call in ls.text_document_publish_diagnostics.call_args_list
+      ]
+      self.assertEqual(published_uris, [caller_uri])
+
+      # Changing unrelated.sp must revalidate neither dep.sp nor caller.sp.
+      ls.text_document_publish_diagnostics.reset_mock()
+      _revalidate_open_dependents(ls, [unrelated_uri])
+      ls.text_document_publish_diagnostics.assert_not_called()
+
+  def test_debounced_did_change_coalesces_bursts_and_save_or_close_cancels(self):
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from sapphire.lsp.server import did_close
+    from testing.test_utils import FakeWorkspace
+
+    async def _exercise():
+      with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        dep_path = root / "dep.sp"
+        caller_path = root / "caller.sp"
+        dep_uri = dep_path.as_uri()
+        caller_uri = caller_path.as_uri()
+
+        dep_v1 = "export { n }\nlet n: int = 1;\n"
+        caller_src = "import dep;\nfunc f(): int { return dep.n; }\n"
+        dep_path.write_text(dep_v1, encoding="utf-8")
+        caller_path.write_text(caller_src, encoding="utf-8")
+
+        ws = FakeWorkspace({dep_uri: dep_v1, caller_uri: caller_src})
+        ls = SapphireLanguageServer(
+          "test-lsp",
+          "0.1.0",
+          workspace=ws,
+          debounce_ms=25.0,
+          dependent_debounce_ms=60.0,
+        )
+        ls.text_document_publish_diagnostics = MagicMock()
+
+        validate_source(ls, dep_uri, dep_v1)
+        validate_source(ls, caller_uri, caller_src)
+        ls.text_document_publish_diagnostics.reset_mock()
+
+        params = MagicMock()
+        params.text_document.uri = dep_uri
+
+        # Rapid burst of 5 did_change calls must coalesce into 1 dep validation
+        # and 1 caller dependent validation.
+        for i in range(5):
+          ws.text_documents[dep_uri].source = f"export {{ n }}\nlet n: int = {i + 2};\n"
+          did_change(ls, params)
+
+        self.assertEqual(ls.text_document_publish_diagnostics.call_count, 0)
+        await asyncio.sleep(0.04)
+        # dep.sp validated once; caller.sp still waiting on dependent debounce.
+        uris_mid = [
+          call[0][0].uri
+          for call in ls.text_document_publish_diagnostics.call_args_list
+        ]
+        self.assertEqual(uris_mid, [dep_uri])
+
+        await asyncio.sleep(0.05)
+        uris_after = [
+          call[0][0].uri
+          for call in ls.text_document_publish_diagnostics.call_args_list
+        ]
+        self.assertEqual(uris_after, [dep_uri, caller_uri])
+
+        # did_save cancels a pending debounce timer and validates immediately.
+        ls.text_document_publish_diagnostics.reset_mock()
+        ws.text_documents[dep_uri].source = "export { n }\nlet n: int = 99;\n"
+        did_change(ls, params)
+        self.assertEqual(ls.text_document_publish_diagnostics.call_count, 0)
+        did_save(ls, params)
+        uris_save = [
+          call[0][0].uri
+          for call in ls.text_document_publish_diagnostics.call_args_list
+        ]
+        self.assertEqual(uris_save, [dep_uri, caller_uri])
+
+        # Wait past debounce window to ensure cancelled timer does not double-fire.
+        await asyncio.sleep(0.05)
+        self.assertEqual(ls.text_document_publish_diagnostics.call_count, 2)
+
+        # did_close cancels a pending debounce timer and emits only empty diags.
+        ls.text_document_publish_diagnostics.reset_mock()
+        did_change(ls, params)
+        del ws.text_documents[dep_uri]
+        did_close(ls, params)
+        await asyncio.sleep(0.05)
+        self.assertEqual(ls.text_document_publish_diagnostics.call_count, 1)
+        self.assertEqual(
+          ls.text_document_publish_diagnostics.call_args[0][0].diagnostics, []
+        )
+        ls.cancel_all_pending_timers()
+
+    asyncio.run(_exercise())
+
 
 if __name__ == "__main__":
   unittest.main()

@@ -788,7 +788,11 @@ def lsp_command(args):
   """Handles `lsp` subcommand: starts the Sapphire LSP server over stdio."""
   from sapphire.lsp.server import main as lsp_main
 
-  lsp_main()
+  debounce_ms = getattr(args, "debounce_ms", None)
+  if debounce_ms is not None:
+    lsp_main(debounce_ms=debounce_ms)
+  else:
+    lsp_main()
 
 
 def explain_command(args):
@@ -941,11 +945,24 @@ def _add_test_subparser(subparsers: Any) -> None:
   test_parser.set_defaults(func=test_command)
 
 
-def _add_misc_subparsers(subparsers: Any) -> None:
+def _add_lsp_subparser(subparsers: Any) -> None:
   lsp_parser = subparsers.add_parser(
     "lsp", help="Start the Sapphire Language Server over stdio"
   )
+  lsp_parser.add_argument(
+    "--debounce-ms",
+    dest="debounce_ms",
+    type=float,
+    default=None,
+    help=(
+      "Debounce delay in milliseconds for didChange validation (default: 150)"
+    ),
+  )
   lsp_parser.set_defaults(func=lsp_command)
+
+
+def _add_misc_subparsers(subparsers: Any) -> None:
+  _add_lsp_subparser(subparsers)
 
   parse_parser = subparsers.add_parser(
     "parse", help="Parse Sapphire source (.sp) and print concrete parse tree"

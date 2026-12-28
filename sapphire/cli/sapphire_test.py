@@ -169,6 +169,14 @@ class SapphireCLITest(unittest.TestCase):
         main()
         mock_lsp_main.assert_called_once()
 
+  def test_lsp_subcommand_with_debounce_ms(self):
+    """Verifies that `sapphire lsp --debounce-ms` forwards the delay."""
+    test_args = ["sapphire", "lsp", "--debounce-ms", "75"]
+    with patch.object(sys, "argv", test_args):
+      with patch("sapphire.lsp.server.main") as mock_lsp_main:
+        main()
+        mock_lsp_main.assert_called_once_with(debounce_ms=75.0)
+
   def test_build_subcommand_love2d(self):
     lua_file = os.path.join(self.temp_dir.name, "output_love.lua")
     test_args = ["sapphire", "build", self.sp_file, "-t", "love2d", "-o", lua_file]

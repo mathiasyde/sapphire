@@ -2842,6 +2842,303 @@ func run_draw(x: float) {
     )
     self.assertEqual(res.data, [])
 
+  def test_selective_dependent_revalidation_skips_unrelated_open_tabs(self):
+    import tempfile
+    from pathlib import Path
+
+    from sapphire.lsp.server import _revalidate_open_dependents
+    from testing.test_utils import FakeWorkspace
+
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      dep_path = root / "dep.sp"
+      caller_path = root / "caller.sp"
+      unrelated_path = root / "unrelated.sp"
+
+      dep_src = "export { val }\nlet val: int = 1;\n"
+      caller_src = "import dep;\nfunc f(): int { return dep.val; }\n"
+      unrelated_src = "func g(): int { return 42; }\n"
+
+      dep_path.write_text(dep_src, encoding="utf-8")
+      caller_path.write_text(caller_src, encoding="utf-8")
+      unrelated_path.write_text(unrelated_src, encoding="utf-8")
+
+      dep_uri = dep_path.as_uri()
+      caller_uri = caller_path.as_uri()
+      unrelated_uri = unrelated_path.as_uri()
+
+      ws = FakeWorkspace(
+        {dep_uri: dep_src, caller_uri: caller_src, unrelated_uri: unrelated_src}
+      )
+      ls = SapphireLanguageServer("test-lsp", "0.1.0", workspace=ws, debounce_ms=0)
+      ls.text_document_publish_diagnostics = MagicMock()
+
+      # Index all three open buffers.
+      validate_source(ls, dep_uri, dep_src)
+      validate_source(ls, caller_uri, caller_src)
+      validate_source(ls, unrelated_uri, unrelated_src)
+      ls.text_document_publish_diagnostics.reset_mock()
+
+      # Changing dep.sp must revalidate caller.sp but NOT unrelated.sp.
+      _revalidate_open_dependents(ls, [dep_uri])
+      published_uris = [
+        call[0][0].uri
+        for call in ls.text_document_publish_diagnostics.call_args_list
+      ]
+      self.assertEqual(published_uris, [caller_uri])
+
+      # Changing unrelated.sp must revalidate neither dep.sp nor caller.sp.
+      ls.text_document_publish_diagnostics.reset_mock()
+      _revalidate_open_dependents(ls, [unrelated_uri])
+      ls.text_document_publish_diagnostics.assert_not_called()
+
+  def test_debounced_did_change_coalesces_bursts_and_save_or_close_cancels(self):
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from sapphire.lsp.server import did_close
+    from testing.test_utils import FakeWorkspace
+
+    async def _exercise():
+      with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        dep_path = root / "dep.sp"
+        caller_path = root / "caller.sp"
+        dep_uri = dep_path.as_uri()
+        caller_uri = caller_path.as_uri()
+
+        dep_v1 = "export { n }\nlet n: int = 1;\n"
+        caller_src = "import dep;\nfunc f(): int { return dep.n; }\n"
+        dep_path.write_text(dep_v1, encoding="utf-8")
+        caller_path.write_text(caller_src, encoding="utf-8")
+
+        ws = FakeWorkspace({dep_uri: dep_v1, caller_uri: caller_src})
+        ls = SapphireLanguageServer(
+          "test-lsp",
+          "0.1.0",
+          workspace=ws,
+          debounce_ms=25.0,
+          dependent_debounce_ms=60.0,
+        )
+        ls.text_document_publish_diagnostics = MagicMock()
+
+        validate_source(ls, dep_uri, dep_v1)
+        validate_source(ls, caller_uri, caller_src)
+        ls.text_document_publish_diagnostics.reset_mock()
+
+        params = MagicMock()
+        params.text_document.uri = dep_uri
+
+        # Rapid burst of 5 did_change calls must coalesce into 1 dep validation
+        # and 1 caller dependent validation.
+        for i in range(5):
+          ws.text_documents[dep_uri].source = f"export {{ n }}\nlet n: int = {i + 2};\n"
+          did_change(ls, params)
+
+        self.assertEqual(ls.text_document_publish_diagnostics.call_count, 0)
+        await asyncio.sleep(0.04)
+        # dep.sp validated once; caller.sp still waiting on dependent debounce.
+        uris_mid = [
+          call[0][0].uri
+          for call in ls.text_document_publish_diagnostics.call_args_list
+        ]
+        self.assertEqual(uris_mid, [dep_uri])
+
+        await asyncio.sleep(0.05)
+        uris_after = [
+          call[0][0].uri
+          for call in ls.text_document_publish_diagnostics.call_args_list
+        ]
+        self.assertEqual(uris_after, [dep_uri, caller_uri])
+
+        # did_save cancels a pending debounce timer and validates immediately.
+        ls.text_document_publish_diagnostics.reset_mock()
+        ws.text_documents[dep_uri].source = "export { n }\nlet n: int = 99;\n"
+        did_change(ls, params)
+        self.assertEqual(ls.text_document_publish_diagnostics.call_count, 0)
+        did_save(ls, params)
+        uris_save = [
+          call[0][0].uri
+          for call in ls.text_document_publish_diagnostics.call_args_list
+        ]
+        self.assertEqual(uris_save, [dep_uri, caller_uri])
+
+        # Wait past debounce window to ensure cancelled timer does not double-fire.
+        await asyncio.sleep(0.05)
+        self.assertEqual(ls.text_document_publish_diagnostics.call_count, 2)
+
+        # did_close cancels a pending debounce timer and emits only empty diags.
+        ls.text_document_publish_diagnostics.reset_mock()
+        did_change(ls, params)
+        del ws.text_documents[dep_uri]
+        did_close(ls, params)
+        await asyncio.sleep(0.05)
+        self.assertEqual(ls.text_document_publish_diagnostics.call_count, 1)
+        self.assertEqual(
+          ls.text_document_publish_diagnostics.call_args[0][0].diagnostics, []
+        )
+        ls.cancel_all_pending_timers()
+
+    asyncio.run(_exercise())
+
+  def test_validate_source_syntax_error_fast_path_publishes_early_and_skips_reencode(
+    self,
+  ):
+    from sapphire.lsp.semantic_tokens import SemanticTokensTypeChecker
+
+    doc_uri = "file:///fast_path_syntax.sp"
+    valid_src = "struct Counter { var value: int; }\nfunc f(): int { return 1; }\n"
+    broken_src = (
+      "struct Counter { var value: int; }\n"
+      "struct NewlyTyped { var n: int; }\n"
+      "func f(): int { let x = ; }\n"
+    )
+
+    validate_source(self.ls, doc_uri, valid_src)
+    cached_tokens = list(self.ls.tokens_cache[doc_uri])
+    self.ls.text_document_publish_diagnostics.reset_mock()
+
+    events: list[str] = []
+    orig_check = SemanticTokensTypeChecker.check
+
+    def _record_publish(params):
+      events.append("publish")
+
+    def _record_check(checker_self, ast):
+      events.append("check")
+      return orig_check(checker_self, ast)
+
+    self.ls.text_document_publish_diagnostics.side_effect = _record_publish
+    with (
+      patch.object(SemanticTokensTypeChecker, "check", autospec=True, side_effect=_record_check),
+      patch(
+        "sapphire.lsp.server.encode_semantic_tokens",
+        side_effect=AssertionError("should not re-encode cached tokens"),
+      ),
+    ):
+      validate_source(self.ls, doc_uri, broken_src)
+
+    # Syntax diagnostics must be published BEFORE partial semantic recovery.
+    self.assertEqual(events, ["publish", "check"])
+    self.ls.text_document_publish_diagnostics.assert_called_once()
+    pub = self.ls.text_document_publish_diagnostics.call_args[0][0]
+    self.assertGreater(len(pub.diagnostics), 0)
+    self.assertEqual(pub.diagnostics[0].source, "sapphire-parser")
+    self.assertTrue(self.ls.store.has_syntax_errors(doc_uri))
+    self.assertEqual(self.ls.tokens_cache[doc_uri], cached_tokens)
+    # New declarations in the broken buffer are still indexed for completion/hints.
+    self.assertIsNotNone(
+      self.ls.symbol_table_cache[doc_uri].lookup_type("NewlyTyped")
+    )
+
+    # Fixing the syntax error clears the flag and refreshes diagnostics.
+    self.ls.text_document_publish_diagnostics.reset_mock()
+    self.ls.text_document_publish_diagnostics.side_effect = None
+    validate_source(self.ls, doc_uri, valid_src)
+    self.assertFalse(self.ls.store.has_syntax_errors(doc_uri))
+    self.assertEqual(
+      self.ls.text_document_publish_diagnostics.call_args[0][0].diagnostics, []
+    )
+
+  def test_preload_module_dependencies_reuses_imported_sessions(self):
+    import tempfile
+    from pathlib import Path
+
+    from testing.test_utils import FakeWorkspace
+
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      dep_path = root / "helper.sp"
+      main_path = root / "main.sp"
+      dep_src = "export { get_num }\nfunc get_num(): int { return 5; }\n"
+      main_src = "import helper;\nfunc run(): int { return helper.get_num(); }\n"
+      dep_path.write_text(dep_src, encoding="utf-8")
+      main_path.write_text(main_src, encoding="utf-8")
+
+      main_uri = main_path.as_uri()
+      dep_uri = dep_path.as_uri()
+      ws = FakeWorkspace({main_uri: main_src})
+      ls = SapphireLanguageServer("test-lsp", "0.1.0", workspace=ws, debounce_ms=0)
+      ls.text_document_publish_diagnostics = MagicMock()
+
+      # On cold open, `_preload_module_dependencies` should reuse the session
+      # already checked by `ImportLoaderMixin` without re-parsing `helper.sp`
+      # via `sapphire.lsp.server.parse_source`.
+      from sapphire.parser.parse_utils import parse_source as real_parse_source
+
+      with patch(
+        "sapphire.lsp.server.parse_source", side_effect=real_parse_source
+      ) as mock_server_parse:
+        validate_source(ls, main_uri, main_src)
+        self.assertEqual(mock_server_parse.call_count, 1)
+      self.assertIn(dep_uri, ls.ast_cache)
+      self.assertIn(dep_uri, ls.symbol_table_cache)
+
+  def test_ast_builder_syntax_error_and_debounce_edge_guards(self):
+    from sapphire.lsp.server import (
+      _run_debounced_validation,
+      _schedule_dependent_revalidation,
+      did_change_watched_files,
+    )
+    from testing.test_utils import FakeWorkspace
+
+    # 1. F-string empty interpolation raises SapphireSyntaxError inside
+    # ASTBuilder (exercising `_syntax_error_to_diagnostic` and late publish).
+    uri = "file:///fstring_err.sp"
+    self.ls.text_document_publish_diagnostics.reset_mock()
+    validate_source(self.ls, uri, 'func f() { let s = f"bad {}"; }\n')
+    self.ls.text_document_publish_diagnostics.assert_called_once()
+    diag = self.ls.text_document_publish_diagnostics.call_args[0][0].diagnostics[0]
+    self.assertEqual(diag.code, "E_SYNTAX")
+    self.assertEqual(diag.source, "sapphire-parser")
+
+    # 2. Debounce helper edge guards: empty uris, zero remaining delay, stale
+    # generation, closed document, missing document, active timer cancel, and
+    # did_change_watched_files flush.
+    ws = FakeWorkspace({uri: "func ok() {}\n"})
+    ls = SapphireLanguageServer(
+      "test-lsp",
+      "0.1.0",
+      workspace=ws,
+      debounce_ms=50.0,
+      dependent_debounce_ms=50.0,
+    )
+    ls.text_document_publish_diagnostics = MagicMock()
+    _schedule_dependent_revalidation(ls, [""])
+    _schedule_dependent_revalidation(ls, [uri])
+
+    # Stale generation no-op
+    gen = ls.bump_generation(uri)
+    _run_debounced_validation(ls, uri, gen - 1)
+    ls.text_document_publish_diagnostics.assert_not_called()
+
+    # Closed document no-op
+    _run_debounced_validation(ls, "file:///closed.sp", 0)
+    ls.text_document_publish_diagnostics.assert_not_called()
+
+    # Missing document KeyError handled gracefully
+    bad_ws = MagicMock()
+    bad_ws.text_documents = {uri: MagicMock(uri=uri, source="")}
+    bad_ws.get_text_document.side_effect = KeyError(uri)
+    ls_err = SapphireLanguageServer("test-lsp", "0.1.0", workspace=bad_ws)
+    ls_err.text_document_publish_diagnostics = MagicMock()
+    _run_debounced_validation(ls_err, uri, 0)
+    ls_err.text_document_publish_diagnostics.assert_not_called()
+
+    # cancel_all_pending_timers cancels active handles cleanly
+    fake_handle = MagicMock()
+    ls._pending_validation_timers[uri] = fake_handle
+    ls.cancel_all_pending_timers()
+    fake_handle.cancel.assert_called_once()
+
+    # did_change_watched_files flushes pending dependents
+    change = MagicMock()
+    change.uri = "file:///dep.sp"
+    watched_params = MagicMock()
+    watched_params.changes = [change]
+    did_change_watched_files(ls, watched_params)
+
 
 if __name__ == "__main__":
   unittest.main()

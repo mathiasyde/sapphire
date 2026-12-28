@@ -7,7 +7,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-from antlr4 import CommonTokenStream, InputStream
 from lsprotocol.types import (
   Position,
   PrepareRenameParams,
@@ -59,8 +58,7 @@ from sapphire.parser.ast import (
 )
 from sapphire.parser.ast_builder import ASTBuilder
 from sapphire.parser.ast_walker import iter_child_nodes
-from sapphire.parser.gen.SapphireLexer import SapphireLexer
-from sapphire.parser.gen.SapphireParser import SapphireParser
+from sapphire.parser.parse_utils import parse_source
 from sapphire.semantics.symbol_table import StructType
 
 _IDENTIFIER_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
@@ -489,13 +487,9 @@ class RenameProvider:
     )
 
     try:
-      stream = InputStream(source)
-      lexer = SapphireLexer(stream)
-      lexer.removeErrorListeners()
-      parser = SapphireParser(CommonTokenStream(lexer))
-      parser.removeErrorListeners()
-      tree = parser.program()
-      if parser.getNumberOfSyntaxErrors() > 0:
+      parse_res = parse_source(source)
+      tree = parse_res.tree
+      if parse_res.parser.getNumberOfSyntaxErrors() > 0:
         return False
       ast = ASTBuilder().visit(tree)
       if not isinstance(ast, ProgramNode):

@@ -94,12 +94,15 @@ document changes in real time, serving the following primary features:
 
 ## Diagnostics
 
-To ensure a smooth editor experience, when a syntax error is introduced
-temporarily during active typing:
-- The server will report the syntax error diagnostics immediately.
-- The server caches the last successfully resolved semantic token highlights
-  and keeps displaying them, preventing the entire editor's syntax coloring
-  from flashing or collapsing.
+To ensure a smooth editor experience during active typing:
+- `didChange` validation is debounced (default `150 ms`, configurable via
+  `sapphire lsp --debounce-ms`) with generation cancellation so rapid keystroke
+  bursts coalesce into a single check; `didSave` flushes immediately.
+- Open-dependent revalidation uses the reverse-import dependency graph in
+  `WorkspaceStore`, skipping unrelated open tabs.
+- When a syntax error is introduced temporarily, the server publishes parser
+  diagnostics immediately and preserves the last successfully resolved semantic
+  token highlights so syntax coloring does not flash or collapse.
 
 ## Development
 

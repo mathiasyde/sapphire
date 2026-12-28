@@ -5,12 +5,12 @@ Extracted from `sapphire/semantics/declaration_pass.py`.
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import os
 from dataclasses import fields as dataclass_fields
 from pathlib import Path
 from typing import Any, ClassVar
-
-from antlr4 import CommonTokenStream, InputStream
 
 try:
   from pygls.uris import from_fs_path
@@ -29,8 +29,7 @@ from sapphire.parser.ast import (
 )
 from sapphire.parser.ast_builder import ASTBuilder
 from sapphire.parser.error_listener import CustomErrorListener
-from sapphire.parser.gen.SapphireLexer import SapphireLexer
-from sapphire.parser.gen.SapphireParser import SapphireParser
+from sapphire.parser.parse_utils import parse_source
 from sapphire.semantics.module_resolver import resolve_module_path
 from sapphire.semantics.symbol_table import (
   EnumType,
@@ -47,6 +46,9 @@ from sapphire.semantics.symbol_table import (
 class ImportLoaderMixin:
   """Loads, caches, and validates imported Sapphire modules."""
 
+  _MAX_PARSED_AST_CACHE: ClassVar[int] = 256
+  _MAX_OVERRIDE_CACHE: ClassVar[int] = 128
+
   # Cache of clean, cycle-free parsed and typechecked modules on disk:
   # abs_file_path -> (mtime, file_size, exports_dict, dep_stats)
   _module_cache: ClassVar[dict[str, Any]] = {}
@@ -54,52 +56,255 @@ class ImportLoaderMixin:
   # referenced by exported `StructType`/`TraitType` AST nodes so repeated MIR
   # lowerings never re-parse a mismatched AST copy with divergent node `id()`s.
   _session_cache: ClassVar[dict[str, tuple[ProgramNode, str, Any]]] = {}
+  # Clean, unmutated parsed AST templates keyed by `abs_file_path ->
+  # (blake2b_digest, ProgramNode)`. Used so generic-exporting modules skip
+  # ANTLR lex/parse/ASTBuilder while still isolating per-caller monomorphization
+  # via `copy.deepcopy`.
+  _parsed_ast_cache: ClassVar[dict[str, tuple[bytes, ProgramNode]]] = {}
+  # Content-hash cache for imports involving open-buffer `source_overrides` so
+  # unchanged open tabs in the LSP avoid full re-checks without polluting the
+  # on-disk `_module_cache`.
+  _override_module_cache: ClassVar[dict[str, Any]] = {}
+  _override_session_cache: ClassVar[dict[str, tuple[ProgramNode, str, Any]]] = (
+    {}
+  )
 
   @classmethod
   def clear_cache(cls) -> None:
-    """Clears the cached imported module declarations and sessions."""
+    """Clears all cached imported module declarations, ASTs, and sessions."""
     cls._module_cache.clear()
     cls._session_cache.clear()
+    cls._parsed_ast_cache.clear()
+    cls._override_module_cache.clear()
+    cls._override_session_cache.clear()
+
+  @staticmethod
+  def _content_digest(text: str) -> bytes:
+    """Returns a fast 16-byte blake2b digest of *text*."""
+    return hashlib.blake2b(text.encode("utf-8"), digest_size=16).digest()
+
+  @classmethod
+  def _effective_fingerprint(
+    cls,
+    path: str,
+    source_overrides: dict[str, str] | None,
+    mtime: int | None = None,
+    fsize: int | None = None,
+  ) -> tuple[Any, ...] | None:
+    """Returns a cache fingerprint for *path* honoring open-buffer overrides."""
+    override_code = cls._lookup_source_override(source_overrides, path)
+    if override_code is not None:
+      return ("override", cls._content_digest(override_code))
+    if mtime is None or fsize is None:
+      try:
+        st = Path(path).stat()
+        mtime, fsize = st.st_mtime_ns, st.st_size
+      except OSError:
+        return None
+    return ("disk", mtime, fsize)
 
   @classmethod
   def _restore_cached_sessions(
-    cls, checker: Any, mod_file_path: str, dep_stats: dict[str, Any]
+    cls,
+    checker: Any,
+    mod_file_path: str,
+    dep_stats: dict[str, Any],
+    *,
+    prefer_override: bool = False,
   ) -> None:
-    """Populates `checker._imported_module_sessions` from `_session_cache`."""
-    cached = cls._session_cache.get(mod_file_path)
+    """Populates `checker._imported_module_sessions` from session caches."""
+    primary = (
+      cls._override_session_cache if prefer_override else cls._session_cache
+    )
+    fallback = cls._session_cache if prefer_override else None
+    cached = primary.get(mod_file_path) or (
+      fallback.get(mod_file_path) if fallback is not None else None
+    )
     if cached is not None:
       checker._imported_module_sessions.setdefault(mod_file_path, cached)
     for dep_path in dep_stats:
-      dep_session = cls._session_cache.get(dep_path)
+      dep_session = primary.get(dep_path) or (
+        fallback.get(dep_path) if fallback is not None else None
+      )
       if dep_session is not None:
         checker._imported_module_sessions.setdefault(dep_path, dep_session)
 
   @classmethod
   def _store_cached_sessions(
-    cls, checker: Any, mod_file_path: str, dep_stats: dict[str, Any]
+    cls,
+    checker: Any,
+    mod_file_path: str,
+    dep_stats: dict[str, Any],
+    *,
+    target_cache: dict[str, tuple[ProgramNode, str, Any]] | None = None,
   ) -> None:
-    """Records checked sessions alongside `_module_cache` entries."""
+    """Records checked sessions alongside module cache entries."""
+    dest = cls._session_cache if target_cache is None else target_cache
     sessions = checker._imported_module_sessions
     if mod_file_path in sessions:
-      cls._session_cache[mod_file_path] = sessions[mod_file_path]
+      dest[mod_file_path] = sessions[mod_file_path]
     for dep_path in dep_stats:
       if dep_path in sessions:
-        cls._session_cache[dep_path] = sessions[dep_path]
+        dest[dep_path] = sessions[dep_path]
+
+  @classmethod
+  def _try_disk_cache_hit(
+    cls,
+    checker: Any,
+    mod_file_path: str,
+    mod_sym: ModuleSymbol,
+    is_std_testing: bool,
+    source_overrides: dict[str, str] | None,
+    has_overrides: bool,
+    mtime: int | None,
+    fsize: int | None,
+    resolved_dep_stats: dict[str, tuple[int, int]],
+  ) -> bool:
+    """Attempts an mtime/size cache hit against the on-disk `_module_cache`."""
+    cached_entry = cls._module_cache.get(mod_file_path)
+    if cached_entry is None:
+      return False
+    cache_blocked_by_override = bool(
+      has_overrides
+      and source_overrides
+      and (
+        cls._has_source_override(source_overrides, mod_file_path)
+        or (
+          len(cached_entry) > 3
+          and any(
+            cls._has_source_override(source_overrides, dep_path)
+            for dep_path in cached_entry[3]
+          )
+        )
+      )
+    )
+    if (
+      not cache_blocked_by_override
+      and mtime is not None
+      and fsize is not None
+      and cls._is_cache_entry_valid(cached_entry, mtime, fsize)
+      and not cls._exports_have_generic_struct(cached_entry[2])
+    ):
+      mod_sym.exports.update(cached_entry[2])
+      resolved_dep_stats[mod_file_path] = (mtime, fsize)
+      dep_stats = cached_entry[3] if len(cached_entry) > 3 else {}
+      resolved_dep_stats.update(dep_stats)
+      cls._restore_cached_sessions(checker, mod_file_path, dep_stats)
+      if is_std_testing:
+        mod_sym.exports["TestCase"] = checker.symbol_table.testcase_trait
+      return True
+    if not cache_blocked_by_override:
+      cls._module_cache.pop(mod_file_path, None)
+      cls._session_cache.pop(mod_file_path, None)
+    return False
+
+  @classmethod
+  def _try_override_cache_hit(
+    cls,
+    checker: Any,
+    mod_file_path: str,
+    mod_sym: ModuleSymbol,
+    is_std_testing: bool,
+    source_overrides: dict[str, str] | None,
+    mtime: int | None,
+    fsize: int | None,
+    resolved_dep_stats: dict[str, tuple[int, int]],
+  ) -> bool:
+    """Attempts a content-hash cache hit for an open-buffer module graph."""
+    cached = cls._override_module_cache.get(mod_file_path)
+    if cached is None:
+      return False
+    cached_fp, dep_fps, exports, dep_stats = cached
+    cur_fp = cls._effective_fingerprint(
+      mod_file_path, source_overrides, mtime, fsize
+    )
+    if (
+      cur_fp is None
+      or cur_fp != cached_fp
+      or cls._exports_have_generic_struct(exports)
+      or any(
+        cls._effective_fingerprint(dep_path, source_overrides) != exp_fp
+        for dep_path, exp_fp in dep_fps.items()
+      )
+    ):
+      cls._override_module_cache.pop(mod_file_path, None)
+      cls._override_session_cache.pop(mod_file_path, None)
+      return False
+
+    mod_sym.exports.update(exports)
+    if mtime is not None and fsize is not None:
+      resolved_dep_stats[mod_file_path] = (mtime, fsize)
+    resolved_dep_stats.update(dep_stats)
+    cls._restore_cached_sessions(
+      checker, mod_file_path, dep_stats, prefer_override=True
+    )
+    if is_std_testing:
+      mod_sym.exports["TestCase"] = checker.symbol_table.testcase_trait
+    return True
+
+  @classmethod
+  def _store_override_cache(
+    cls,
+    checker: Any,
+    mod_file_path: str,
+    source_overrides: dict[str, str] | None,
+    mtime: int | None,
+    fsize: int | None,
+    computed_exports: dict[str, Any],
+    sub_deps: dict[str, Any],
+  ) -> None:
+    """Stores a clean open-buffer module result keyed by fingerprints."""
+    self_fp = cls._effective_fingerprint(
+      mod_file_path, source_overrides, mtime, fsize
+    )
+    if self_fp is None:
+      return
+    dep_fps: dict[str, tuple[Any, ...]] = {}
+    for dep_path in sub_deps:
+      dep_fp = cls._effective_fingerprint(dep_path, source_overrides)
+      if dep_fp is None:
+        return
+      dep_fps[dep_path] = dep_fp
+    if (
+      mod_file_path not in cls._override_module_cache
+      and len(cls._override_module_cache) >= cls._MAX_OVERRIDE_CACHE
+    ):
+      oldest = next(iter(cls._override_module_cache))
+      cls._override_module_cache.pop(oldest, None)
+      cls._override_session_cache.pop(oldest, None)
+    cls._override_module_cache[mod_file_path] = (
+      self_fp,
+      dep_fps,
+      dict(computed_exports),
+      dict(sub_deps),
+    )
+    cls._store_cached_sessions(
+      checker,
+      mod_file_path,
+      sub_deps,
+      target_cache=cls._override_session_cache,
+    )
 
   @classmethod
   def _maybe_cache_imported_module(
     cls,
     checker: Any,
     mod_file_path: str,
-    mtime: int,
-    fsize: int,
+    mtime: int | None,
+    fsize: int | None,
     computed_exports: dict[str, Any],
     mod_errors: list[str],
     sub_deps: dict[str, Any],
     sub_hit_cycle: bool,
     source_overrides: dict[str, str] | None,
   ) -> None:
-    """Caches clean, cycle-free non-generic on-disk modules and sessions."""
+    """Caches clean, cycle-free non-generic modules (on-disk or open-buffer)."""
+    if (
+      mod_errors
+      or sub_hit_cycle
+      or cls._exports_have_generic_struct(computed_exports)
+    ):
+      return
     used_override = bool(
       source_overrides
       and (
@@ -110,12 +315,18 @@ class ImportLoaderMixin:
         )
       )
     )
-    if (
-      not used_override
-      and not mod_errors
-      and not sub_hit_cycle
-      and not cls._exports_have_generic_struct(computed_exports)
-    ):
+    if used_override:
+      cls._store_override_cache(
+        checker,
+        mod_file_path,
+        source_overrides,
+        mtime,
+        fsize,
+        computed_exports,
+        sub_deps,
+      )
+      return
+    if mtime is not None and fsize is not None:
       cls._module_cache[mod_file_path] = (
         mtime,
         fsize,
@@ -280,6 +491,82 @@ class ImportLoaderMixin:
           computed_exports[export_name] = exp
     return computed_exports
 
+  @classmethod
+  def _get_or_parse_ast(
+    cls, target_file: str, mod_file_path: str, sub_code: str
+  ) -> tuple[ProgramNode | None, list[str], list[Diagnostic]]:
+    """Returns a fresh AST for *sub_code*, reusing cached parsed templates."""
+    digest = cls._content_digest(sub_code)
+    cached = cls._parsed_ast_cache.get(mod_file_path)
+    if cached is not None and cached[0] == digest:
+      # Deep-copy the cached template so per-caller monomorphization never
+      # mutates shared AST declarations across compilations.
+      return copy.deepcopy(cached[1]), [], []
+
+    err_listener = CustomErrorListener(
+      file_path=target_file, source_content=sub_code, quiet=True
+    )
+    sub_tree = parse_source(sub_code, error_listener=err_listener).tree
+    mod_errors: list[str] = list(err_listener.error_messages)
+    mod_diagnostics: list[Diagnostic] = [
+      d for d in err_listener.diagnostics if d.severity != "warning"
+    ]
+    if err_listener.errors != 0:
+      return None, mod_errors, mod_diagnostics
+
+    sub_ast: ProgramNode | None = None
+    try:
+      built = ASTBuilder().visit(sub_tree)
+      if isinstance(built, ProgramNode):
+        sub_ast = built
+    except (SapphireSyntaxError, SyntaxError) as syn_err:
+      err_msg = (
+        syn_err.message
+        if isinstance(syn_err, SapphireSyntaxError)
+        else str(syn_err)
+      )
+      err_line = (
+        syn_err.line if isinstance(syn_err, SapphireSyntaxError) else None
+      )
+      err_col = (
+        syn_err.column if isinstance(syn_err, SapphireSyntaxError) else None
+      )
+      mod_diagnostics.append(
+        Diagnostic(
+          severity="error",
+          code="E_SYNTAX",
+          message=err_msg,
+          file_path=target_file,
+          line=err_line,
+          column=err_col,
+        )
+      )
+      mod_errors.append(
+        format_diagnostic(
+          error_type="Syntax Error",
+          message=err_msg,
+          file_path=target_file,
+          line=err_line,
+          column=err_col,
+          source_content=sub_code,
+          code="E_SYNTAX",
+        )
+      )
+      return None, mod_errors, mod_diagnostics
+
+    if sub_ast is not None:
+      mod_uri = from_fs_path(mod_file_path)
+      if mod_uri:
+        cls._mark_file_uri(sub_ast, mod_uri)
+      if (
+        mod_file_path not in cls._parsed_ast_cache
+        and len(cls._parsed_ast_cache) >= cls._MAX_PARSED_AST_CACHE
+      ):
+        oldest = next(iter(cls._parsed_ast_cache))
+        cls._parsed_ast_cache.pop(oldest, None)
+      cls._parsed_ast_cache[mod_file_path] = (digest, copy.deepcopy(sub_ast))
+    return sub_ast, mod_errors, mod_diagnostics
+
   @staticmethod
   def _parse_and_check_imported_module(
     target_file: str,
@@ -296,104 +583,50 @@ class ImportLoaderMixin:
     and
     cycle flag.
     """
-    err_listener = CustomErrorListener(
-      file_path=target_file, source_content=sub_code, quiet=True
+    sub_ast, mod_errors, mod_diagnostics = ImportLoaderMixin._get_or_parse_ast(
+      target_file, mod_file_path, sub_code
     )
-    sub_lexer = SapphireLexer(InputStream(sub_code))
-    sub_lexer.removeErrorListeners()
-    sub_lexer.addErrorListener(err_listener)
-    sub_parser = SapphireParser(CommonTokenStream(sub_lexer))
-    sub_parser.removeErrorListeners()
-    sub_parser.addErrorListener(err_listener)
-    sub_tree = sub_parser.program()
-
-    mod_errors: list[str] = list(err_listener.error_messages)
-    mod_diagnostics: list[Diagnostic] = [
-      d for d in err_listener.diagnostics if d.severity != "warning"
-    ]
     computed_exports: dict[str, Any] = {}
     sub_deps: dict[str, tuple[int, int]] = {}
     sub_hit_cycle = False
 
-    if err_listener.errors == 0:
-      sub_ast = None
+    if sub_ast is not None:
+      from sapphire.semantics.type_checker import TypeChecker
+
+      sub_checker: Any = TypeChecker(
+        source_file_path=target_file,
+        source_content=sub_code,
+        source_overrides=source_overrides,
+      )
+      sub_checker._checked_import_results = checked_results
+      sub_checker._active_import_stack = active_stack
+      if checked_diagnostics is not None:
+        sub_checker._checked_import_diagnostics = checked_diagnostics
+      if module_sessions is not None:
+        sub_checker._imported_module_sessions = module_sessions
+
+      active_stack.add(mod_file_path)
       try:
-        sub_ast = ASTBuilder().visit(sub_tree)
-      except (SapphireSyntaxError, SyntaxError) as syn_err:
-        err_msg = (
-          syn_err.message
-          if isinstance(syn_err, SapphireSyntaxError)
-          else str(syn_err)
-        )
-        err_line = (
-          syn_err.line if isinstance(syn_err, SapphireSyntaxError) else None
-        )
-        err_col = (
-          syn_err.column if isinstance(syn_err, SapphireSyntaxError) else None
-        )
-        mod_diagnostics.append(
-          Diagnostic(
-            severity="error",
-            code="E_SYNTAX",
-            message=err_msg,
-            file_path=target_file,
-            line=err_line,
-            column=err_col,
-          )
-        )
-        mod_errors.append(
-          format_diagnostic(
-            error_type="Syntax Error",
-            message=err_msg,
-            file_path=target_file,
-            line=err_line,
-            column=err_col,
-            source_content=sub_code,
-            code="E_SYNTAX",
-          )
-        )
+        sub_checker.check(sub_ast)
+      except SemanticError as sem_err:
+        if not sub_checker.errors and str(sem_err):
+          mod_errors.append(str(sem_err))
+      finally:
+        active_stack.discard(mod_file_path)
 
-      if sub_ast is not None:
-        mod_uri = from_fs_path(mod_file_path)
-        if mod_uri:
-          ImportLoaderMixin._mark_file_uri(sub_ast, mod_uri)
-
-        from sapphire.semantics.type_checker import TypeChecker
-
-        sub_checker: Any = TypeChecker(
-          source_file_path=target_file,
-          source_content=sub_code,
-          source_overrides=source_overrides,
-        )
-        sub_checker._checked_import_results = checked_results
-        sub_checker._active_import_stack = active_stack
-        if checked_diagnostics is not None:
-          sub_checker._checked_import_diagnostics = checked_diagnostics
-        if module_sessions is not None:
-          sub_checker._imported_module_sessions = module_sessions
-
-        active_stack.add(mod_file_path)
-        try:
-          sub_checker.check(sub_ast)
-        except SemanticError as sem_err:
-          if not sub_checker.errors and str(sem_err):
-            mod_errors.append(str(sem_err))
-        finally:
-          active_stack.discard(mod_file_path)
-
-        for err in sub_checker.errors:
-          if err not in mod_errors:
-            mod_errors.append(err)
-        mod_diagnostics.extend(
-          diag for diag in sub_checker.diagnostics if diag.severity != "warning"
-        )
-        sub_deps = dict(sub_checker._resolved_dep_stats)
-        sub_hit_cycle = bool(sub_checker._hit_import_cycle)
-        computed_exports = ImportLoaderMixin._extract_module_exports(
-          sub_checker, sub_ast, mod_sym
-        )
-        if module_sessions is not None and not mod_errors:
-          module_sessions[mod_file_path] = (sub_ast, sub_code, sub_checker)
+      for err in sub_checker.errors:
+        if err not in mod_errors:
+          mod_errors.append(err)
+      mod_diagnostics.extend(
+        diag for diag in sub_checker.diagnostics if diag.severity != "warning"
+      )
+      sub_deps = dict(sub_checker._resolved_dep_stats)
+      sub_hit_cycle = bool(sub_checker._hit_import_cycle)
+      computed_exports = ImportLoaderMixin._extract_module_exports(
+        sub_checker, sub_ast, mod_sym
+      )
+      if module_sessions is not None and not mod_errors:
+        module_sessions[mod_file_path] = (sub_ast, sub_code, sub_checker)
 
     if checked_diagnostics is not None:
       checked_diagnostics[mod_file_path] = mod_diagnostics
@@ -502,47 +735,30 @@ class ImportLoaderMixin:
       mtime = None
       fsize = None
 
-    # 2. Reuse global cross-file module cache when mtime/size and deps match
-    # and neither the module nor its transitive deps have open-buffer overrides.
-    cached_entry = ImportLoaderMixin._module_cache.get(mod_file_path)
-    cache_blocked_by_override = False
-    if (
-      cached_entry is not None
-      and has_overrides
-      and source_overrides
-      and (
-        ImportLoaderMixin._has_source_override(source_overrides, mod_file_path)
-        or (
-          len(cached_entry) > 3
-          and any(
-            ImportLoaderMixin._has_source_override(source_overrides, dep_path)
-            for dep_path in cached_entry[3]
-          )
-        )
-      )
+    # 2. Reuse global on-disk module cache (or content-hash override cache).
+    if ImportLoaderMixin._try_disk_cache_hit(
+      checker,
+      mod_file_path,
+      mod_sym,
+      is_std_testing,
+      source_overrides,
+      has_overrides,
+      mtime,
+      fsize,
+      resolved_dep_stats,
     ):
-      cache_blocked_by_override = True
-    if (
-      cached_entry is not None
-      and not cache_blocked_by_override
-      and mtime is not None
-      and fsize is not None
-      and ImportLoaderMixin._is_cache_entry_valid(cached_entry, mtime, fsize)
-      and not ImportLoaderMixin._exports_have_generic_struct(cached_entry[2])
-    ):
-      mod_sym.exports.update(cached_entry[2])
-      resolved_dep_stats[mod_file_path] = (mtime, fsize)
-      dep_stats = cached_entry[3] if len(cached_entry) > 3 else {}
-      resolved_dep_stats.update(dep_stats)
-      ImportLoaderMixin._restore_cached_sessions(
-        checker, mod_file_path, dep_stats
-      )
-      if is_std_testing:
-        mod_sym.exports["TestCase"] = checker.symbol_table.testcase_trait
       return
-    if cached_entry is not None and not cache_blocked_by_override:
-      ImportLoaderMixin._module_cache.pop(mod_file_path, None)
-      ImportLoaderMixin._session_cache.pop(mod_file_path, None)
+    if has_overrides and ImportLoaderMixin._try_override_cache_hit(
+      checker,
+      mod_file_path,
+      mod_sym,
+      is_std_testing,
+      source_overrides,
+      mtime,
+      fsize,
+      resolved_dep_stats,
+    ):
+      return
 
     # 3. Reuse per-compilation result if already checked in this session.
     if mod_file_path in checked_results:
@@ -612,6 +828,7 @@ class ImportLoaderMixin:
     if mtime is not None and fsize is not None:
       resolved_dep_stats[mod_file_path] = (mtime, fsize)
       resolved_dep_stats.update(sub_deps)
+    if (mtime is not None and fsize is not None) or has_overrides:
       ImportLoaderMixin._maybe_cache_imported_module(
         checker,
         mod_file_path,

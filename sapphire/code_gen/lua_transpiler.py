@@ -18,6 +18,8 @@ from sapphire.code_gen.base_transpiler import (
 )
 from sapphire.code_gen.lua_decl_emitter import LuaDeclMixin
 from sapphire.code_gen.lua_expr_emitter import LuaExprMixin
+from sapphire.code_gen.lua_impl_emitter import LuaImplMixin
+from sapphire.code_gen.lua_match_emitter import LuaMatchMixin
 from sapphire.code_gen.lua_runtime import (
   LUA_DEV_RELOAD_WATCHER,
   LUA_RUNTIME_PREAMBLE,
@@ -103,8 +105,6 @@ LUA_RESERVED_WORDS = {
 }
 
 
-
-
 @TranspilerRegistry.register(
   aliases=["lua", "lua5.1", "love2d", "love"],
   display_name="Lua 5.1",
@@ -112,8 +112,10 @@ LUA_RESERVED_WORDS = {
 )
 class LuaTranspiler(
   LuaStmtMixin,  # pyright: ignore[reportGeneralTypeIssues]
+  LuaMatchMixin,  # pyright: ignore[reportGeneralTypeIssues]
   LuaExprMixin,  # pyright: ignore[reportGeneralTypeIssues]
   LuaDeclMixin,  # pyright: ignore[reportGeneralTypeIssues]
+  LuaImplMixin,  # pyright: ignore[reportGeneralTypeIssues]
   BaseTranspiler,
 ):
   """AST visitor to transpile Sapphire code to Lua 5.1."""

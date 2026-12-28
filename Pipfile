@@ -30,6 +30,7 @@ check-samples = "python -m unittest sapphire/code_gen/samples_compilation_test.p
 coverage = "python tools/parallel_test.py --coverage --fail-under=94 --html"
 coverage-ci = "python tools/parallel_test.py --coverage --fail-under=94"
 coverage-diff = "python tools/diff_coverage.py --fail-under=95"
+coverage-diff-fast = "sh -c 'python tools/parallel_test.py --coverage --changed-from origin/main && python tools/diff_coverage.py --base origin/main --fail-under=95'"
 coverage-lua = "python tools/lua_coverage.py --fail-under=95"
 coverage-rust = "python -m tools.rust_coverage --mode merged --fail-under-lines 83 --fail-under-runtime 90"
 coverage-rust-diff = "python -m tools.rust_diff_coverage --lcov compiler/target/lcov.info --fail-under=90"

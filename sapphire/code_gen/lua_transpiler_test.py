@@ -52,13 +52,9 @@ class TestLuaTranspiler(unittest.TestCase):
 
   def _transpile(self, code: str) -> str:
     """Helper to parse Sapphire code string and return transpiled Lua code."""
-    input_stream = InputStream(code)
-    lexer = SapphireLexer(input_stream)
-    lexer.removeErrorListeners()
-    stream = CommonTokenStream(lexer)
-    parser = SapphireParser(stream)
-    parser.removeErrorListeners()
-    tree = parser.program()
+    from sapphire.parser.parse_utils import parse_source as parse_sll_ll
+
+    tree = parse_sll_ll(code).tree
 
     builder = ASTBuilder()
     ast = builder.visit(tree)
@@ -3983,17 +3979,17 @@ class TestLuaPreReleaseBugFixes(unittest.TestCase):
   """Runtime regression tests for Phase 4 Wave 4A Lua codegen & runtime fixes."""
 
   def _transpile_checked(self, code: str) -> str:
-    lexer = SapphireLexer(InputStream(code))
-    stream = CommonTokenStream(lexer)
-    parser = SapphireParser(stream)
-    tree = parser.program()
-    ast = ASTBuilder().visit(tree)
+    from sapphire.parser.parse_utils import parse_source as parse_sll_ll
+
+    ast = ASTBuilder().visit(parse_sll_ll(code).tree)
     checker = TypeChecker()
     checker.check(ast)
     self.assertFalse(checker.errors, f"Semantic errors: {checker.errors}")
     return LuaTranspiler(semantic_context=checker.context).transpile(ast)
 
   def _run_sp(self, code: str) -> str:
+    from sapphire.parser.parse_utils import parse_source as parse_sll_ll
+
     lua_bin = (
       shutil.which("lua")
       or shutil.which("luajit")
@@ -4002,11 +3998,7 @@ class TestLuaPreReleaseBugFixes(unittest.TestCase):
     )
     if not lua_bin:
       self.skipTest("Lua interpreter not found on PATH")
-    lexer = SapphireLexer(InputStream(code))
-    stream = CommonTokenStream(lexer)
-    parser = SapphireParser(stream)
-    tree = parser.program()
-    ast = ASTBuilder().visit(tree)
+    ast = ASTBuilder().visit(parse_sll_ll(code).tree)
     checker = TypeChecker()
     checker.check(ast)
     self.assertFalse(checker.errors, f"Semantic errors: {checker.errors}")

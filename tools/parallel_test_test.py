@@ -237,6 +237,144 @@ class TestParallelTestRunner(unittest.TestCase):
     self.assertEqual(mock_fin.call_args.kwargs["fail_under"], 93.0)
     self.assertTrue(mock_fin.call_args.kwargs["generate_html"])
 
+  def test_order_test_files_includes_native_and_fuzz_heavy_modules(self):
+    sample = [
+      "sapphire/common/errors_test.py",
+      "tools/diff_compiler_test.py",
+      "testing/e2e/native_e2e_test.py",
+      "testing/e2e/fuzz_diff_test.py",
+      "sapphire/parser/parse_utils_test.py",
+    ]
+    ordered = _order_test_files(sample)
+    self.assertEqual(ordered[-1], "sapphire/common/errors_test.py")
+    self.assertEqual(ordered[0], "testing/e2e/fuzz_diff_test.py")
+
+  def test_resolve_target_files_handles_files_dirs_and_missing_paths(self):
+    with tempfile.TemporaryDirectory() as tmp_dir:
+      sub = os.path.join(tmp_dir, "pkg")
+      os.makedirs(sub)
+      t1 = os.path.join(sub, "alpha_test.py")
+      t2 = os.path.join(sub, "beta_test.py")
+      open(t1, "w", encoding="utf-8").close()
+      open(t2, "w", encoding="utf-8").close()
+      with patch.object(parallel_test, "_REPO_ROOT", tmp_dir):
+        self.assertEqual(
+          parallel_test._resolve_target_files(["pkg"]),
+          ["pkg/alpha_test.py", "pkg/beta_test.py"],
+        )
+        self.assertEqual(
+          parallel_test._resolve_target_files([t1]),
+          ["pkg/alpha_test.py"],
+        )
+        with self.assertRaises(FileNotFoundError):
+          parallel_test._resolve_target_files(["pkg/nonexistent_test.py"])
+
+  def test_git_changed_paths_and_changed_test_discovery(self):
+    diff_ok = MagicMock(
+      returncode=0,
+      stdout=(
+        "sapphire/code_gen/python_stmt_lifting.py\n"
+        "tools/parallel_test.py\n"
+        "docs/README.md\n"
+      ),
+      stderr="",
+    )
+    untracked_ok = MagicMock(
+      returncode=0,
+      stdout="sapphire/parser/parse_utils_test.py\n",
+      stderr="",
+    )
+    with patch.object(
+      parallel_test.subprocess, "run", side_effect=[diff_ok, untracked_ok]
+    ):
+      paths = parallel_test._git_changed_paths("origin/main")
+    self.assertEqual(
+      paths,
+      [
+        "docs/README.md",
+        "sapphire/code_gen/python_stmt_lifting.py",
+        "sapphire/parser/parse_utils_test.py",
+        "tools/parallel_test.py",
+      ],
+    )
+
+    all_tests = [
+      "sapphire/code_gen/python_transpiler_test.py",
+      "sapphire/code_gen/samples_compilation_test.py",
+      "sapphire/parser/parse_utils_test.py",
+      "tools/parallel_test_test.py",
+    ]
+    with patch.object(parallel_test, "_git_changed_paths", return_value=paths):
+      selected = parallel_test._discover_changed_test_files(
+        "origin/main", all_tests
+      )
+    self.assertEqual(
+      selected,
+      [
+        "sapphire/code_gen/python_transpiler_test.py",
+        "sapphire/parser/parse_utils_test.py",
+        "tools/parallel_test_test.py",
+      ],
+    )
+
+    diff_fail = MagicMock(returncode=128, stdout="", stderr="bad revision")
+    with patch.object(parallel_test.subprocess, "run", return_value=diff_fail):
+      with self.assertRaises(RuntimeError):
+        parallel_test._git_changed_paths("bad-ref")
+
+  def test_main_targets_changed_from_empty_and_missing_target_errors(self):
+    with patch.object(
+      parallel_test, "_discover_changed_test_files", return_value=[]
+    ):
+      rc_empty = parallel_test.main(["--changed-from", "origin/main"])
+    self.assertEqual(rc_empty, 0)
+
+    rc_missing = parallel_test.main(["no_such_test_file_xyz.py"])
+    self.assertEqual(rc_missing, 2)
+
+    class SinglePool:
+      def __init__(self, max_workers=None):
+        pass
+
+      def __enter__(self):
+        return self
+
+      def __exit__(self, *args):
+        return False
+
+      def submit(self, fn, rel, cov_file):
+        fut = MagicMock()
+        fut.result.return_value = (rel, 0, "OK", 0.01)
+        return fut
+
+    with (
+      patch.object(
+        parallel_test,
+        "_discover_changed_test_files",
+        return_value=["tools/parallel_test_test.py"],
+      ),
+      patch.object(parallel_test, "ProcessPoolExecutor", SinglePool),
+      patch.object(
+        parallel_test, "as_completed", side_effect=lambda d: list(d)
+      ),
+    ):
+      rc_changed = parallel_test.main(["--changed-from", "origin/main"])
+    self.assertEqual(rc_changed, 0)
+
+    with (
+      patch.object(
+        parallel_test,
+        "_resolve_target_files",
+        return_value=["tools/parallel_test_test.py"],
+      ),
+      patch.object(parallel_test, "ProcessPoolExecutor", SinglePool),
+      patch.object(
+        parallel_test, "as_completed", side_effect=lambda d: list(d)
+      ),
+    ):
+      rc_target = parallel_test.main(["tools/parallel_test_test.py"])
+    self.assertEqual(rc_target, 0)
+
 
 if __name__ == "__main__":
   unittest.main()

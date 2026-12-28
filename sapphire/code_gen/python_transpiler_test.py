@@ -33,13 +33,9 @@ class TestPythonTranspiler(unittest.TestCase):
   """Suite of unit tests verifying correct code generation and execution."""
 
   def _transpile(self, code: str) -> str:
-    input_stream = InputStream(code)
-    lexer = SapphireLexer(input_stream)
-    lexer.removeErrorListeners()
-    stream = CommonTokenStream(lexer)
-    parser = SapphireParser(stream)
-    parser.removeErrorListeners()
-    tree = parser.program()
+    from sapphire.parser.parse_utils import parse_source as parse_sll_ll
+
+    tree = parse_sll_ll(code).tree
     builder = ASTBuilder()
     ast = builder.visit(tree)
     checker = TypeChecker()
@@ -51,11 +47,9 @@ class TestPythonTranspiler(unittest.TestCase):
 
   def _transpile_and_run(self, code: str, run_expr: str) -> Any:
     """Helper to transpile Sapphire code, execute it in Python, and return run_expr value."""
-    input_stream = InputStream(code)
-    lexer = SapphireLexer(input_stream)
-    stream = CommonTokenStream(lexer)
-    parser = SapphireParser(stream)
-    tree = parser.program()
+    from sapphire.parser.parse_utils import parse_source as parse_sll_ll
+
+    tree = parse_sll_ll(code).tree
 
     builder = ASTBuilder()
     ast = builder.visit(tree)

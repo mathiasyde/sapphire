@@ -460,4 +460,11 @@ EXPECTATIONS: dict[str, dict[str, object]] = {
         "test_shared_ref_copy_and_move_captures_and_let_string": 3242,
         "test_copy_from_borrowed_var_param_and_custom_copy_hook": 12757,
     },
+    "map_get_or_insert_test.sp": {
+        "test_lazy_default_not_evaluated_on_cache_hit": 2520,
+        "test_inplace_nested_grid_and_nll_unfreeze": 1165,
+        "test_move_only_raii_borrow_and_conditional_move_drop": 7676,
+        "test_optional_and_nested_optional_hit_vs_miss": 1425,
+        "test_fixed_array_value_isolation_and_optional_chaining": 200037,
+    },
 }

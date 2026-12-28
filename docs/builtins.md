@@ -668,7 +668,7 @@ Sapphire provides standard built-in instance methods on `Map` instances (`[K: V]
 | `keys(): [K]` | Returns a dynamic array `[K]` containing all keys in the map. |
 | `values(): [V]` | Returns a dynamic array `[V]` containing all values in the map. |
 | `insert(key: K, value: V): V` | Inserts or updates `key` with `value` in a mutable map (`var [K: V]`) and returns `value` (returns `void` when `V` is move-only or `SharedRef`). |
-| `get_or_insert(key: K, default: V): V` | Returns the existing value for `key` if present; otherwise inserts `default` in a mutable map (`var [K: V]`) and returns `default` (returns `void` when `V` is move-only or `SharedRef`). |
+| `get_or_insert(key: K, default: V): V` | Returns the existing value for `key` if present without evaluating `default`; otherwise evaluates and inserts `default` into a mutable map (`var [K: V]`). Binds a scoped `let`/`var` in-place borrow (including move-only `V`) when assigned to a local non-trivial variable. |
 | `remove(key: K): V?` | Removes entry for `key` in a mutable map (`var [K: V]`) and returns `V?` (`none` if missing). |
 | `clear(): void` | Clears all key-value entries from a mutable map (`var [K: V]`). |
 
@@ -733,12 +733,19 @@ Sapphire provides standard built-in instance methods on `Map` instances (`[K: V]
 
 * **`get_or_insert(key: K, default: V): V`**
 
-  Returns the existing value for `key` if present; otherwise inserts `default`
-  into the mutable map (`var`) and returns it (returns `void` when `V` is
-  move-only or `SharedRef<...>`).
+  Checks whether `key` is present in a mutable map (`var`). Evaluation of
+  `default` is unconditionally lazy: `default` is only evaluated when `key` is
+  absent (if `default` contains `move r`, `r` is statically moved after the
+  call and dropped on cache hits). When bound to a local `let` or `var` of a
+  non-trivial or move-only value type, binds a scoped NLL in-place borrow into
+  the map entry (freezing the map until the binding's last use):
   ```sapphire
   var counts: [String: int] = {};
   let hits = counts.get_or_insert("sword", 1);  // 1 (inserted into counts)
+
+  var grid: [int: [int: int]] = {};
+  var row = grid.get_or_insert(2, {});  // `{}` only allocated on miss
+  row[3] = 42;                          // mutates grid[2][3] in place
   ```
 
 * **`remove(key: K): V?`**

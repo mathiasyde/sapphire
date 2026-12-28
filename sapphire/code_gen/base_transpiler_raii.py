@@ -854,9 +854,14 @@ class BaseTranspilerRaiiMixin(
       m_res = self.get_member_resolution(expr.callee)
       if not (
         isinstance(expr.callee, MemberAccessNode)
-        and expr.callee.member == "get"
         and m_res is not None
-        and (m_res.is_array_method or m_res.is_map_method)
+        and (
+          (
+            expr.callee.member == "get"
+            and (m_res.is_array_method or m_res.is_map_method)
+          )
+          or (expr.callee.member == "get_or_insert" and m_res.is_map_method)
+        )
       ):
         return "NONE", None
     inferred = self.get_inferred_type(expr)

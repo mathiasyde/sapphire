@@ -15,7 +15,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sapphire.parser.ast import ASTNode, CallNode, MemberAccessNode
+from sapphire.parser.ast import (
+  ASTNode,
+  CallNode,
+  MemberAccessNode,
+  VarDeclNode,
+)
 from sapphire.semantics.types import RefType as SemaRefType
 from sapphire.semantics.types import SharedRefType as SemaSharedRefType
 from sapphire.semantics.types import StructType as SemaStructType
@@ -91,6 +96,17 @@ class _MirRefsLoweringMixin:
     def _try_resolve_mut_lvalue(
       self, fb: _FunctionBuilder, expr: ASTNode
     ) -> tuple[Lvalue, TypeId] | None: ...
+    def _try_lower_borrowed_map_get_or_insert(
+      self,
+      fb: _FunctionBuilder,
+      expr: ASTNode,
+      is_mutable: bool,
+      name: str,
+      span: MirSpan,
+    ) -> bool: ...
+    def _try_lower_collection_get_mut_unwrap(
+      self, fb: _FunctionBuilder, expr: ASTNode, span: MirSpan
+    ) -> tuple[Lvalue, TypeId, TypeId] | None: ...
     def _borrow_expr(
       self,
       fb: _FunctionBuilder,
@@ -540,3 +556,68 @@ class _MirRefsLoweringMixin:
       dest_lvalue,
       span,
     )
+
+  def _try_lower_mut_borrowed_var_decl(
+    self, fb: _FunctionBuilder, decl: VarDeclNode, span: MirSpan
+  ) -> bool:
+    """Lowers `let`/`var` declarations marked as scoped local borrows in-place.
+    """
+    if not (
+      decl in self._ctx.borrowed_decls
+      and len(decl.names) == 1
+      and len(decl.exprs) == 1
+      and decl.names[0] != "_"
+    ):
+      return False
+    name = decl.names[0]
+    expr = decl.exprs[0]
+    if self._try_lower_borrowed_map_get_or_insert(
+      fb, expr, decl.is_mutable, name, span
+    ):
+      return True
+    if not decl.is_mutable:
+      return False
+    with fb.temp_scope():
+      # `var opt = container.get(k)` yields `Optional<borrow var V>` directly.
+      coll_mut = self._try_lower_collection_get_mut_unwrap(fb, expr, span)
+      if coll_mut is not None:
+        opt_borrow_lv, opt_borrow_tid, _ = coll_mut
+        lid = fb.alloc_local(
+          opt_borrow_tid,
+          name=name,
+          mutable=False,
+          is_borrowed_local=True,
+          span=span,
+        )
+        fb.emit(
+          AssignStmt(
+            lvalue=Lvalue(local=lid),
+            rvalue=UseRvalue(CopyOperand(opt_borrow_lv)),
+            span=span,
+          )
+        )
+        fb.bind_local(name, lid)
+        return True
+      mut_lv = self._try_resolve_mut_lvalue(fb, expr)
+      if mut_lv is not None:
+        target_lv, inner_tid = mut_lv
+        borrow_tid = self._interner.intern(
+          BorrowType(inner=inner_tid, mutable=True)
+        )
+        lid = fb.alloc_local(
+          borrow_tid,
+          name=name,
+          mutable=False,
+          is_borrowed_local=True,
+          span=span,
+        )
+        fb.emit(
+          AssignStmt(
+            lvalue=Lvalue(local=lid),
+            rvalue=UseRvalue(BorrowVarOperand(target_lv)),
+            span=span,
+          )
+        )
+        fb.bind_local(name, lid)
+        return True
+    return False

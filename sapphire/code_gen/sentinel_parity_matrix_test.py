@@ -180,6 +180,38 @@ class SentinelParityMatrixTest(unittest.TestCase):
       ],
     )
 
+  def test_lazy_get_or_insert_nested_optional_sentinel_parity(self):
+    """T? and T?? stored `none`/`Some(none)` are cache hits with lazy default."""
+    src = """
+    var evals = 0;
+    func make_opt(v: int): int? {
+      evals += 1;
+      return v;
+    }
+    func main() {
+      var m1: [String: int?] = {};
+      let a = m1.get_or_insert("k", none);
+      let b = m1.get_or_insert("k", make_opt(7));
+      var m2: [String: int??] = {};
+      let inner_none: int? = none;
+      let c = m2.get_or_insert("sn", inner_none);
+      let d = m2.get_or_insert("sn", make_opt(9));
+      print(f"m1:{a == none}:{b == none}:evals={evals}");
+      if let inner ?= d {
+        print(f"m2:{c != none}:{inner == none}:evals={evals}");
+      }
+    }
+    """
+    py_out, lua_out = self._run_both(src)
+    self.assertEqual(py_out, lua_out)
+    self.assertEqual(
+      py_out.splitlines(),
+      [
+        "m1:true:true:evals=0",
+        "m2:true:true:evals=0",
+      ],
+    )
+
 
 if __name__ == "__main__":
   unittest.main()

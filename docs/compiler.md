@@ -220,6 +220,13 @@ flowchart TD
   positional slots with `nil`-padded omitted optionals and lifts reordered
   impure arguments to straight-line `local` temporaries (avoiding LuaJIT `FNEW`
   IIFEs).
+- **Lazy statement-level `map.get_or_insert`**: Desugars `map.get_or_insert(k,
+  default)` directly to statement-level `if`/`else` blocks in Python and Lua
+  (avoiding closure thunks and LuaJIT `FNEW` aborts while preserving `_SP_NONE`
+  sentinels for `T?`/`T??` values and conditional RAII drop flags for `move r`
+  in `default`). In MIR, lowers to a CFG probing `Map.get_ptr_mut` (single
+  lookup on cache hit), evaluating `default` + `Map.insert` only on miss, and
+  binding `let`/`var` local borrows directly as `BorrowType` pointers.
 
 ### Python target
 

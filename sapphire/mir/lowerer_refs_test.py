@@ -232,6 +232,39 @@ class LowererRefsTest(unittest.TestCase):
     self.assertTrue(all(not loc.needs_drop for loc in opt_locals))
     self.assertTrue(all(loc.is_borrowed_local for loc in opt_locals))
 
+  def test_extract_consuming_params_and_discarded_get_or_insert_mir(
+    self,
+  ) -> None:
+    """Covers MIR lowering for opt.extract(), move params, and discarded goi."""
+    src = """
+    struct Node {
+      var val: int;
+      var next: Ref<Node>?;
+    }
+    func wrap(val: int, move next: Ref<Node>? = none): Ref<Node> {
+      return Ref(Node { val = val, next = move next });
+    }
+    func mutate_and_take(move var node: Ref<Node>): int {
+      node.val += 1;
+      return node.val;
+    }
+    func exercise(): int {
+      var head: Ref<Node>? = wrap(10);
+      var extracted = head.extract();
+      var total = 0;
+      if let n ?= move extracted {
+        total += mutate_and_take(move n);
+      }
+      var m: [String: int] = {};
+      m.get_or_insert("a", 5);
+      let _ = m.get_or_insert("a", 9);
+      let got = m.get_or_insert("a", 99);
+      return total + got;
+    }
+    """
+    program = lower_source(src)
+    assert_valid_mir(program)
+
 
 if __name__ == "__main__":
   unittest.main()

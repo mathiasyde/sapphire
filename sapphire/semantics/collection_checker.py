@@ -52,9 +52,45 @@ class CollectionChecker(CollectionArrayMixin):
   """Helper class for resolving and validating Array and Map method calls."""
 
   @staticmethod
+  def is_borrowed_move_only_binding(
+    checker: Any, target_sym: Any, expr_node: ASTNode
+  ) -> bool:
+    """Returns True if *target_sym* is a scoped borrow from `.get()` or
+    `Map.get_or_insert()`.
+    """
+    from sapphire.parser.ast import HeaderBindingNode
+
+    if (
+      isinstance(target_sym.ast_decl, HeaderBindingNode)
+      and target_sym.ast_decl.is_unwrap
+      and target_sym.ast_decl.expr is expr_node
+    ):
+      return True
+    return bool(
+      target_sym.is_borrowed_local
+      and CollectionChecker.is_map_get_or_insert(checker, expr_node)
+    )
+
+  @staticmethod
+  def is_map_get_or_insert(checker: Any, expr: ASTNode | None) -> bool:
+    """Returns True if *expr* is a non-optional `Map.get_or_insert(...)`."""
+    if checker is None or not (
+      isinstance(expr, CallNode)
+      and isinstance(expr.callee, MemberAccessNode)
+      and not expr.callee.is_optional
+    ):
+      return False
+    m_res = checker.context.get_member(expr.callee)
+    return bool(
+      m_res is not None
+      and m_res.is_map_method
+      and m_res.map_method == "get_or_insert"
+    )
+
+  @staticmethod
   def is_borrowed_collection_view(checker: Any, expr: ASTNode) -> bool:
     """Returns True if *expr* is a collection view call (`Array.get`/`.first`/
-    `.last` or `Map.get`) that borrows rather than transferring ownership.
+    `.last` or `Map.get`/`.get_or_insert`) that borrows rather than owning.
     """
     if not (
       isinstance(expr, CallNode) and isinstance(expr.callee, MemberAccessNode)
@@ -65,14 +101,16 @@ class CollectionChecker(CollectionArrayMixin):
       return False
     if m_res.is_array_method and m_res.array_method in ("get", "first", "last"):
       return True
-    return bool(m_res.is_map_method and m_res.map_method == "get")
+    return bool(
+      m_res.is_map_method and m_res.map_method in ("get", "get_or_insert")
+    )
 
   @staticmethod
   def is_move_only_borrowed_get(
     checker: Any, expr: ASTNode | None
   ) -> Type | None:
     """Returns the move-only element/value Type if *expr* evaluates to a
-    borrowed `Array.get()` or `Map.get()` view of a move-only type (SEM-5).
+    borrowed `Array.get()`, `Map.get()`, or `Map.get_or_insert()` view (SEM-5).
     """
     if checker is None or expr is None:
       return None
@@ -98,7 +136,7 @@ class CollectionChecker(CollectionArrayMixin):
           return elem_t
       if (
         m_res.is_map_method
-        and m_res.map_method == "get"
+        and m_res.map_method in ("get", "get_or_insert")
         and isinstance(m_res.map_receiver_type, MapType)
       ):
         val_t = m_res.map_receiver_type.value_type
@@ -367,14 +405,9 @@ class CollectionChecker(CollectionArrayMixin):
           has_self=True,
         )
       elif node.member == "get_or_insert":
-        ret_t = (
-          PrimitiveType("none")
-          if _is_non_copyable_elem(checker, v_type)
-          else v_type
-        )
         return FunctionType(
           [receiver_type, k_type, v_type],
-          ret_t,
+          v_type,
           param_names=["self", "key", "default"],
           has_self=True,
         )
@@ -404,9 +437,10 @@ class CollectionChecker(CollectionArrayMixin):
   ) -> Type:
     k_type = receiver_type.key_type
     v_type = receiver_type.value_type
+    is_non_copy = _is_non_copyable_elem(checker, v_type)
     ret_t: Type = (
       PrimitiveType("none")
-      if _is_non_copyable_elem(checker, v_type)
+      if method_name != "get_or_insert" and is_non_copy
       else v_type
     )
     args = CollectionChecker._bind_args(
@@ -425,7 +459,15 @@ class CollectionChecker(CollectionArrayMixin):
       )
       return ret_t
 
-    k_arg_type = checker.visit(key_arg.expr)
+    old_expected = checker.expected_type
+    try:
+      checker.expected_type = k_type
+      k_arg_type = checker.visit(key_arg.expr)
+      checker.expected_type = v_type
+      v_arg_type = checker.visit(val_arg.expr)
+    finally:
+      checker.expected_type = old_expected
+
     checker.check_value_ownership_transfer(key_arg.expr, k_arg_type, node=node)
     if not k_arg_type.is_compatible(k_type):
       checker.error(
@@ -433,7 +475,6 @@ class CollectionChecker(CollectionArrayMixin):
         f"got '{k_arg_type}'."
       )
 
-    v_arg_type = checker.visit(val_arg.expr)
     checker.check_value_ownership_transfer(val_arg.expr, v_arg_type, node=node)
     if not v_arg_type.is_compatible(v_type):
       checker.error(

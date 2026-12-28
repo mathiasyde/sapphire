@@ -22,7 +22,6 @@ from sapphire.parser.ast import (
   ExprStmtNode,
   ForNode,
   GuardStmtNode,
-  HeaderBindingNode,
   IdentifierNode,
   IfNode,
   IndexExprNode,
@@ -690,19 +689,17 @@ class ArenaEscapeMixin(ArenaDepsMixin):
       mo_get_type = CollectionChecker.is_move_only_borrowed_get(
         checker, expr_node
       )
-      if mo_get_type is not None:
-        is_unwrap_borrow = (
-          isinstance(target_sym.ast_decl, HeaderBindingNode)
-          and target_sym.ast_decl.is_unwrap
-          and target_sym.ast_decl.expr is expr_node
+      if mo_get_type is not None and not (
+        CollectionChecker.is_borrowed_move_only_binding(
+          checker, target_sym, expr_node
         )
-        if not is_unwrap_borrow:
-          error_callback(
-            f"Cannot bind or assign move-only element of type '{mo_get_type}' "
-            "from '.get()'; use 'if let' / 'if var' to borrow or '.pop()' / "
-            "'.remove()' to transfer ownership."
-          )
-          return
+      ):
+        error_callback(
+          f"Cannot bind or assign move-only element of type '{mo_get_type}' "
+          "from '.get()'; use 'if let' / 'if var' to borrow or '.pop()' / "
+          "'.remove()' to transfer ownership."
+        )
+        return
 
     if not ArenaEscapeMixin.type_can_hold_arena_ref(target_sym.symbol_type):
       if not is_partial_mutation:

@@ -723,6 +723,11 @@ def _sapphire_unwrap_write(obj):
     else:
       return obj
 
+def _sapphire_unwrap_cow(val):
+  if _sp_builtins.type(val) is _LazyCoWProxy:
+    return val._sapphire_get_active_()
+  return val
+
 def _sapphire_maybe_cow_wrap(recv, key, val):
   if _sp_builtins.type(recv) is not _LazyCoWProxy:
     return val

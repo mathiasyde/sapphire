@@ -41,6 +41,7 @@ from .schema import (
   BorrowVarOperand,
   ConstOperand,
   CopyOperand,
+  DerefProj,
   FixedArrayType,
   GotoTerm,
   IndexProj,
@@ -49,6 +50,7 @@ from .schema import (
   Lvalue,
   MapType,
   MirSpan,
+  MoveOperand,
   NoneConst,
   Operand,
   OptionalAggregate,
@@ -56,7 +58,9 @@ from .schema import (
   SwitchTarget,
   SwitchTerm,
   TypeId,
+  UnwrapOptionalProj,
   UseRvalue,
+  VoidConst,
 )
 
 if TYPE_CHECKING:
@@ -122,6 +126,14 @@ class _MirMapsLoweringMixin:
       dest_lvalue: Lvalue | None,
       span: MirSpan,
     ) -> tuple[Operand, TypeId]: ...
+    def _emit_tag_branch(
+      self,
+      fb: _FunctionBuilder,
+      opt_lv: Lvalue,
+      some_bb: BlockId,
+      none_bb: BlockId,
+      span: MirSpan,
+    ) -> None: ...
     def _materialize_temp_local(
       self,
       fb: _FunctionBuilder,
@@ -246,23 +258,25 @@ class _MirMapsLoweringMixin:
     span: MirSpan,
   ) -> tuple[Operand, TypeId]:
     """Lowers mutating `Map.{insert, get_or_insert, remove, clear}` calls."""
-    if method in ("insert", "get_or_insert"):
-      val_param = "value" if method == "insert" else "default"
-      bound = _bind_collection_args(call.arguments, ["key", val_param])
+    if method == "insert":
+      bound = _bind_collection_args(call.arguments, ["key", "value"])
       k_op, kt = self._lower_expr(fb, bound["key"], expected_tid=recv_t.key)
       k_op, _ = self._coerce_operand(fb, k_op, kt, recv_t.key, span)
-      v_op, vt = self._lower_expr(
-        fb, bound[val_param], expected_tid=recv_t.value
-      )
+      v_op, vt = self._lower_expr(fb, bound["value"], expected_tid=recv_t.value)
       v_op, _ = self._coerce_operand(fb, v_op, vt, recv_t.value, span)
       ret_tid = self._intern_sema_type(self._ctx.get_type(call), call)
       return self._emit_intrinsic_call(
         fb,
-        f"Map.{method}",
+        "Map.insert",
         (BorrowVarOperand(recv_lv), k_op, v_op),
         ret_tid,
         dest_lvalue,
         span,
+      )
+    if method == "get_or_insert":
+      discard = self._type_has_unique_ownership(recv_t.value)
+      return self._lower_map_get_or_insert(
+        fb, call, recv_lv, recv_t, dest_lvalue, span, discard_result=discard
       )
     if method == "remove":
       bound = _bind_collection_args(call.arguments, ["key"])
@@ -285,6 +299,256 @@ class _MirMapsLoweringMixin:
         span,
       )
     raise self._error(f"Unknown Map method '.{method}()'", call)
+
+  def _resolve_map_get_or_insert_lvalue(
+    self, fb: _FunctionBuilder, expr: ASTNode
+  ) -> tuple[CallNode, Lvalue, MapType] | None:
+    """Resolves a non-optional `map.get_or_insert(...)` call to its map lvalue.
+    """
+    if not (
+      isinstance(expr, CallNode)
+      and isinstance(expr.callee, MemberAccessNode)
+      and not expr.callee.is_optional
+      and expr.callee.member == "get_or_insert"
+    ):
+      return None
+    m_res = self._ctx.get_member(expr.callee)
+    if m_res is None or not (
+      m_res.is_map_method and m_res.map_method == "get_or_insert"
+    ):
+      return None
+    resolved = self._try_resolve_mut_lvalue(fb, expr.callee.receiver)
+    if resolved is None:
+      return None
+    base_lv, base_tid = self._unwrap_smart_ref_lvalue(*resolved)
+    base_t = self._interner.get(base_tid)
+    if not isinstance(base_t, MapType):
+      return None
+    return expr, base_lv, base_t
+
+  def _emit_map_get_or_insert_probe(
+    self,
+    fb: _FunctionBuilder,
+    call: CallNode,
+    recv_lv: Lvalue,
+    recv_t: MapType,
+    span: MirSpan,
+  ) -> tuple[LocalId, LocalId, TypeId, ASTNode, BlockId, BlockId, BlockId]:
+    """Lowers `key` once and probes `Map.get_ptr_mut`, branching hit vs miss."""
+    bound = _bind_collection_args(call.arguments, ["key", "default"])
+    k_op, kt = self._lower_expr(fb, bound["key"], expected_tid=recv_t.key)
+    k_op, _ = self._coerce_operand(fb, k_op, kt, recv_t.key, span)
+    k_needs_drop = self._type_needs_drop(recv_t.key)
+    key_loc = fb.alloc_local(
+      recv_t.key, mutable=False, needs_drop=k_needs_drop, span=span
+    )
+    if k_needs_drop:
+      fb.start_temp_local(key_loc)
+    fb.emit(
+      AssignStmt(
+        lvalue=Lvalue(local=key_loc), rvalue=UseRvalue(k_op), span=span
+      )
+    )
+    mut_borrow_tid = self._interner.intern(
+      BorrowType(inner=recv_t.value, mutable=True)
+    )
+    opt_borrow_tid = self._interner.intern(OptionalType(inner=mut_borrow_tid))
+    opt_ptr_loc = fb.alloc_local(opt_borrow_tid, mutable=False, span=span)
+    self._emit_intrinsic_call(
+      fb,
+      "Map.get_ptr_mut",
+      (BorrowVarOperand(recv_lv), BorrowOperand(Lvalue(local=key_loc))),
+      opt_borrow_tid,
+      Lvalue(local=opt_ptr_loc),
+      span,
+    )
+    hit_bb = fb.new_block()
+    miss_bb = fb.new_block()
+    merge_bb = fb.new_block()
+    self._emit_tag_branch(fb, Lvalue(local=opt_ptr_loc), hit_bb, miss_bb, span)
+    return (
+      key_loc,
+      opt_ptr_loc,
+      mut_borrow_tid,
+      bound["default"],
+      hit_bb,
+      miss_bb,
+      merge_bb,
+    )
+
+  def _emit_map_get_or_insert_miss_insert(
+    self,
+    fb: _FunctionBuilder,
+    recv_lv: Lvalue,
+    recv_t: MapType,
+    key_loc: LocalId,
+    default_expr: ASTNode,
+    ret_tid: TypeId,
+    res_lv: Lvalue | None,
+    span: MirSpan,
+  ) -> None:
+    """Evaluates `default_expr` on cache miss and calls `Map.insert`."""
+    with fb.temp_scope():
+      v_op, vt = self._lower_expr(fb, default_expr, expected_tid=recv_t.value)
+      v_op, _ = self._coerce_operand(fb, v_op, vt, recv_t.value, span)
+      self._emit_intrinsic_call(
+        fb,
+        "Map.insert",
+        (BorrowVarOperand(recv_lv), CopyOperand(Lvalue(local=key_loc)), v_op),
+        ret_tid,
+        res_lv,
+        span,
+      )
+
+  def _lower_map_get_or_insert(
+    self,
+    fb: _FunctionBuilder,
+    call: CallNode,
+    recv_lv: Lvalue,
+    recv_t: MapType,
+    dest_lvalue: Lvalue | None,
+    span: MirSpan,
+    *,
+    discard_result: bool = False,
+  ) -> tuple[Operand, TypeId]:
+    """Lowers `map.get_or_insert(k, default)` lazily via `Map.get_ptr_mut`."""
+    key_loc, opt_ptr_loc, _, default_expr, hit_bb, miss_bb, merge_bb = (
+      self._emit_map_get_or_insert_probe(fb, call, recv_lv, recv_t, span)
+    )
+    if discard_result:
+      fb.switch_to(hit_bb)
+      fb.terminate(GotoTerm(target=merge_bb))
+      fb.switch_to(miss_bb)
+      self._emit_map_get_or_insert_miss_insert(
+        fb, recv_lv, recv_t, key_loc, default_expr, self._interner.void_id,
+        None, span,
+      )
+      fb.terminate(GotoTerm(target=merge_bb))
+      fb.switch_to(merge_bb)
+      return (
+        ConstOperand(value=VoidConst(), type_id=self._interner.void_id),
+        self._interner.void_id,
+      )
+
+    res_needs_drop = self._type_needs_drop(recv_t.value)
+    owned_temp = dest_lvalue is None
+    if dest_lvalue is not None:
+      res_lv = dest_lvalue
+    else:
+      res_loc = fb.alloc_local(
+        recv_t.value, mutable=False, needs_drop=res_needs_drop, span=span
+      )
+      if res_needs_drop:
+        fb.start_temp_local(res_loc)
+      res_lv = Lvalue(local=res_loc)
+
+    fb.switch_to(hit_bb)
+    hit_lv = Lvalue(
+      local=opt_ptr_loc, projections=(UnwrapOptionalProj(), DerefProj())
+    )
+    fb.emit(
+      AssignStmt(
+        lvalue=res_lv, rvalue=UseRvalue(CopyOperand(hit_lv)), span=span
+      )
+    )
+    fb.terminate(GotoTerm(target=merge_bb))
+
+    fb.switch_to(miss_bb)
+    self._emit_map_get_or_insert_miss_insert(
+      fb, recv_lv, recv_t, key_loc, default_expr, recv_t.value, res_lv, span
+    )
+    fb.terminate(GotoTerm(target=merge_bb))
+    fb.switch_to(merge_bb)
+    op: Operand = (
+      MoveOperand(res_lv)
+      if (owned_temp and res_needs_drop)
+      else CopyOperand(res_lv)
+    )
+    return op, recv_t.value
+
+  def _try_lower_discarded_map_get_or_insert(
+    self, fb: _FunctionBuilder, expr: ASTNode, span: MirSpan
+  ) -> bool:
+    """Lowers statement/wildcard `map.get_or_insert(k, default)` without copy.
+    """
+    resolved = self._resolve_map_get_or_insert_lvalue(fb, expr)
+    if resolved is None:
+      return False
+    call, base_lv, base_t = resolved
+    self._lower_map_get_or_insert(
+      fb, call, base_lv, base_t, None, span, discard_result=True
+    )
+    return True
+
+  def _try_lower_borrowed_map_get_or_insert(
+    self,
+    fb: _FunctionBuilder,
+    expr: ASTNode,
+    is_mutable: bool,
+    name: str,
+    span: MirSpan,
+  ) -> bool:
+    """Lowers `let`/`var x = map.get_or_insert(k, default)` to an in-place
+    `BorrowType(inner=V, mutable=is_mutable)` local.
+    """
+    resolved = self._resolve_map_get_or_insert_lvalue(fb, expr)
+    if resolved is None:
+      return False
+    call, base_lv, base_t = resolved
+    with fb.temp_scope():
+      key_loc, opt_ptr_loc, mut_bt, default_expr, hit_bb, miss_bb, merge_bb = (
+        self._emit_map_get_or_insert_probe(fb, call, base_lv, base_t, span)
+      )
+      ptr_loc = fb.alloc_local(
+        mut_bt, name=name if is_mutable else None, mutable=False,
+        is_borrowed_local=True, span=span,
+      )
+      fb.switch_to(hit_bb)
+      hit_ptr = Lvalue(local=opt_ptr_loc, projections=(UnwrapOptionalProj(),))
+      fb.emit(
+        AssignStmt(
+          lvalue=Lvalue(local=ptr_loc),
+          rvalue=UseRvalue(CopyOperand(hit_ptr)),
+          span=span,
+        )
+      )
+      fb.terminate(GotoTerm(target=merge_bb))
+
+      fb.switch_to(miss_bb)
+      self._emit_map_get_or_insert_miss_insert(
+        fb, base_lv, base_t, key_loc, default_expr, self._interner.void_id,
+        None, span,
+      )
+      self._emit_intrinsic_call(
+        fb,
+        "Map.elem_ptr_mut",
+        (BorrowVarOperand(base_lv), BorrowOperand(Lvalue(local=key_loc))),
+        mut_bt,
+        Lvalue(local=ptr_loc),
+        span,
+      )
+      fb.terminate(GotoTerm(target=merge_bb))
+      fb.switch_to(merge_bb)
+
+    if is_mutable:
+      fb.bind_local(name, ptr_loc)
+    else:
+      const_bt = self._interner.intern(
+        BorrowType(inner=base_t.value, mutable=False)
+      )
+      lid = fb.alloc_local(
+        const_bt, name=name, mutable=False, is_borrowed_local=True, span=span
+      )
+      deref_lv = Lvalue(local=ptr_loc, projections=(DerefProj(),))
+      fb.emit(
+        AssignStmt(
+          lvalue=Lvalue(local=lid),
+          rvalue=UseRvalue(BorrowOperand(deref_lv)),
+          span=span,
+        )
+      )
+      fb.bind_local(name, lid)
+    return True
 
   # ---- Scoped `if var` / `var x = container.get(...)` in-place borrows ----
 

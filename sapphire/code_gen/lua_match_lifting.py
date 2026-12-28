@@ -65,6 +65,10 @@ class LuaMatchLiftingMixin(_LuaTranspilerBase):
       if id(node) not in self._lifted_short_circuits:
         self._emit_lifted_optional_extract(node)
       return
+    if self._is_map_get_or_insert_call(node):
+      if id(node) not in self._lifted_short_circuits:
+        self._emit_lifted_map_get_or_insert(node)
+      return
     if self._call_has_var_param_slots(node):
       if (
         id(node) not in self._lifted_short_circuits
@@ -246,7 +250,13 @@ class LuaMatchLiftingMixin(_LuaTranspilerBase):
             self.semantic_context.record_type(recv_id, orig_t)
           node.callee.receiver = recv_id
           node.callee.is_optional = False
-          if self._call_has_var_param_slots(node):
+          if self._is_map_get_or_insert_call(node):
+            self._emit_lifted_map_get_or_insert(node)
+            goi_res = self._lifted_short_circuits.pop(id(node), None)
+            if goi_res is not None:
+              self.newline()
+              self.emit(f"{res_var} = {goi_res}")
+          elif self._call_has_var_param_slots(node):
             self._emit_lifted_var_call(node)
             var_res = self._lifted_short_circuits.pop(id(node), None)
             if var_res is not None:

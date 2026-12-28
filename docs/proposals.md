@@ -45,7 +45,7 @@ evaluation`** (still weighing whether the change is worth adding), and
 | P0 | [Consuming parameters and consuming optional unwraps](#consuming-parameters-and-consuming-optional-unwraps) | Implemented |
 | P0 | [Optional ownership extraction (`opt.extract()`)](#optional-ownership-extraction-optextract) | Implemented |
 | P0 | [Escaping closure value and move captures](#escaping-closure-value-and-move-captures) | Implemented |
-| P0 | [Lazy and in-place `map.get_or_insert`](#lazy-and-in-place-mapget_or_insert) | Needs design |
+| P0 | [Lazy and in-place `map.get_or_insert`](#lazy-and-in-place-mapget_or_insert) | Implemented |
 | P1 | [First-class `Set<T>` collection](#first-class-set-collection) | Ready |
 | P1 | [`std.random` seedable PRNG](#seedable-random-number-generator) | Ready |
 | P1 | [CLI argument passthrough in `sapphire run`](#cli-argument-passthrough-in-sapphire-run) | Ready |
@@ -467,7 +467,7 @@ evaluation`** (still weighing whether the change is worth adding), and
 
 ### Lazy and in-place `map.get_or_insert`
 
-* **Status**: Needs design.
+* **Status**: Implemented.
 * **Priority**: `P0` — High-frequency daily friction in nested maps and spatial
   grids: removes repetitive `if var row ?= map.get(y) { ... } else { map[y] =
   ...; }` boilerplate and prevents accidental copy-on-coalesce bugs from
@@ -496,6 +496,11 @@ evaluation`** (still weighing whether the change is worth adding), and
     container freezing (mirroring `var row = map[y];`), requiring no returnable
     mutable reference types and unlocking in-place binding for move-only `V`
     values as well.
+  * **Optional additive follow-up**: Direct chained indexing on the returned
+    borrow (for example, `grid.get_or_insert(y, {})[x] = val;`) is deferred as
+    an optional additive follow-up so temporary borrow lifetimes and chained
+    lvalue-assignment lowering can be designed separately without blocking the
+    primary scoped-binding workflow.
 
 ### Opaque `@extern` host handles
 

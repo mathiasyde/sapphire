@@ -702,6 +702,45 @@ class BaseTranspiler(BaseTranspilerLoweringMixin, BaseTranspilerRaiiMixin, ABC):
     m_res = self.get_member_resolution(node.callee)
     return bool(m_res is not None and m_res.is_optional_extract)
 
+  def _is_map_get_or_insert_call(
+    self, node: Any, *, allow_optional: bool = False
+  ) -> bool:
+    """Returns True if *node* is a `Map.get_or_insert(...)` call."""
+    if not (
+      isinstance(node, CallNode)
+      and isinstance(node.callee, MemberAccessNode)
+      and (allow_optional or not node.callee.is_optional)
+    ):
+      return False
+    m_res = self.get_member_resolution(node.callee)
+    return bool(
+      m_res is not None
+      and m_res.is_map_method
+      and m_res.map_method == "get_or_insert"
+    )
+
+  def _resolve_map_get_or_insert_parts(
+    self, node: CallNode
+  ) -> tuple[ASTNode, ASTNode, ASTNode, Any] | None:
+    """Extracts `(recv, key, default, val_type)` for `Map.get_or_insert`."""
+    from sapphire.semantics.types import MapType
+
+    if not isinstance(node.callee, MemberAccessNode):
+      return None
+    key_expr: ASTNode | None = None
+    default_expr: ASTNode | None = None
+    for idx, arg in enumerate(node.arguments):
+      if arg.name == "key" or (idx == 0 and not arg.name):
+        key_expr = arg.expr
+      elif arg.name == "default" or (idx == 1 and not arg.name):
+        default_expr = arg.expr
+    if key_expr is None or default_expr is None:
+      return None
+    m_res = self.get_member_resolution(node.callee)
+    recv_t = m_res.map_receiver_type if m_res is not None else None
+    val_t = recv_t.value_type if isinstance(recv_t, MapType) else None
+    return node.callee.receiver, key_expr, default_expr, val_t
+
   def _get_call_mutated_ident_args(self, node: CallNode) -> list[Any]:
     """Returns arguments/receivers of *node* that may be rebound in place."""
     targets = list(self._get_call_var_slot_args(node))

@@ -95,6 +95,7 @@ class LuaStmtLiftingMixin(LuaMatchLiftingMixin):
     if isinstance(node, CallNode) and (
       self._call_has_var_param_slots(node)
       or self._is_optional_extract_call(node)
+      or self._is_map_get_or_insert_call(node)
     ):
       return True
     if isinstance(node, CallNode):
@@ -332,6 +333,62 @@ class LuaStmtLiftingMixin(LuaMatchLiftingMixin):
       self.newline()
       self.emit(f"local {res_var} = {helper}({c_tmp}, {i_tmp})")
     self._lifted_short_circuits[id(node)] = res_var
+
+  def _emit_lifted_map_get_or_insert(self, node: CallNode) -> None:
+    """Desugars `map.get_or_insert(k, default)` into straight-line Lua.
+
+    Rationale: Statement-level `if/else` evaluates `default` lazily without
+    allocating closure thunks (`NYI: bytecode FNEW` in LuaJIT 2.1), preserves
+    `_SP_NONE` sentinels for `T?`/`T??` values, and tracks conditional RAII
+    moves via `_branch_depth` so locals are dropped on cache hits.
+    """
+    parts = self._resolve_map_get_or_insert_parts(node)
+    if parts is None:
+      return
+    recv, key_expr, default_expr, val_t = parts
+    self._lift_sequence_ltr([recv, key_expr])
+    m_tmp = self._next_temp_name("_goi_m")
+    k_tmp = self._next_temp_name("_goi_k")
+    raw_tmp = self._next_temp_name("_goi_raw")
+    v_tmp = self._next_temp_name("_goi_v")
+    self.newline()
+    self.emit(f"local {m_tmp} = _SP_RT._unwrap_write(")
+    self.visit(recv)
+    self.emit(")")
+    self.newline()
+    self.emit(f"local {k_tmp} = ")
+    self.visit(key_expr)
+    self.newline()
+    self.emit(f"local {raw_tmp} = {m_tmp}[{k_tmp}]")
+    self.newline()
+    self.emit(f"local {v_tmp}")
+    self.newline()
+    self.emit(f"if {raw_tmp} ~= nil then")
+    self.indent()
+    self.newline()
+    self.emit(f"{v_tmp} = _SP_RT._unwrap_opt({raw_tmp})")
+    self.dedent()
+    self.newline()
+    self.emit("else")
+    self.indent()
+    self._branch_depth += 1
+    try:
+      self._lift_match_expressions(default_expr)
+      self.newline()
+      self.emit(f"{v_tmp} = _SP_RT._unwrap_cow(")
+      self._emit_nested_opt_wrapped_lua(
+        default_expr, val_t, copy_fixed_array=True
+      )
+      self.emit(")")
+      self.newline()
+      self.emit(f"{m_tmp}[{k_tmp}] = _SP_RT._wrap_opt({v_tmp})")
+      self._drain_pending_null_vars("nil")
+    finally:
+      self._branch_depth -= 1
+    self.dedent()
+    self.newline()
+    self.emit("end")
+    self._lifted_short_circuits[id(node)] = v_tmp
 
   def _emit_lifted_var_call(self, node: CallNode) -> None:
     """Lifts a `CallNode` with boxed `var` arguments into box-wrap + call +

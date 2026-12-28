@@ -132,7 +132,7 @@ class MirCollectionsLowererTest(unittest.TestCase):
     text = self._assert_python_and_rust_parity(prog)
     self.assertIn("@intrinsic(Map.init)", text)
     self.assertIn("@intrinsic(Map.get_ptr_mut)", text)
-    self.assertIn("@intrinsic(Map.get_or_insert)", text)
+    self.assertIn("@intrinsic(Map.insert)", text)
     self.assertIn("@intrinsic(Map.ensure_unique)", text)
     self.assertIn("@intrinsic(Map.iter_next_index)", text)
     self.assertIn("@intrinsic(Map.entry_key)", text)
@@ -257,6 +257,30 @@ class MirCollectionsLowererTest(unittest.TestCase):
     text = self._assert_python_and_rust_parity(program)
     self.assertIn("@intrinsic(Map.init)", text)
     self.assertIn("@intrinsic(Array.init)", text)
+
+  def test_lazy_and_borrowed_map_get_or_insert_cfg(self):
+    """Map.get_or_insert lowers to lazy CFG + in-place BorrowType locals."""
+    source = """
+      struct Handle { var id: int; }
+      impl Handle { var func __del__() {} }
+      func exercise(): int {
+        var grid: [int: [int: int]] = {};
+        var row = grid.get_or_insert(1, {});
+        row[2] = 42;
+        var handles: [String: Handle] = {};
+        var h0 = Handle { id = 7 };
+        var hb = handles.get_or_insert("k", move h0);
+        hb.id += 3;
+        let ro = handles.get_or_insert("k", Handle { id = 9 });
+        return grid[1][2] + ro.id;
+      }
+    """
+    program = lower_source(source)
+    text = self._assert_python_and_rust_parity(program)
+    self.assertIn("@intrinsic(Map.get_ptr_mut)", text)
+    self.assertIn("@intrinsic(Map.insert)", text)
+    self.assertIn("@intrinsic(Map.elem_ptr_mut)", text)
+    self.assertNotIn("@intrinsic(Map.get_or_insert)", text)
 
 
 if __name__ == "__main__":

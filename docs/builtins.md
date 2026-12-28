@@ -1091,6 +1091,59 @@ func main() {
 }
 ```
 
+### Optional (`T?`)
+
+Optional types (`T?`) represent a value that may either hold an instance of `T`
+or be absent (`none`).
+
+#### Built-in methods
+
+| Method | Signature | Description |
+| :--- | :--- | :--- |
+| **`.extract()`** | `var opt.extract(): T?` | Moves the current value out of a mutable, unfrozen optional lvalue (local `var`, `var` parameter, mutable struct field, or mutable array/map element) and atomically replaces the source slot with `none` without invoking `__del__()`. Preserves outer vs. inner presence for nested optionals (`T??`). |
+
+#### Semantics and safety
+
+* **Mutable, unfrozen lvalue required**: Calling `.extract()` on an immutable
+  `let` binding, an immutable struct field, a `SharedRef<T>`-backed field, a
+  temporary expression, an optional-chained path (`?.`), or a variable frozen
+  by an active `if let` / `if var` / `guard` borrow is a compile-time error.
+* **Single evaluation**: For field and index receivers (such as
+  `arr[next_idx()].extract()`), the receiver and index expressions are evaluated
+  exactly once.
+* **Arena and borrow provenance**: Extracting a `proto` or `Coroutine<T>?`
+  preserves its arena and stack-borrow provenance so values cannot escape their
+  enclosing `Arena` or stack frame.
+
+#### Usage example
+
+```sapphire
+struct Node {
+  var value: int;
+  var next: Ref<Node>?;
+}
+
+struct Stack {
+  var head: Ref<Node>?;
+}
+
+impl Stack {
+  var func push(val: int) {
+    let old_head = self.head.extract();
+    self.head = Ref(Node { value = val, next = move old_head });
+  }
+
+  var func pop(): int? {
+    var old = self.head.extract();
+    if var node ?= old {
+      self.head = node.next.extract();
+      return node.value;
+    }
+    return none;
+  }
+}
+```
+
 ## Standard library
 
 For the complete reference across all six standard-library modules (`std.fs`,
@@ -1170,3 +1223,4 @@ func demo_math() {
 | **`SharedRef`** | Smart pointer | `SharedRef(T)`, `SharedRef<T>` | Reference-counted shared heap ownership |
 | **`WeakRef`** | Smart pointer | `WeakRef<T>` | Non-owning weak reference for cycle-breaking |
 | **`Coroutine`** | Flow-control type | `Coroutine<T>`, `Coroutine` | Frame-steppable coroutines & generator streams |
+| **`Optional`** | Value wrapper | `T?`, `none`, `opt.extract()` | Explicit nullable values & atomic ownership extraction |

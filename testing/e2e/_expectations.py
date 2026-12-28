@@ -439,4 +439,11 @@ EXPECTATIONS: dict[str, dict[str, object]] = {
         "test_trait_with_coroutine_field": 717,
         "test_trait_concrete_copy_before_erasure": 99,
     },
+    "optional_extract_test.sp": {
+        "test_linked_list_push_and_pop_front": 3219,
+        "test_extract_raii_no_double_drop_and_var_param": 87,
+        "test_extract_nested_optional_preserves_some_none": 111,
+        "test_extract_array_and_map_single_eval_index": 11146645,
+        "test_extract_global_and_self_reassignment": 42910,
+    },
 }

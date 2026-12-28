@@ -53,7 +53,10 @@ class PythonStmtLiftingMixin(PythonClosureAnalysisMixin):
       return False
     if isinstance(node, MatchExprNode):
       return True
-    if isinstance(node, CallNode) and self._call_has_var_param_slots(node):
+    if isinstance(node, CallNode) and (
+      self._call_has_var_param_slots(node)
+      or self._is_optional_extract_call(node)
+    ):
       return True
     if isinstance(node, MoveNode):
       return include_moves
@@ -161,6 +164,80 @@ class PythonStmtLiftingMixin(PythonClosureAnalysisMixin):
       self._lift_match_expressions(expr)
       if idx < last_lift and not self._is_eval_order_trivial(expr):
         self._hoist_expr_to_temp(expr)
+
+  def _emit_lifted_optional_extract(self, node: CallNode) -> None:
+    """Lifts `opt.extract()` into a read + None writeback without RAII drop."""
+    from sapphire.semantics.types import (
+      ArrayType,
+      OptionalType,
+      RefType,
+      SharedRefType,
+    )
+
+    assert isinstance(node.callee, MemberAccessNode)
+    recv = node.callee.receiver
+    res_var = self._next_temp_name("_ext")
+    if isinstance(recv, IdentifierNode):
+      target = self._identifier_map.get(recv.name, self._mangle_name(recv.name))
+      self.newline()
+      self.emit(f"{res_var} = {target}")
+      self.newline()
+      self.emit(f"{target} = None")
+    elif isinstance(recv, MemberAccessNode):
+      self._lift_match_expressions(recv.receiver)
+      obj_tmp = self._next_temp_name("_ext_obj")
+      m_res = self.get_member_resolution(recv)
+      member_name = (
+        m_res.target_name
+        if m_res is not None and m_res.target_name
+        else self._mangle_name(recv.member)
+      )
+      self.newline()
+      self.emit(f"{obj_tmp} = ")
+      self.visit(recv.receiver)
+      self.newline()
+      self.emit(f"{res_var} = {obj_tmp}.{member_name}")
+      self.newline()
+      self.emit(f"{obj_tmp}.{member_name} = None")
+    elif isinstance(recv, IndexExprNode):
+      self._lift_ordered_exprs([recv.array, recv.index])
+      c_tmp = self._next_temp_name("_ext_c")
+      i_tmp = self._next_temp_name("_ext_i")
+      self.newline()
+      self.emit(f"{c_tmp} = ")
+      self.visit(recv.array)
+      arr_t = self.get_inferred_type(recv.array)
+      while isinstance(arr_t, (OptionalType, RefType, SharedRefType)):
+        arr_t = (
+          arr_t.base_type
+          if isinstance(arr_t, OptionalType)
+          else arr_t.inner_type
+        )
+      self.newline()
+      self.emit(f"{i_tmp} = ")
+      if isinstance(arr_t, ArrayType):
+        self.emit("_sapphire_array_idx(")
+        self.visit(recv.index)
+        self.emit(")")
+      else:
+        self.visit(recv.index)
+      self.newline()
+      self.emit(f"{res_var} = {c_tmp}[{i_tmp}]")
+      self.newline()
+      self.emit(f"{c_tmp}[{i_tmp}] = None")
+    self._lifted_short_circuits[id(node)] = res_var
+
+  def _lift_call_node(self, node: CallNode) -> None:
+    """Lifts optional-extract, var-param, and ordered CallNodes in Python."""
+    if self._is_optional_extract_call(node):
+      if id(node) not in self._lifted_short_circuits:
+        self._emit_lifted_optional_extract(node)
+    elif self._call_has_var_param_slots(node):
+      if id(node) not in self._lifted_short_circuits:
+        self._emit_lifted_var_call(node)
+    else:
+      self._lift_match_expressions(node.callee)
+      self._lift_ordered_exprs([arg.expr for arg in node.arguments])
 
   def _emit_lifted_var_call(self, node: CallNode) -> None:
     """Lifts a `CallNode` with boxed `var` arguments into box-wrap + call +
@@ -522,14 +599,8 @@ class PythonStmtLiftingMixin(PythonClosureAnalysisMixin):
           self._lifted_short_circuits[id(node)] = res_var
         return
 
-    if isinstance(node, CallNode) and self._call_has_var_param_slots(node):
-      if id(node) not in self._lifted_short_circuits:
-        self._emit_lifted_var_call(node)
-      return
-
     if isinstance(node, CallNode):
-      self._lift_match_expressions(node.callee)
-      self._lift_ordered_exprs([arg.expr for arg in node.arguments])
+      self._lift_call_node(node)
       return
 
     if isinstance(node, ArrayLiteralNode):

@@ -693,6 +693,24 @@ class BaseTranspiler(BaseTranspilerLoweringMixin, BaseTranspilerRaiiMixin, ABC):
     """Returns True if *node* passes at least one boxed `var` parameter."""
     return bool(self._get_boxed_var_param_slots(node))
 
+  def _is_optional_extract_call(self, node: Any) -> bool:
+    """Returns True if *node* is an `opt.extract()` builtin method call."""
+    if not (
+      isinstance(node, CallNode) and isinstance(node.callee, MemberAccessNode)
+    ):
+      return False
+    m_res = self.get_member_resolution(node.callee)
+    return bool(m_res is not None and m_res.is_optional_extract)
+
+  def _get_call_mutated_ident_args(self, node: CallNode) -> list[Any]:
+    """Returns arguments/receivers of *node* that may be rebound in place."""
+    targets = list(self._get_call_var_slot_args(node))
+    if self._is_optional_extract_call(node) and isinstance(
+      node.callee, MemberAccessNode
+    ):
+      targets.append(node.callee.receiver)
+    return targets
+
   @contextmanager
   def bind_var_param_boxes(
     self,

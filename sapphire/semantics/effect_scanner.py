@@ -81,17 +81,8 @@ class EffectScannerMixin(LambdaCaptureScannerMixin, _TypeCheckerBase):
     self.func_direct_calls: dict[str, set[str]] = {}
     self.func_has_dynamic: set[str] = set()
     self._mutating_method_names: set[str] = {
-      "push",
-      "pop",
-      "insert",
-      "remove",
-      "clear",
-      "set",
-      "sort",
-      "swap",
-      "reverse",
-      "get_or_insert",
-      "extend",
+      "push", "pop", "insert", "remove", "clear", "set",
+      "sort", "swap", "reverse", "get_or_insert", "extend", "extract",
     }
     for decl in program.declarations:
       if isinstance(decl, ImplBlockNode):

@@ -43,7 +43,7 @@ evaluation`** (still weighing whether the change is worth adding), and
 | P0 | [Opaque `@extern` host handles](#opaque-extern-host-handles) | Implemented |
 | P0 | [Move-only traits (`Trait` move-only by default)](#move-only-traits) | Implemented |
 | P0 | [Consuming parameters and consuming optional unwraps](#consuming-parameters-and-consuming-optional-unwraps) | Needs design |
-| P0 | [Optional ownership extraction (`opt.extract()`)](#optional-ownership-extraction-optextract) | Needs design |
+| P0 | [Optional ownership extraction (`opt.extract()`)](#optional-ownership-extraction-optextract) | Implemented |
 | P0 | [Escaping closure value and move captures](#escaping-closure-value-and-move-captures) | Needs design |
 | P0 | [Lazy and in-place `map.get_or_insert`](#lazy-and-in-place-mapget_or_insert) | Needs design |
 | P1 | [First-class `Set<T>` collection](#first-class-set-collection) | Ready |
@@ -551,46 +551,27 @@ evaluation`** (still weighing whether the change is worth adding), and
 
 ### Optional ownership extraction (`opt.extract()`)
 
-* **Status**: Needs design.
+* **Status**: Implemented.
 * **Priority**: `P0` — Core ownership blocker: `opt.extract()` unlocks
   `Ref<T>`-owned linked lists, queues, and BST rotations while preserving
   whole-struct initialization invariants—solving the primary real-world cases
-  that would otherwise demand partial field moves. Minimal native backend cost:
-  needs only a small optional-extract / swap intrinsic in `sapphire-llvm` so
-  `drop_elaboration` does not double-drop projected lvalues.
-* **Context**: Sapphire's `move` operator intentionally accepts only bare
-  identifiers (`move x`), disallowing partial field moves such as `move
-  self.head` to avoid per-field drop flags and partially moved struct states.
-  However, without an atomic extraction primitive on mutable optional lvalues,
-  `Ref<Node>?`-based linked lists (`push_front`, `pop_front`), queues, and BST
-  deletions or rotations cannot move a node out of a field while leaving `none`
-  behind.
-* **Decision**: Design a built-in `.extract(): T?` method on mutable, unfrozen
-  `T?` lvalues (such as `self.head.extract()`, covering local `var`, `var`
-  parameters, struct fields, array elements, and nested `T??` boxing) and
-  document it in [Built-in types and functions](builtins.md) once implemented:
-  * **Naming and `move` consistency**: Prefer `.extract()` over `.take()`
-    (explicit and distinct rather than copying Rust's name; `.pop()` was
-    rejected because `opt_arr.pop()` reads ambiguously on `[T]?`) and over
-    overloading `move` on `T?` lvalues (keeping `move` strictly for invalidating
-    bare locals with `E_USE_AFTER_MOVE`, rather than silently resetting live
-    slots to `none` or weakening use-after-move checks).
-  * **Omitting a global `replace(...)` built-in**: Sapphire keeps its global
-    built-in function set minimal (`print`, `assert`, `range`). Auditing
-    real-world move-extraction patterns shows a global `replace` built-in is
-    not needed in Phase 1:
-    1. Recursive links (`self.head: Ref<Node>?`, BST children) are solved by
-       `opt.extract()`.
-    2. Array element swaps are already solved by `arr.swap(i, j)`.
-    3. Map value extraction is already solved by `map.remove(k): V?`.
-    4. Replacing a local `var` is already solved by `let old = move x; x =
-       new_val;`.
-    5. The only remaining case—swapping a non-optional move-only field out of a
-       `struct` (`self.state`)—can wrap the inner handle in `T?` today. If
-       real-world usage later justifies a non-optional swap primitive, prefer a
-       stdlib helper (`std.mem.replace` / `std.mem.swap`, with no call-site
-       `var` keyword) or compiler-recognized multi-assignment swap (`a, b = b,
-       a;`) rather than adding a global built-in.
+  that would otherwise demand partial field moves.
+* **Shipped behavior**:
+  * Built-in `.extract(): T?` method on mutable, unfrozen `T?` lvalues
+    (local `var`, `var` parameters, mutable struct fields, `Ref<Struct>` fields,
+    and mutable array/map elements), documented in
+    [Built-in types and functions](builtins.md#optional-t).
+  * Rejects immutable receivers, `SharedRef<T>` paths, optional chaining (`?.`),
+    temporaries, borrowed locals, and frozen lvalues (`E_FROZEN_LVALUE`), while
+    preserving arena and stack-borrow provenance.
+  * Evaluates field/index receivers once in Python/Lua without running
+    `__del__()`, preserves nested `T??` sentinels, and lowers to
+    `@intrinsic(Optional.extract)` in MIR/LLVM (loading the optional bytes and
+    writing `zeroinitializer` to the source slot).
+  * **Omitting a global `replace(...)` built-in**: Kept out of the minimal
+    global built-in set (`print`, `assert`, `range`); recursive links use
+    `opt.extract()`, array swaps use `arr.swap(i, j)`, map extraction uses
+    `map.remove(k)`, and local replacement uses `let old = move x; x = new;`.
 
 ### Consuming parameters and consuming optional unwraps
 

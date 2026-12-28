@@ -456,6 +456,50 @@ class MemberAccessVisitorMixin(_TypeCheckerBase):
       self.context.get_or_create_member(node).is_auto_deref = True
     return receiver_type, None
 
+  def _handle_optional_member_access(
+    self, node: MemberAccessNode, receiver_type: Type
+  ) -> tuple[bool, Type]:
+    """Resolves `?.` chaining and `.extract()` on optional receivers.
+
+    Returns `(done, result_type)` where `done=True` means `result_type` is the
+    final type of `node`, and `done=False` unwraps `receiver_type` for further
+    member lookup.
+    """
+    if node.is_optional:
+      if not isinstance(receiver_type, OptionalType):
+        self.error("Optional chaining '?.' requires an optional receiver.")
+        return (True, PrimitiveType("none"))
+      unwrapped = receiver_type.base_type
+      if isinstance(unwrapped, OptionalType) and node.member == "extract":
+        self.error(
+          "Cannot call '.extract()' through optional chaining '?.'; unwrap "
+          "with 'if var' or 'guard var' first.",
+          node=node,
+          code="E_IMMUTABLE_ASSIGN",
+        )
+        return (True, unwrapped)
+      return (False, unwrapped)
+    if isinstance(receiver_type, OptionalType):
+      if node.member == "extract":
+        res = self.context.get_or_create_member(node)
+        res.is_optional_extract = True
+        res.is_instance_method = True
+        return (
+          True,
+          FunctionType(
+            [receiver_type],
+            receiver_type,
+            param_names=["self"],
+            has_self=True,
+          ),
+        )
+      self.error(
+        "Must use optional chaining '?.' to access properties on an optional "
+        "receiver."
+      )
+      return (True, PrimitiveType("none"))
+    return (False, receiver_type)
+
   def visit_MemberAccessNode(self, node: MemberAccessNode) -> Type:
     """Resolves field, method, enum variant, and module member accesses."""
     if isinstance(node.receiver, MoveNode):
@@ -498,17 +542,10 @@ class MemberAccessVisitorMixin(_TypeCheckerBase):
       return shared_method
 
     # Validate optional chaining against OptionalType receivers.
-    if node.is_optional:
-      if not isinstance(receiver_type, OptionalType):
-        self.error("Optional chaining '?.' requires an optional receiver.")
-        return PrimitiveType("none")
-      receiver_type = receiver_type.base_type
-    elif isinstance(receiver_type, OptionalType):
-      self.error(
-        "Must use optional chaining '?.' to access properties on an optional "
-        "receiver."
-      )
-      return PrimitiveType("none")
+    opt_res = self._handle_optional_member_access(node, receiver_type)
+    if opt_res[0]:
+      return opt_res[1]
+    receiver_type = opt_res[1]
 
     builtin_res = self._resolve_builtin_receiver_member(node, receiver_type)
     if builtin_res is not None:

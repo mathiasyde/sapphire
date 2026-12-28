@@ -72,6 +72,7 @@ class MemberResolution:
   is_shared_ref_share: bool = False
   is_shared_ref_downgrade: bool = False
   is_weak_ref_upgrade: bool = False
+  is_optional_extract: bool = False
   is_qualified_ancestor_call: bool = False
   qualified_ancestor_type: Type | None = None
   qualified_ancestor_method: Any | None = None

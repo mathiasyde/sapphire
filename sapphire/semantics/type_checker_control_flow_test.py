@@ -2027,6 +2027,133 @@ class TestControlFlowDiagnostics(TypeCheckerTestBase, unittest.TestCase):
       """)
     self.assertIn("while it is frozen", str(ctx_break.exception))
 
+  def test_optional_extract_semantics(self):
+    # 1. Valid: local var, var param, mutable field, Ref<Struct> field,
+    # array element, map element, and global var.
+    self._check("""
+    var G_OPT: int? = none;
+    struct Node { var next: Ref<Node>?; }
+    struct Holder { var head: Ref<Node>?; }
+    func take_param(var slot: int?): int? {
+      return slot.extract();
+    }
+    func main() {
+      var local_opt: int? = 1;
+      let _ = local_opt.extract();
+      let _ = G_OPT.extract();
+      var h = Holder { head = Ref(Node { next = none }) };
+      if var head ?= h.head {
+        let _ = head.next.extract();
+      }
+      let _ = h.head.extract();
+      var arr: [int?] = [1];
+      let _ = arr[0].extract();
+      var m: [String: int?] = {"a": 1};
+      let _ = m["a"].extract();
+      let _ = take_param(local_opt);
+    }
+    """)
+
+    # 2. Reject immutable let local.
+    with self.assertRaises(SemanticError) as ctx_let:
+      self._check("""
+      func main() {
+        let opt: int? = 1;
+        let _ = opt.extract();
+      }
+      """)
+    self.assertIn("immutable variable 'opt'", str(ctx_let.exception))
+
+    # 3. Reject immutable struct field.
+    with self.assertRaises(SemanticError) as ctx_field:
+      self._check("""
+      struct Box { let opt: int?; }
+      func main() {
+        var b = Box { opt = 1 };
+        let _ = b.opt.extract();
+      }
+      """)
+    self.assertIn("immutable field 'opt'", str(ctx_field.exception))
+
+    # 4. Reject SharedRef-backed field.
+    with self.assertRaises(SemanticError) as ctx_shared:
+      self._check("""
+      struct Box { var opt: int?; }
+      func main() {
+        var s = SharedRef(Box { opt = 1 });
+        let _ = s.opt.extract();
+      }
+      """)
+    self.assertIn("SharedRef", str(ctx_shared.exception))
+
+    # 5. Reject frozen optional inside active if let borrow.
+    with self.assertRaises(SemanticError) as ctx_frozen:
+      self._check("""
+      struct Box { var v: int; }
+      func main() {
+        var opt: Box? = Box { v = 1 };
+        if let b ?= opt {
+          let _ = opt.extract();
+          let _ = b.v;
+        }
+      }
+      """)
+    self.assertIn("frozen", str(ctx_frozen.exception))
+
+    # 6. Reject optional chaining `?.extract()` and temporary receiver.
+    with self.assertRaises(SemanticError) as ctx_chain:
+      self._check("""
+      func main() {
+        var opt: int?? = none;
+        let _ = opt?.extract();
+      }
+      """)
+    self.assertIn("optional chaining", str(ctx_chain.exception))
+
+    with self.assertRaises(SemanticError) as ctx_temp:
+      self._check("""
+      func make(): int? { return 1; }
+      func main() {
+        let _ = make().extract();
+      }
+      """)
+    self.assertIn("mutable variable, field, or collection", str(ctx_temp.exception))
+
+    # 7. Reject wrong arity.
+    with self.assertRaises(SemanticError) as ctx_arity:
+      self._check("""
+      func main() {
+        var opt: int? = 1;
+        let _ = opt.extract(1);
+      }
+      """)
+    self.assertIn("expects 0 arguments", str(ctx_arity.exception))
+
+    # 8. Reject arena escape when extracting a proto optional.
+    with self.assertRaises(SemanticError) as ctx_arena:
+      self._check("""
+      proto Node { var v: int; }
+      func main() {
+        var outer: Node? = none;
+        {
+          var a = Arena();
+          var inner: Node? = Node { v = 1 } in a;
+          outer = inner.extract();
+        }
+      }
+      """)
+    self.assertIn("escape", str(ctx_arena.exception).lower())
+
+    # 9. Reject escaping closure mutating outer optional via .extract().
+    with self.assertRaises(SemanticError) as ctx_closure:
+      self._check("""
+      func make_cb(): () -> int? {
+        var opt: int? = 1;
+        return () -> opt.extract();
+      }
+      """)
+    self.assertIn("E_BORROW_ESCAPE", str(ctx_closure.exception))
+
 
 if __name__ == "__main__":
   unittest.main()

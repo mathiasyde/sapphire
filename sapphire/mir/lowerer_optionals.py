@@ -1025,3 +1025,27 @@ class _MirOptionalsLoweringMixin:
 
   def _is_optional_sema_type(self, sema_t: SemaType | None) -> bool:
     return isinstance(sema_t, SemaOptionalType)
+
+  def _lower_optional_extract(
+    self,
+    fb: _FunctionBuilder,
+    call: CallNode,
+    callee: MemberAccessNode,
+    dest_lvalue: Lvalue | None,
+    span: MirSpan,
+  ) -> tuple[Operand, TypeId]:
+    """Lowers `opt.extract()` to `@intrinsic(Optional.extract)`."""
+    resolved = self._try_resolve_mut_lvalue(fb, callee.receiver)
+    if resolved is None:
+      raise self._error(
+        "'.extract()' requires a mutable optional lvalue receiver", call
+      )
+    recv_lv, opt_tid = resolved
+    return self._emit_intrinsic_call(
+      fb,
+      "Optional.extract",
+      (BorrowVarOperand(recv_lv),),
+      opt_tid,
+      dest_lvalue,
+      span,
+    )

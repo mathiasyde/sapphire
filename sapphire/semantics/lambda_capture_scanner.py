@@ -201,13 +201,19 @@ class LambdaCaptureScannerMixin(_TypeCheckerBase):
     assert isinstance(call_node.callee, MemberAccessNode)
     recv = call_node.callee.receiver
     recv_type = self.node_types.get(recv)
+    member = call_node.callee.member
+    if (
+      isinstance(recv_type, OptionalType)
+      and not call_node.callee.is_optional
+      and member == "extract"
+    ):
+      return (True, None)
     if isinstance(recv_type, OptionalType):
       recv_type = recv_type.base_type
     if isinstance(recv_type, RefType):
       recv_type = recv_type.inner_type
     is_mut = False
     method_fields: set[str] | None = None
-    member = call_node.callee.member
     if isinstance(recv_type, StructType):
       m = recv_type.get_method(member, self.symbol_table)
       is_mut = bool(m and m.modifier == "var")

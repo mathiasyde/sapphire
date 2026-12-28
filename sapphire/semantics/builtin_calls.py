@@ -101,6 +101,141 @@ def _check_enum_from_call(
   return OptionalType(enum_t)
 
 
+def _validate_extract_chain(
+  checker: Any,
+  node: CallNode,
+  chain_expr: Any,
+  lval_path: tuple[str, list[str]] | None,
+  is_index: bool,
+) -> None:
+  """Validates encapsulation, field/root mutability on a field/index chain."""
+  from sapphire.semantics.borrow_checker import BorrowChecker
+  from sapphire.semantics.symbol_table import VariableSymbol
+
+  encap = checker._find_encapsulated_field_in_chain(chain_expr)
+  if encap is not None:
+    checker._emit_encapsulation_error(encap[0], encap[1], node)
+  immut = BorrowChecker.find_immutable_target_in_chain(checker, chain_expr)
+  if immut is not None:
+    prep = "through" if is_index else "on"
+    checker.error(
+      f"Cannot call '.extract()' {prep} immutable field '{immut[0]}' of "
+      f"'{immut[1]}'.",
+      node=node,
+      code="E_IMMUTABLE_ASSIGN",
+    )
+    return
+  if lval_path is None:
+    noun = "collection" if is_index else "expression"
+    checker.error(
+      f"Cannot call '.extract()' on a temporary {noun}; bind it to a 'var' "
+      "variable first.",
+      node=node,
+      code="E_IMMUTABLE_ASSIGN",
+    )
+    return
+  root_sym = checker.symbol_table.lookup(lval_path[0])
+  if isinstance(root_sym, VariableSymbol) and not root_sym.is_mutable:
+    prep = "on element of" if is_index else "through"
+    checker.error(
+      f"Cannot call '.extract()' {prep} immutable variable "
+      f"'{lval_path[0]}'; declare it with 'var'.",
+      node=node,
+      code="E_IMMUTABLE_ASSIGN",
+    )
+
+
+def _validate_extract_receiver(checker: Any, node: CallNode, recv: Any) -> None:
+  """Validates that *recv* is a mutable, unfrozen, non-SharedRef lvalue."""
+  from sapphire.parser.ast import IndexExprNode
+  from sapphire.semantics.symbol_table import VariableSymbol
+
+  if not isinstance(recv, (IdentifierNode, MemberAccessNode, IndexExprNode)):
+    checker.error(
+      "'.extract()' requires a mutable variable, field, or collection element "
+      "receiver.",
+      node=node,
+      code="E_IMMUTABLE_ASSIGN",
+    )
+    return
+  # `.extract()` mutates the source slot in place (writing `none` without
+  # running `__del__`), so any active NLL borrow freezing the path must reject.
+  lval_path = ArenaChecker.get_lvalue_path(checker.symbol_table, recv)
+  if lval_path:
+    root_name, field_path = lval_path
+    frozen = checker.get_frozen_lvalue(root_name, field_path)
+    if frozen is not None:
+      checker.error(
+        f"Cannot call '.extract()' on '{root_name}' while it is frozen "
+        f"({frozen.reason}).",
+        node=node,
+        code="E_FROZEN_LVALUE",
+        hint=checker.format_frozen_lvalue_hint(frozen),
+        related=checker.build_frozen_lvalue_related(frozen),
+      )
+      return
+  if checker.has_shared_ref_base(recv):
+    checker.error(
+      "Cannot call '.extract()' through deeply immutable 'SharedRef'.",
+      node=node,
+      code="E_IMMUTABLE_ASSIGN",
+    )
+    return
+  if isinstance(recv, IdentifierNode):
+    sym = checker.symbol_table.lookup(recv.name)
+    if isinstance(sym, VariableSymbol):
+      if sym.is_borrowed_local:
+        checker.error(
+          f"Cannot call '.extract()' on borrowed local variable '{recv.name}'; "
+          "extract from the owning variable or field directly.",
+          node=node,
+          code="E_IMMUTABLE_ASSIGN",
+        )
+      elif not sym.is_mutable:
+        checker.error(
+          f"Cannot call '.extract()' on immutable variable '{recv.name}'; "
+          "declare it with 'var'.",
+          node=node,
+          code="E_IMMUTABLE_ASSIGN",
+        )
+    return
+  if isinstance(recv, MemberAccessNode):
+    if recv.is_optional or checker._has_optional_chaining(recv.receiver):
+      checker.error(
+        "Cannot call '.extract()' through optional chaining '?.'; unwrap with "
+        "'if var' or 'guard var' first.",
+        node=node,
+        code="E_IMMUTABLE_ASSIGN",
+      )
+      return
+    _validate_extract_chain(checker, node, recv, lval_path, is_index=False)
+    return
+  _validate_extract_chain(checker, node, recv.array, lval_path, is_index=True)
+
+
+def _check_optional_extract_call(checker: Any, node: CallNode) -> Type:
+  """Validates `opt.extract()` calls and returns the owned `T?` type."""
+  assert isinstance(node.callee, MemberAccessNode)
+  recv = node.callee.receiver
+  recv_t = checker.node_types.get(recv)
+  if not isinstance(recv_t, OptionalType):
+    recv_t = OptionalType(ErrorType())
+  if len(node.arguments) != 0:
+    checker.error(
+      f"'.extract()' expects 0 arguments, got {len(node.arguments)}.",
+      node=node,
+    )
+  _validate_extract_receiver(checker, node, recv)
+  # Preserve stack-borrow provenance (e.g. Coroutine<T>? inside an optional)
+  # so extracting cannot launder a stack-borrowing coroutine out of scope.
+  stack_borrows = ArenaChecker.collect_stack_borrow_symbols(
+    checker.symbol_table, recv, checker
+  )
+  if stack_borrows:
+    checker.context.stack_borrow_symbols[node] = stack_borrows
+  return recv_t
+
+
 def _check_collection_encapsulation(
   checker: Any, node: CallNode, member_res: Any
 ) -> None:
@@ -119,6 +254,9 @@ def try_check_builtin_call(checker: Any, node: CallNode) -> Type | None:
     if isinstance(node.callee, MemberAccessNode)
     else None
   )
+  if member_res is not None and member_res.is_optional_extract:
+    return _check_optional_extract_call(checker, node)
+
   if member_res is not None and member_res.is_string_from:
     return _check_string_from_call(checker, node)
 

@@ -32,6 +32,7 @@ from sapphire.semantics.types import ArrayType as SemaArrayType
 from sapphire.semantics.types import CoroutineType as SemaCoroutineType
 from sapphire.semantics.types import EnumType as SemaEnumType
 from sapphire.semantics.types import MapType as SemaMapType
+from sapphire.semantics.types import OptionalType as SemaOptionalType
 from sapphire.semantics.types import RefType as SemaRefType
 from sapphire.semantics.types import SharedRefType as SemaSharedRefType
 from sapphire.semantics.types import StringType as SemaStringType
@@ -128,6 +129,14 @@ class _MirCallsLoweringMixin:
       self,
       fb: _FunctionBuilder,
       call: CallNode,
+      dest_lvalue: Lvalue | None,
+      span: MirSpan,
+    ) -> tuple[Operand, TypeId]: ...
+    def _lower_optional_extract(
+      self,
+      fb: _FunctionBuilder,
+      call: CallNode,
+      callee: MemberAccessNode,
       dest_lvalue: Lvalue | None,
       span: MirSpan,
     ) -> tuple[Operand, TypeId]: ...
@@ -972,6 +981,8 @@ class _MirCallsLoweringMixin:
       return self._lower_coroutine_member_call(
         fb, call, callee, dest_lvalue, span
       )
+    if isinstance(recv_t, SemaOptionalType) and callee.member == "extract":
+      return self._lower_optional_extract(fb, call, callee, dest_lvalue, span)
     return None
 
   def _lower_member_call(

@@ -141,7 +141,7 @@ class PythonClosureAnalysisMixin(_PythonTranspilerBase):
           if isinstance(t, IdentifierNode):
             _mark_nonlocal(t.name, inner_locals)
       elif isinstance(n, CallNode):
-        for var_arg in self._get_call_var_slot_args(n):
+        for var_arg in self._get_call_mutated_ident_args(n):
           if isinstance(var_arg, IdentifierNode):
             _mark_nonlocal(var_arg.name, inner_locals)
       if isinstance(n, ASTNode):

@@ -720,7 +720,7 @@ class PythonTranspiler(
           if isinstance(t, IdentifierNode):
             _mark_global(t.name, current_locals)
       elif isinstance(n, CallNode):
-        for var_arg in self._get_call_var_slot_args(n):
+        for var_arg in self._get_call_mutated_ident_args(n):
           if isinstance(var_arg, IdentifierNode):
             _mark_global(var_arg.name, current_locals)
 

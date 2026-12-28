@@ -146,6 +146,8 @@ KNOWN_INTRINSICS: frozenset[str] = frozenset(
     "Coroutine.step",
     "Coroutine.is_done",
     "Coroutine.reset",
+    # Optionals
+    "Optional.extract",
     # Standard library
     "StdMath.abs",
     "StdMath.min",

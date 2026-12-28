@@ -29,10 +29,13 @@ through six key pillars:
   completely eliminating virtual-method tables (vtables), pointer-chasing, and
   object-slicing risks. Dynamic prototypal delegation is opt-in and data-only,
   and uses copy-on-write (CoW) to protect prototypes.
-* **Scope-bound exclusivity**: Non-primitive types are passed by **constant
-  reference** by default. Call-site reference exclusivity (aliasing rules) and
-  scoped local borrows eliminate data corruption from unexpected mutations
-  lifetime-annotation-free—without Rust-style `'a` syntax.
+* **Lifetime-annotation-free borrow checker (local borrow checker)**:
+  Non-primitive types are passed by **constant reference** by default. Because
+  Sapphire deliberately omits first-class reference types (`&'a T` / `T&`),
+  borrows are **second-class** (never stored in structs, collections, or return
+  types) and verified intraprocedurally via non-lexical lifetimes (NLL),
+  call-site exclusivity, and escape checks—eliminating data corruption and
+  dangling references without Rust-style `'a` lifetime annotations.
 * **Deterministic resource management**: Structs support deterministic RAII via
   `__del__()` destructors with return-value optimization (RVO).
   Dynamic prototypes and managed objects reside in explicit, lexically scoped
@@ -742,10 +745,12 @@ Callers have explicit control over parameter mutability and ownership transfer:
   * **Shared references**: `SharedRef<T>` instances are deeply read-only shared
     borrows and cannot be passed to mutable `var` parameters.
 
-### Scope-bound aliasing rules (call-site reference exclusivity)
+### Local borrow checking and call-site exclusivity
 
 To guarantee reference safety and eliminate data corruption without lifetime
-annotations, the compiler enforces compile-time **scope-bound exclusivity**:
+annotations, Sapphire's **lifetime-annotation-free borrow checker** (**local
+borrow checker**) pairs NLL-checked local borrows and escape analysis with
+compile-time **call-site exclusivity**:
 
 * **Covered paths**: Evaluated across all reference paths (`String`, `Array`,
   `Map`, `Arena`, and user-defined `struct`, `proto`, and `trait` types) **and**
@@ -2051,6 +2056,32 @@ rejects this dual-entry pattern:
 * **Isolation of mutable state**: File-private mutable state (`var`) initialized
   with constant expressions cannot be exported across modules, preventing
   spooky action-at-a-distance and data races across compilation units.
+
+### Omitting first-class references in favor of a second-class borrow checker
+
+Non-garbage-collected languages face a three-way design constraint between
+compile-time memory safety, first-class reference types (references storable in
+structs, collections, and return values), and freedom from lifetime annotations:
+
+* **C++** allows first-class references (`T&`, `std::string_view`) without
+  lifetime annotations, sacrificing compile-time memory safety (dangling
+  references and invalidated iterators produce undefined behavior).
+* **Rust** enforces compile-time memory safety with first-class references
+  (`&'a T`, `&'a mut T`), requiring explicit lifetime parameters (`'a`),
+  variance, and lifetime elision rules whenever references cross struct or
+  function boundaries.
+* **Sapphire** enforces compile-time memory safety without lifetime annotations
+  by deliberately omitting first-class reference types.
+
+Sapphire's **lifetime-annotation-free borrow checker** (**local borrow
+checker**) is therefore **second-class**: borrows exist as function parameters,
+NLL-checked local `let`/`var` bindings, optional/container unwraps, and
+non-escaping closures or coroutines, and can never be stored inside struct
+fields, collections, or function return values. In exchange for disallowing
+user-defined zero-copy interior-reference getters and borrowed sub-slice views,
+programs avoid `'a` lifetime annotations entirely while relying on owned values
+with RVO, lexical `Arena` + `proto` handles for mutable graphs, and explicit
+`Ref<T>` / `SharedRef<T>` / `WeakRef<T>` smart pointers for heap lifetimes.
 
 ### Future language proposals
 

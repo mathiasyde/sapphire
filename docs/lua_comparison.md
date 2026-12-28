@@ -133,10 +133,10 @@ In Sapphire:
 * Functions that mutate a parameter must mark it with `var`
   (`func attack(attacker: Unit, var defender: Unit)`), and mutating methods
   must be declared `var func`.
-* Compile-time **scope-bound exclusivity** rejects aliasing conflicts such as
-  passing the same mutable variable to two conflicting parameters in one call
-  and freezes sources while NLL scoped local borrows are live
-  ([docs/SPEC.md (Scope-Bound Aliasing Rules)](SPEC.md#scope-bound-aliasing-rules-call-site-reference-exclusivity)).
+* Sapphire's **local borrow checker** enforces compile-time **call-site
+  exclusivity** (rejecting conflicting overlapping borrows in a single call)
+  and freezes sources while NLL local borrows are live
+  ([docs/SPEC.md (Local Borrow Checking and Call-Site Exclusivity)](SPEC.md#local-borrow-checking-and-call-site-exclusivity)).
 * Collections are frozen during `for-in` iteration, preventing subtle table
   mutation bugs mid-loop.
 
@@ -222,7 +222,7 @@ Sapphire provides:
 | **Null handling** | Pervasive `nil` | Explicit `T?`, `guard ?=`, `?.`, `??` |
 | **Object model** | Tables + manual metatables | `struct` delegation, `trait`s, opt-in `proto` |
 | **Mutability** | Tables mutable everywhere | Const-ref default, explicit `var` & `var func` |
-| **Aliasing safety** | Unchecked at compile time | Scope-bound exclusivity & iteration freezes |
+| **Aliasing safety** | Unchecked at compile time | Local borrow checker & iteration freezes |
 | **Memory & cleanup** | Tracing GC (`__gc`) | Stack-first RAII (`__del__`) & lexical `Arena`s |
 | **Collections** | Unified 1-indexed `table` | Distinct 0-indexed `[T]` and typed `[K: V]` |
 | **Named arguments** | Options table convention | Native zero-overhead named & default args |

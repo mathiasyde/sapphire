@@ -29,8 +29,9 @@ inherits several recurring trade-offs from its host semantics:
 
 Sapphire keeps TypeScript's approachable, modern syntax while making types
 sound end-to-end—adding uniform compile-time optionals (`T?` and `guard`),
-explicit mutability with **scope-bound exclusivity**, distinct `int`/`float`
-types, deterministic block-scoped RAII, and zero-vtable traits.
+explicit mutability with a **lifetime-annotation-free local borrow checker**,
+distinct `int`/`float` types, deterministic block-scoped RAII, and zero-vtable
+traits.
 
 ## 2. Detailed language comparison
 
@@ -79,7 +80,7 @@ func active_email(users: [String: User], id: String): String {
 }
 ```
 
-### 2.2 Mutability and scope-bound exclusivity vs. `const` and `readonly`
+### 2.2 Mutability and local borrow checking vs. `const` and `readonly`
 
 In TypeScript, `const` only prevents reassigning the binding itself—the object
 or array behind it remains freely mutable. `readonly` properties and
@@ -94,11 +95,12 @@ In Sapphire:
 * **Explicit `var` contracts**: Functions that mutate an argument must mark the
   parameter `var`, and mutating methods must be declared `var func`. Immutable
   `let` bindings cannot be passed to `var` parameters.
-* **Scope-bound exclusivity**: Call-site aliasing rules statically reject
-  conflicting mutable borrows (such as `apply_damage(goblin, goblin)` or
-  `items.push(items[0])`) and freeze collections during `for-in` and
+* **Local borrow checking and call-site exclusivity**: Sapphire's
+  lifetime-annotation-free borrow checker statically rejects conflicting
+  mutable borrows (such as `apply_damage(goblin, goblin)` or
+  `items.push(items[0])`) and freezes collections during `for-in` and
   `.map()`/`.filter()` iteration
-  ([docs/SPEC.md (Scope-Bound Aliasing Rules)](SPEC.md#scope-bound-aliasing-rules-call-site-reference-exclusivity)).
+  ([docs/SPEC.md (Local Borrow Checking and Call-Site Exclusivity)](SPEC.md#local-borrow-checking-and-call-site-exclusivity)).
 
 ```typescript
 // TypeScript: const does not prevent object mutation; aliasing is unchecked
@@ -409,7 +411,7 @@ JavaScript ecosystem:
 | **Null safety** | `null` + `undefined` (flag-dependent) | Single `none`, uniform `T?`, `guard ?=`, `?.`, `??` |
 | **Numbers** | IEEE-754 float `number` (+ separate `bigint`) | Distinct `int` and `float` types |
 | **Mutability** | Rebinding-only `const`; shallow `readonly` | Const-ref default, explicit `var` and `var func` |
-| **Aliasing safety** | Unchecked at compile time | Scope-bound exclusivity and iteration freezes |
+| **Aliasing safety** | Unchecked at compile time | Local borrow checker and iteration freezes |
 | **Object model** | Structural interfaces, JS classes, prototype chains | Flat `struct` delegation, `trait`s, CoW `proto` in `Arena` |
 | **Error handling** | Untyped `throw`/`try`/`catch` (`unknown`) | Optionals (`T?`), multi-returns, `guard`, exhaustive `match` |
 | **Memory and cleanup** | Tracing GC + opt-in `using` (`Symbol.dispose`) | Stack-first LIFO RAII (`__del__`) and lexical `Arena`s |
@@ -424,5 +426,6 @@ JavaScript ecosystem:
   packages, and structural type-level APIs.
 * **Choose Sapphire** when you want modern static typing and clean syntax
   without erased-type loopholes, `null`/`undefined` splits, GC pauses, or
-  mutable-aliasing bugs—backed by sound optionals, scope-bound exclusivity,
-  deterministic RAII cleanup, and opt-in Copy-on-Write prototypes.
+  mutable-aliasing bugs—backed by sound optionals, a lifetime-annotation-free
+  local borrow checker, deterministic RAII cleanup, and opt-in Copy-on-Write
+  prototypes.

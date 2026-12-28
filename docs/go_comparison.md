@@ -28,9 +28,9 @@ inheritance, but addresses several recurring friction points in Go:
   enclosing function exits rather than at block or loop boundaries.
 
 Sapphire keeps Go's low-ceremony feel while adding compile-time null safety,
-explicit mutability with **scope-bound exclusivity**, deterministic
-block-scoped RAII and lexical `Arena`s, zero-vtable traits, and exhaustive
-`match`.
+explicit mutability with a **lifetime-annotation-free local borrow checker**,
+deterministic block-scoped RAII and lexical `Arena`s, zero-vtable traits, and
+exhaustive `match`.
 
 ## 2. Detailed language comparison
 
@@ -79,7 +79,7 @@ func active_score(users: [String: User], id: String): int? {
 }
 ```
 
-### 2.2 Explicit mutability and scope-bound exclusivity vs. pointers and slices
+### 2.2 Explicit mutability and local borrow checking vs. pointers and slices
 
 Go has no `const` references or read-only slices and maps. Passing `*Config` or
 `[]Unit` permits the callee to mutate the caller's data, and mutating a slice
@@ -94,11 +94,11 @@ In Sapphire:
 * **Explicit `var` contracts**: Parameters that mutate caller state must be
   marked `var`, and mutating methods must be declared `var func`. Immutable
   `let` bindings cannot be passed to `var` parameters.
-* **Scope-bound exclusivity**: Call-site aliasing rules statically reject
-  conflicting mutable borrows (such as passing the same mutable variable twice
-  or `items.push(items[0])`), and collections are frozen during `for-in`
-  iteration
-  ([docs/SPEC.md (Scope-Bound Aliasing Rules)](SPEC.md#scope-bound-aliasing-rules-call-site-reference-exclusivity)).
+* **Local borrow checking and call-site exclusivity**: Sapphire's
+  lifetime-annotation-free borrow checker statically rejects conflicting
+  mutable borrows (such as passing the same mutable variable twice or
+  `items.push(items[0])`) and freezes collections during `for-in` iteration
+  ([docs/SPEC.md (Local Borrow Checking and Call-Site Exclusivity)](SPEC.md#local-borrow-checking-and-call-site-exclusivity)).
 
 ```go
 // Go: Pointer receivers and parameters allow arbitrary mutation and aliasing
@@ -359,7 +359,7 @@ systems-service ergonomics:
 | **Null safety** | Nullable pointers, slices, maps, interfaces (`nil`) | Explicit optionals (`T?`), `none`, `guard ?=`, `?.`, `??` |
 | **Error handling** | Multiple returns `(T, error)` + `if err != nil` | Optionals (`T?`), multi-returns, `guard`, exhaustive `match` |
 | **Mutability** | Mutable pointers, slices, and maps; no const-ref | Const-ref default, explicit `var` and `var func` |
-| **Aliasing safety** | Unchecked at compile time | Scope-bound exclusivity and iteration freezes |
+| **Aliasing safety** | Unchecked at compile time | Local borrow checker and iteration freezes |
 | **Structural reuse** | Struct embedding (method promotion) | Syntactic delegation (`struct Child: Parent`) with no up-casting |
 | **Polymorphism** | Implicit structural interfaces (fat pointers / itables) | Explicit `trait`s; zero-vtable closed-world `[Trait]` (native AOT) |
 | **Memory and cleanup** | Tracing GC + function-scoped `defer` | Stack-first block-scoped LIFO RAII (`__del__`) and `Arena`s |

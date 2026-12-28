@@ -250,9 +250,9 @@ const jsonLd = buildWebsiteSchema(homeDescription, Astro.site);
           Sapphire is a statically typed general-purpose language designed to
           feel as clean as a modern scripting language while catching null,
           mutation, and resource bugs at compile time. Write fast, predictable
-          code with scope-bound safety, opt-in live prototypes, seamless Lua and
-          Python host interop (including built-in Love2D bindings), and live
-          hot-reloading.
+          code with a lifetime-annotation-free local borrow checker, opt-in live
+          prototypes, seamless Lua and Python host interop (including built-in
+          Love2D bindings), and live hot-reloading.
         </p>
 
         <div class="mt-9 flex flex-wrap items-center justify-center gap-3.5">
@@ -298,11 +298,12 @@ const jsonLd = buildWebsiteSchema(homeDescription, Astro.site);
         <div class="text-xs font-semibold uppercase tracking-wider text-[var(--accent-primary)]">
           02 / Memory safety
         </div>
-        <h2 class="mt-2 text-lg font-bold">Scope-bound exclusivity without lifetimes</h2>
+        <h2 class="mt-2 text-lg font-bold">Borrow checking without lifetime annotations</h2>
         <p class="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
-          Values pass read-only by default. Mutations are explicitly marked with{' '}
-          <code>var</code>, and compile-time scope-bound exclusivity catches
-          conflicting mutations without lifetime annotations.
+          Values pass read-only by default, mutations require{' '}
+          <code>var</code>, and Sapphire&apos;s local borrow checker catches
+          aliasing and dangling borrows at compile time without{' '}
+          <code>&apos;a</code> lifetime syntax.
         </p>
       </div>
 

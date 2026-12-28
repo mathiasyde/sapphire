@@ -31,8 +31,8 @@ friction points:
   managers for deterministic resource cleanup.
 
 Sapphire preserves Python's approachable surface while moving type checking,
-null safety, mutability contracts, **scope-bound exclusivity**, and
-deterministic cleanup to **compile time**.
+null safety, mutability contracts, a **lifetime-annotation-free local borrow
+checker**, and deterministic cleanup to **compile time**.
 
 ## 2. Detailed language comparison
 
@@ -80,7 +80,7 @@ func active_email(users: [String: User], user_id: String): String {
 }
 ```
 
-### 2.2 Explicit mutability and scope-bound exclusivity vs. shared references
+### 2.2 Explicit mutability and local borrow checking vs. shared references
 
 In Python, every mutable object (`list`, `dict`, class instance) is passed by
 mutable reference. Nothing in a signature distinguishes a read-only helper from
@@ -97,12 +97,13 @@ In Sapphire:
 * **Explicit mutation contracts**: Functions that modify an argument must mark
   the parameter `var`, and mutating methods must be declared `var func`.
   Callers cannot pass `let` bindings to `var` parameters.
-* **Scope-bound exclusivity**: The compiler rejects aliasing conflicts at call
+* **Local borrow checking and call-site exclusivity**: Sapphire's
+  lifetime-annotation-free borrow checker rejects aliasing conflicts at call
   sites (such as passing the same mutable variable to two conflicting
   parameters or `items.push(items[0])`) and freezes collections during `for-in`
   and `.map()`/`.filter()` iteration
-  ([docs/SPEC.md (Scope-Bound Aliasing Rules)](SPEC.md#scope-bound-aliasing-rules-call-site-reference-exclusivity)).
-* **No accidental shared copies**: Local bindings create NLL-checked scoped
+  ([docs/SPEC.md (Local Borrow Checking and Call-Site Exclusivity)](SPEC.md#local-borrow-checking-and-call-site-exclusivity)).
+* **No accidental shared copies**: Local bindings create NLL-checked local
   borrows, and independent duplicates require explicit `copy`
   ([docs/SPEC.md (Variable Bindings)](SPEC.md#variable-bindings-let-and-var)).
 
@@ -361,7 +362,7 @@ guarantees and runtime predictability:
 | **Type checking** | Dynamic (optional external type hints) | Static (compile-time) with local inference |
 | **Null handling** | Pervasive `None` (`AttributeError` at runtime) | Explicit `T?`, `none`, `guard ?=`, `?.`, `??` |
 | **Mutability** | Mutable references everywhere | Const-ref default, explicit `var` and `var func` |
-| **Aliasing safety** | Unchecked at compile time | Scope-bound exclusivity and iteration freezes |
+| **Aliasing safety** | Unchecked at compile time | Local borrow checker and iteration freezes |
 | **Object model** | Dynamic classes (`__dict__`, MRO) | Flat `struct` delegation, `trait`s, opt-in `proto` |
 | **Error handling** | Throwable exceptions (`try`/`except`/`raise`) | Optionals (`T?`), multi-returns, exhaustive `match` |
 | **Memory and cleanup** | Reference counting + cyclic GC + `with` | Stack-first LIFO RAII (`__del__`) and lexical `Arena`s |
@@ -377,5 +378,6 @@ guarantees and runtime predictability:
   ecosystem.
 * **Choose Sapphire** when you want Python-like readability—f-strings, named
   arguments, and clean syntax—backed by compile-time type and null safety,
-  explicit mutability, scope-bound exclusivity, deterministic RAII cleanup, and
-  clean compilation to Python, Lua, and future native targets.
+  explicit mutability, a lifetime-annotation-free local borrow checker,
+  deterministic RAII cleanup, and clean compilation to Python, Lua, and native
+  targets.

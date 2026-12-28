@@ -120,7 +120,7 @@ func main() {
     print(f"{player_one.name} struck {active_target.name} for "
           + f"{damage_dealt} dmg "
           + f"({active_target.health}/{active_target.max_health} HP)");
-    // Uncomment to see Scope-Bound Exclusivity catch aliasing at compile time:
+    // Uncomment to see the local borrow checker catch aliasing at compile time:
     // execute_attack(attacker = active_target, defender = active_target);
   } else {
     print("No target selected");

@@ -252,9 +252,10 @@ before SROA runs.
 
 ### Optimizer attributes and lifetime intrinsics
 
-Because Sapphire enforces scope-bound exclusivity at compile time,
-[`codegen/drops.rs`](sapphire-llvm/codegen/drops.rs) attaches rich parameter
-attributes to borrowed pointers so LLVM can optimize aggressively:
+Because Sapphire's local borrow checker enforces call-site exclusivity at
+compile time, [`codegen/drops.rs`](sapphire-llvm/codegen/drops.rs) attaches
+rich parameter attributes to borrowed pointers so LLVM can optimize
+aggressively:
 
 ```llvm
 define internal i64 @sp_f_0_sum_point(

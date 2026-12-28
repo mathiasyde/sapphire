@@ -76,27 +76,36 @@ Try it live:
 ## Lifetime-annotation-free memory safety
 
 Rust proves that compile-time ownership eliminates whole classes of memory bugs
-without garbage collection, but lifetime annotations (`'a`) and borrow-checker
-friction around graphs can slow iteration. Sapphire explores a middle ground
-centered on **scope-bound exclusivity** and **owned value storage**:
+without garbage collection, but first-class references (`&'a T`) require
+lifetime annotations and add borrow-checker friction around graphs. Sapphire
+takes a deliberate middle ground centered on a **lifetime-annotation-free
+borrow checker** (**local borrow checker** for short) and **owned value
+storage**:
 
+* **Second-class borrows (no first-class reference types)**: Unlike Rust's
+  first-class, lifetime-polymorphic borrow checker or C++'s unchecked `T&`
+  references, Sapphire omits reference types from structs, collections, and
+  function return types. Keeping borrows strictly local to a function body or
+  call is what eliminates `'a` lifetime annotations without sacrificing static
+  memory safety.
 * **Const-ref by default**: Non-primitive arguments (`struct`, `proto`,
   `String`, arrays, maps) pass by constant reference automatically without `&`
   sigils. Mutable parameters require an explicit `var` modifier, and mutating
   methods require `var func`.
-* **Call-site reference exclusivity**: Within any call, a reference path
-  (including member chains like `player.pos` and subscript projections like
-  `items[i]`) cannot be passed mutably if an overlapping path is also borrowed
-  in the same call. Active `for-in` loops and collection callbacks freeze the
-  source container against structural mutation (`push`, `remove`, `clear`).
-* **Owned fields, scoped local borrows, implicit moves & explicit `copy`**:
+* **Call-site exclusivity and container freezes**: Within any call, a borrowed
+  path (including member chains like `player.pos` and subscript projections
+  like `items[i]`) cannot be passed mutably if an overlapping path is also
+  borrowed in the same call. Active `for-in` loops and collection callbacks
+  freeze the source container against structural mutation (`push`, `remove`,
+  `clear`).
+* **Owned fields, NLL local borrows, implicit moves & explicit `copy`**:
   Struct fields and collections always hold owned values, eliminating lifetime
   parameters on types altogether. Locally, binding a regular `struct` or
   dynamic collection (`let b = a;` / `var b = a;`) creates a zero-copy
-  NLL-checked scoped borrow (freezing the source until `b`'s last use), owned
-  non-RAII locals implicitly move into owning sinks (`push`, literals, field
-  writes, `return`), and independent duplicates require explicit `copy <expr>`
-  (invoking `func __copy__()` when defined).
+  non-lexical-lifetime (NLL) local borrow (freezing the source until `b`'s last
+  use), owned non-RAII locals implicitly move into owning sinks (`push`,
+  literals, field writes, `return`), and independent duplicates require
+  explicit `copy <expr>` (invoking `func __copy__()` when defined).
 * **Deterministic LIFO RAII**: Structs defining `func __del__()` become
   move-only, require explicit `move x` transfers, and run destructors in reverse
   declaration order across scope exits, reassignments, early returns, and
@@ -417,6 +426,14 @@ design choices:
 Every language design is shaped as much by what it leaves out as by what it
 includes. Sapphire makes several explicit trade-offs:
 
+* **No first-class reference types (`&'a T` / `T&`)**: Sapphire's borrow
+  checker is deliberately **second-class**: borrows exist as function
+  parameters, local NLL bindings, optional unwraps, and non-escaping
+  closures/coroutines, never as storable types inside struct fields,
+  collections, or function return values. Omitting first-class references is
+  what makes lifetime-annotation-free memory safety possible without C++-style
+  dangling pointers—trading away custom zero-copy interior-reference getters
+  and sub-slice views in exchange for zero `'a` annotations.
 * **Transpiled backends first, staged native compilation:** Sapphire shipped
   production Python and Lua transpilers first to enable immediate host
   interoperability and fast semantic iteration on a real work-in-progress game

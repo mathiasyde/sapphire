@@ -13,9 +13,9 @@ description: >-
 Sapphire is a statically typed general-purpose programming language that
 compiles to Python (default) and Lua 5.1 / Love2D. It features zero-overhead
 static structural delegation, trait-based polymorphism, prototypal delegation
-with Copy-on-Write (`proto`/`clone` in `Arena`), scope-bound exclusivity,
-compile-time null safety, exhaustive pattern matching, and stackless coroutines
-(`Coroutine<T>`).
+with Copy-on-Write (`proto`/`clone` in `Arena`), a lifetime-annotation-free
+local borrow checker, compile-time null safety, exhaustive pattern matching,
+and stackless coroutines (`Coroutine<T>`).
 
 For full specifications and formatting rules, see
 [docs/SPEC.md](../../../docs/SPEC.md) and
@@ -60,7 +60,7 @@ For full specifications and formatting rules, see
 - **Parameter ordering**: Constant parameters precede mutable (`var`)
   parameters; parameters with default values come last.
 
-## 2. Variables, functions, and scope-bound exclusivity
+## 2. Variables, functions, and local borrow checking
 
 ### Variables and mutability
 - `let`: Immutable constant binding.
@@ -122,7 +122,7 @@ func do_damage(attacker: Unit, var defender: Unit, bonus: int = 0): int, bool {
 let dmg, hit = do_damage(attacker = p1, defender = e1);
 ```
 
-### Scope-bound exclusivity and aliasing invariants
+### Call-site exclusivity and aliasing invariants
 Within a single function or method call, a reference path (e.g. `player` or
 `entity_store`) or mutable `var` primitive `inout` parameter **cannot** be
 passed as a mutable `var` argument if an overlapping canonical path is already

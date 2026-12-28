@@ -3,7 +3,7 @@
  *
  * Demonstrates how Sapphire solves Rust's friction and ergonomics pain points:
  * 1. Structural code reuse: Syntactic delegation vs manual forwarding.
- * 2. Scope-bound reference safety: No lifetime annotations ('a).
+ * 2. Local borrow checker: Memory safety with no lifetime annotations ('a).
  * 3. Swift-style guard unwrapping: Eliminating rightward drift.
  * 4. Zero-vtable trait polymorphism: Monomorphized heterogeneous collections.
  *

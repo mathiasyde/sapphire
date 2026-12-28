@@ -7,7 +7,7 @@
  * - Dynamic prototypal inheritance (clone) for entity archetypes
  * - Safe optional chaining and unwrapping (Swift-style if let)
  * - First-class functions and single-expression / block lambdas
- * - Scope-bound aliasing checks (borrow checker constraints)
+ * - Local borrow checker and call-site exclusivity checks
  */
 
 // 1. Math components
@@ -155,7 +155,7 @@ func main() {
   // E. Optional Chaining: checking speed on a potential target
   let target_speed = target?.speed;
 
-  // F. Scope-bound aliasing rules (borrow checker)
+  // F. Local borrow checker and call-site exclusivity
   // The following call is safe since hero (attacker) and goblin_2 (defender)
   // do not overlap:
   let damage = execute_strike(attacker = hero, defender = goblin_2);

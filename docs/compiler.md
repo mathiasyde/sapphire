@@ -106,7 +106,7 @@ flowchart TD
         direction LR
         c1["Type inference and lambdas"]
         c2["Generics and monomorphization"]
-        c3["Scope-bound exclusivity and arenas"]
+        c3["Local borrow checking and arenas"]
         c4["Ownership, RAII, and moves"]
         c5["Collections, const-eval, and lints"]
     end
@@ -134,11 +134,12 @@ flowchart TD
 
 Pass 4 delegates specialized verification to focused checkers:
 
-- **Scope-bound exclusivity**: Enforces lifetime-annotation-free memory safety
-  through stack-borrow escape analysis, container mutation freezes while
-  borrowed, call-site mutable reference exclusivity, `Arena` outlives checks
-  against `var` sinks, and module-global reentrancy analysis (informed by
-  Pass 3.5).
+- **Lifetime-annotation-free borrow checking (local borrow checker)**: Enforces
+  memory safety without first-class reference types or `'a` annotations through
+  NLL-checked local borrows and unwraps, stack-borrow escape analysis,
+  container mutation freezes while borrowed, call-site mutable exclusivity,
+  `Arena` outlives checks against `var` sinks, and module-global reentrancy
+  analysis (informed by Pass 3.5).
 - **Arena and prototype lifetimes**: Validates that `proto` allocations stay
   bound to live arenas, tracks host versus element arena dependencies across
   shadowing and control-flow branches, and rejects escaping references.

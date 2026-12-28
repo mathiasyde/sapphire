@@ -96,8 +96,8 @@ Python frontend as the executable specification oracle:
   Assert zero parser panics and identical accept/reject decisions vs. ANTLR4.
 * **Semantic soundness attacks (false accepts = P0):** Actively construct
   *invalid* `.sp` programs that attempt to bypass:
-  * scope-bound exclusivity (`borrow` vs. `borrow var` aliasing) and
-    interprocedural `self`-field projection,
+  * local borrow checking (`borrow` vs. `borrow var` call-site exclusivity,
+    NLL local borrows, and interprocedural `self`-field projection),
   * collection iteration freeze (mutating a container while iterating),
   * lexical `Arena` / LIFO declaration-order escape rules,
   * `Ref<T>` self-containment checks (blocking arena/proto leakage),

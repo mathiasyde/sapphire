@@ -115,7 +115,10 @@ The `String` type represents textual data encoded in UTF-8.
 
 #### Key properties and semantics
 
-* **Reference type**: Unlike primitive numeric types (`int`, `float`) and `bool` which have value semantics, `String` is a reference-passed type subject to Sapphire's scope-bound aliasing rules.
+* **Reference-passed type**: Unlike primitive numeric types (`int`, `float`)
+  and `bool` which pass by value, `String` is passed by constant reference by
+  default and participates in Sapphire's local borrow checker and call-site
+  exclusivity rules.
 * **Immutability**: Strings in Sapphire are immutable once instantiated. String operations produce new string instances rather than mutating existing data.
 * **Enum conversions**: Converting an `enum` variant to `String` requires
   explicit conversion via `variant as String`, `String.from(variant)`, or

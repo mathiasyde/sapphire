@@ -12,10 +12,13 @@ have to think about who "owns" a list or when a file handle closes, because the
 runtime figures it out later.
 
 Sapphire takes a different approach so your code can run predictably fast
-(including on a future native compiler with no garbage collector) while still
-catching memory bugs *before your program ever runs*. Better yet, Sapphire does
-this **lifetime-annotation-free**: you will never write Rust-style `'a`
-lifetime syntax.
+(including on a native compiler with no garbage collector) while still catching
+memory bugs *before your program ever runs*. Better yet, Sapphire uses a
+**lifetime-annotation-free borrow checker** (**local borrow checker** for
+short): because Sapphire deliberately omits first-class reference types (like
+Rust's `&'a T` or C++'s `T&`), borrows are **second-class**—they live inside a
+function or call and can never be stored in structs, collections, or return
+types—so you never write `'a` lifetime syntax.
 
 This guide walks through Sapphire's memory rules step by step, explaining
 **why** each rule exists and how to work with it idiomatically.
@@ -30,9 +33,9 @@ Nearly every memory-safety rule in Sapphire reduces to three simple principles:
    or array to a function borrows it for free. Moving it into a collection or
    duplicating it with `copy` makes ownership and cost visible in the code.
 3. **You cannot mutate something while someone else is looking at it.** Under
-   **scope-bound exclusivity**, while another variable, loop, or parameter is
-   actively reading a value, the compiler freezes the original until that reader
-   is finished.
+   Sapphire's **local borrow checker**, while another variable, loop, or
+   parameter is actively reading a value, the compiler freezes the original
+   until that reader is finished.
 
 ## Why Sapphire has these rules
 
@@ -292,7 +295,7 @@ func main() {
 }
 ```
 
-## Scope-bound exclusivity at call sites
+## Call-site exclusivity
 
 What happens if you pass the same variable twice to a function where at least
 one parameter is mutable (`var`)?

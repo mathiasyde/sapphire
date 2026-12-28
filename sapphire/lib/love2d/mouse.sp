@@ -5,10 +5,12 @@ export {
   Mouse,
 }
 
+@extern
 trait Cursor {
   func getType(): String;
 }
 
+@extern
 trait Mouse {
   static func getPosition(): float, float;
   static func getX(): float;

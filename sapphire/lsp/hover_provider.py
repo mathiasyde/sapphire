@@ -414,6 +414,37 @@ class HoverProvider:
       markdown_text += f"\n\n{node_type.comments}"
     return markdown_text
 
+  @staticmethod
+  def _format_annotation_hover(node: AnnotationNode) -> str:
+    """Formats markdown hover documentation for a Sapphire `@annotation`."""
+    ann_arg = node.arg
+    ann_name = node.name
+    ann_display = f"@{ann_name}" + (f'("{ann_arg}")' if ann_arg else "")
+    if ann_name == "extern":
+      return (
+        f"**(annotation)** `{ann_display}`\n\n"
+        "Declares an external host runtime binding:\n\n"
+        "- **On a variable (`@extern var`)**: declares an external variable "
+        "provided by the host runtime (using the Sapphire variable name, or "
+        "the string argument as the external name).\n"
+        "- **On a trait (`@extern trait`)**: declares an opaque, `O(1)` "
+        "reference-semantics host handle (copyable without `copy`; cannot "
+        "be implemented by Sapphire `struct` or `proto` types)."
+      )
+    if ann_name == "export":
+      return (
+        f"**(annotation)** `{ann_display}`\n\n"
+        "Exposes a function to the host runtime environment under the name "
+        "given as the argument."
+      )
+    if ann_name == "arena_safe":
+      return (
+        f"**(annotation)** `{ann_display}`\n\n"
+        "Marks a trait as safe for implementation by arena-allocated `proto` "
+        "types or structs holding arena references."
+      )
+    return f"**(annotation)** `{ann_display}`"
+
   @classmethod
   def provide_hover(
     cls,
@@ -452,34 +483,11 @@ class HoverProvider:
       return None
 
     if isinstance(node, AnnotationNode):
-      ann_arg = node.arg
-      ann_name = node.name
-      ann_display = f"@{ann_name}" + (f'("{ann_arg}")' if ann_arg else "")
-      if ann_name == "extern":
-        markdown_text = (
-          f"**(annotation)** `{ann_display}`\n\n"
-          "Declares an external variable provided by the host runtime "
-          "environment.\n\n"
-          "If no argument is given, uses the Sapphire variable name as the "
-          "external name. Otherwise, uses the argument string as the external "
-          "name."
-        )
-      elif ann_name == "export":
-        markdown_text = (
-          f"**(annotation)** `{ann_display}`\n\n"
-          "Exposes a function to the host runtime environment under the name "
-          "given as the argument."
-        )
-      elif ann_name == "arena_safe":
-        markdown_text = (
-          f"**(annotation)** `{ann_display}`\n\n"
-          "Marks a trait as safe for implementation by arena-allocated `proto` "
-          "types or structs holding arena references."
-        )
-      else:
-        markdown_text = f"**(annotation)** `{ann_display}`"
       return Hover(
-        contents=MarkupContent(kind=MarkupKind.Markdown, value=markdown_text)
+        contents=MarkupContent(
+          kind=MarkupKind.Markdown,
+          value=cls._format_annotation_hover(node),
+        )
       )
 
     node_name, category = cls._classify_hover_node(
@@ -522,7 +530,8 @@ class HoverProvider:
         if node_type.type_params
         else ""
       )
-      markdown_text = f"**(trait)** `{node_type.name}{params_str}`"
+      kind_label = "@extern trait" if node_type.is_extern_handle else "trait"
+      markdown_text = f"**({kind_label})** `{node_type.name}{params_str}`"
       if node_type.comments:
         markdown_text += f"\n\n{node_type.comments}"
     else:

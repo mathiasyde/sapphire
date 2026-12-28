@@ -685,6 +685,7 @@ class BaseTranspilerRaiiMixin(
       RefType,
       SharedRefType,
       StructType,
+      TraitType,
       WeakRefType,
     )
 
@@ -706,6 +707,8 @@ class BaseTranspilerRaiiMixin(
       ),
     ):
       return True
+    if isinstance(typ, TraitType):
+      return typ.is_extern_handle
     if isinstance(typ, StructType):
       if typ.is_prototype:
         return True
@@ -733,6 +736,7 @@ class BaseTranspilerRaiiMixin(
       SharedRefType,
       StringType,
       StructType,
+      TraitType,
       WeakRefType,
     )
 
@@ -754,6 +758,8 @@ class BaseTranspilerRaiiMixin(
       ),
     ):
       return True
+    if isinstance(typ, TraitType):
+      return typ.is_extern_handle
     return isinstance(typ, StructType) and bool(typ.is_prototype)
 
   _NON_COPY_EXPR_TYPES = (

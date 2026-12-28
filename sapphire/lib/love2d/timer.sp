@@ -4,6 +4,7 @@ export {
   Timer,
 }
 
+@extern
 trait Timer {
   static func getDelta(): float;
   static func getFPS(): int;

@@ -6,6 +6,7 @@ export {
   Keyboard,
 }
 
+@extern
 trait Keyboard {
   static func isDown(key: enums.KeyCode): bool;
   static func setKeyRepeat(enable: bool);

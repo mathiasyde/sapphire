@@ -149,13 +149,11 @@ sapphire build samples/love2d_demo.sp -t lua -o main.lua --no-sourcemap
 > `love.graphics.draw`. Use `drawImageAt` / `drawCanvasAt` when drawing without
 > a `Quad`, and `drawImage` / `drawCanvas` only when passing a valid `Quad`.
 
-> **Note on Love2D resource handle ownership**: In `0.1`, Love2D resource
-> handles (`Image`, `Quad`, `Canvas`, `Font`) are declared as `trait`s in
-> `lib.love2d.graphics`, which places them in Tier 2 (requiring explicit `copy`
-> when storing a borrowed handle parameter into a struct or collection, even
-> though the underlying Lua userdata reference copy is `O(1)`). Extending
-> `@extern` to declare opaque `O(1)` host handles is tracked for post-`0.1` in
-> [proposals.md](proposals.md#opaque-extern-host-handles).
+> **Note on Love2D resource handle ownership**: Love2D resource handles
+> (`Image`, `Quad`, `Canvas`, `Font`, `Cursor`, `Joystick`) and subsystem
+> interfaces in `lib.love2d.*` are declared as `@extern trait`s—opaque `O(1)`
+> reference-semantics host handles that copy directly without requiring `copy`
+> and cannot be implemented by Sapphire `struct` or `proto` types.
 
 > **Note on headless testing with `@export("love.*")`**: In Lua 5.1,
 > `@export("love.load")` emits a fail-fast top-level `function love.load(...)`

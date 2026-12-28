@@ -534,9 +534,11 @@ class ArenaEscapeMixin(ArenaDepsMixin):
     types that could wrap one) return True.
     """
     if type_obj is None or isinstance(
-      type_obj, (InferredType, GenericTypeParameter, TraitType)
+      type_obj, (InferredType, GenericTypeParameter)
     ):
       return True
+    if isinstance(type_obj, TraitType):
+      return not type_obj.is_extern_handle
     if isinstance(type_obj, ArenaType):
       return True
     if isinstance(type_obj, OptionalType):

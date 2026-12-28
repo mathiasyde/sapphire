@@ -121,9 +121,13 @@ class Type:
     """
     if isinstance(
       self,
-      (RefType, SharedRefType, ArenaType, CoroutineType, MapType, TraitType),
+      (RefType, SharedRefType, ArenaType, CoroutineType, MapType),
     ):
       return False
+    if isinstance(self, TraitType):
+      # Opaque `@extern trait` handles alias host userdata in O(1) without
+      # allocating, so they behave as Tier 1 copyable handles.
+      return self.is_extern_handle
     if isinstance(self, OptionalType):
       return self.base_type.is_implicitly_copyable_type(symbol_table, _seen)
     if isinstance(self, ArrayType):

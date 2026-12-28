@@ -351,12 +351,16 @@ class LuaExprMixin(LuaCallMixin):
     is_nested_opt_eq = (
       optional_depth(raw_lt) >= 2 or optional_depth(raw_rt) >= 2
     )
-    eq_types = (StructType, TraitType, GenericTypeParameter)
+    def _is_structural_eq_type(t: Any) -> bool:
+      if isinstance(t, TraitType):
+        return not t.is_extern_handle
+      return isinstance(t, (StructType, GenericTypeParameter))
+
     is_none_lit = (
       isinstance(node.left, LiteralNode) and node.left.lit_type == "none"
     ) or (isinstance(node.right, LiteralNode) and node.right.lit_type == "none")
     is_struct_eq = not is_none_lit and (
-      isinstance(lt, eq_types) or isinstance(rt, eq_types)
+      _is_structural_eq_type(lt) or _is_structural_eq_type(rt)
     )
     if not (
       is_nested_opt_eq

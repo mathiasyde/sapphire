@@ -125,7 +125,6 @@
     "sapphire/semantics/effect_scanner.py:EffectScannerMixin._analyze_method_self_fields": 87,
     "sapphire/semantics/effect_scanner.py:EffectScannerMixin._scan_func_global_accesses": 300,
     "sapphire/semantics/effect_scanner.py:EffectScannerMixin._scan_func_global_accesses.walk": 203,
-    "sapphire/semantics/generics_checker.py:GenericsChecker._register_mono_impl_block": 113,
     "sapphire/semantics/generics_checker.py:GenericsChecker.monomorphize_function": 93,
     "sapphire/semantics/generics_checker.py:GenericsChecker.monomorphize_struct": 130,
     "sapphire/semantics/impl_registrar.py:ImplRegistrarMixin._register_impl_methods": 166,

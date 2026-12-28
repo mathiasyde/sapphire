@@ -40,7 +40,7 @@ evaluation`** (still weighing whether the change is worth adding), and
 | P0 | [Non-owning `Ref<T>` borrows in function parameters](#non-owning-reft-borrows-in-function-parameters) | Implemented |
 | P0 | [Branch-aware `if` and `else` NLL unfreezing](#branch-aware-if-and-else-nll-unfreezing) | Implemented |
 | P0 | [Field-path closure capture aliasing and local constant index disjointness](#field-path-closure-capture-aliasing-and-local-constant-index-disjointness) | Implemented |
-| P0 | [Opaque `@extern` host handles](#opaque-extern-host-handles) | Needs design |
+| P0 | [Opaque `@extern` host handles](#opaque-extern-host-handles) | Implemented |
 | P0 | [Move-only traits (`Trait` move-only by default vs. `@move_only trait`)](#move-only-traits) | Needs design |
 | P0 | [Consuming parameters and consuming optional unwraps](#consuming-parameters-and-consuming-optional-unwraps) | Needs design |
 | P0 | [Optional ownership extraction (`opt.extract()`)](#optional-ownership-extraction-optextract) | Needs design |
@@ -518,7 +518,7 @@ evaluation`** (still weighing whether the change is worth adding), and
 
 ### Opaque `@extern` host handles
 
-* **Status**: Needs design.
+* **Status**: Implemented.
 * **Priority**: `P0` — Unblocks [Move-only traits](#move-only-traits) by
   keeping Love2D host handles (`Image`, `Quad`, `Canvas`, `Font`) `O(1)`
   copyable when erased `Trait` values become move-only by default, while

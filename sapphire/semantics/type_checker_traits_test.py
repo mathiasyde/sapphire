@@ -937,5 +937,72 @@ class TestGenericAndTraitResolverDiagnostics(
     )
 
 
+  def test_extern_trait_opaque_host_handles(self):
+    """@extern trait declares O(1) Tier 1 host handles that cannot be impl'd."""
+    # 1. Copyable without explicit `copy` across locals, structs, arrays,
+    #    returns, and escaping closures.
+    self._check("""
+    @extern
+    trait HostImage {
+      func width(): int;
+    }
+    struct Sprite {
+      var img: HostImage;
+    }
+    func make_sprite(img: HostImage): Sprite {
+      let alias = img;
+      var items: [HostImage] = [img];
+      items.push(alias);
+      let cb = () -> alias.width();
+      let _ = cb();
+      return Sprite { img = img };
+    }
+    """)
+
+    # 2. User struct cannot implement an @extern host trait.
+    self._fails(
+      """
+      @extern
+      trait HostImage {
+        func width(): int;
+      }
+      struct FakeImage {}
+      impl HostImage for FakeImage {
+        func width(): int { return 1; }
+      }
+      """,
+      "Cannot implement '@extern' host trait 'HostImage'",
+    )
+
+    # 3. Generic struct cannot implement an @extern host trait.
+    self._fails(
+      """
+      @extern
+      trait HostHandle {
+        func id(): int;
+      }
+      struct Box<T> { var v: T; }
+      impl HostHandle for Box<T> {
+        func id(): int { return 0; }
+      }
+      func main() {
+        let b = Box<int> { v = 1 };
+      }
+      """,
+      "Cannot implement '@extern' host trait 'HostHandle'",
+    )
+
+    # 4. @extern on a trait does not accept a string argument.
+    self._fails(
+      """
+      @extern("foo")
+      trait BadExtern {
+        func id(): int;
+      }
+      """,
+      "'@extern' on trait 'BadExtern' does not take an argument",
+    )
+
+
 if __name__ == "__main__":
   unittest.main()

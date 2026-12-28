@@ -34,6 +34,32 @@ from sapphire.semantics.effect_scanner import EffectScannerMixin
 class ImplRegistrarMixin(EffectScannerMixin):
   """Registers struct/trait impl methods and validates trait safety."""
 
+  def _resolve_impl_trait(
+    self, decl: ImplBlockNode, struct_type: StructType
+  ) -> TraitType | None:
+    """Resolves and validates the target trait of an `impl Trait for Struct`."""
+    trait_type = self.symbol_table.lookup_type(decl.trait_name or "")
+    if not trait_type or not isinstance(trait_type, TraitType):
+      self.error(f"Cannot implement undefined trait '{decl.trait_name}'.")
+      return None
+    if trait_type.is_extern_handle:
+      self.error(
+        f"Cannot implement '@extern' host trait '{trait_type.name}' for "
+        f"'{struct_type.name}'; '@extern' traits represent opaque host "
+        "handles.",
+        node=decl,
+        code="E_INVALID_TRAIT_IMPL",
+      )
+      return None
+    inst_trait = trait_type
+    if trait_type.type_params and decl.trait_type_args:
+      inst_trait = self._instantiate_trait_type(
+        trait_type, decl.trait_type_args, node=decl
+      )
+    struct_type.add_implemented_trait(inst_trait)
+    trait_type.add_implementor(struct_type)
+    return trait_type
+
   def _register_impl_methods(self, program: ProgramNode) -> None:
     """Sub-pass 2a: registers impl block methods onto target structs."""
     for decl in list(program.declarations):
@@ -72,17 +98,9 @@ class ImplRegistrarMixin(EffectScannerMixin):
 
       trait_type = None
       if decl.trait_name:
-        trait_type = self.symbol_table.lookup_type(decl.trait_name)
-        if not trait_type or not isinstance(trait_type, TraitType):
-          self.error(f"Cannot implement undefined trait '{decl.trait_name}'.")
+        trait_type = self._resolve_impl_trait(decl, struct_type)
+        if trait_type is None:
           continue
-        inst_trait = trait_type
-        if trait_type.type_params and decl.trait_type_args:
-          inst_trait = self._instantiate_trait_type(
-            trait_type, decl.trait_type_args, node=decl
-          )
-        struct_type.add_implemented_trait(inst_trait)
-        trait_type.add_implementor(struct_type)
 
       for member in decl.members:
         if trait_type and member.func_decl.name in trait_type.methods:

@@ -445,6 +445,64 @@ class GenericsChecker:
           )
 
   @staticmethod
+  def _attach_mono_impl_trait(
+    checker: Any,
+    cloned_impl: ImplBlockNode,
+    mono_struct_type: StructType,
+    layouts_resolved: bool,
+  ) -> TraitType | None:
+    """Validates and registers a trait implemented by a monomorphized struct."""
+    if not cloned_impl.trait_name:
+      return None
+    looked_up = checker.symbol_table.lookup_type(cloned_impl.trait_name)
+    if not isinstance(looked_up, TraitType):
+      checker.error(
+        f"Cannot implement undefined trait '{cloned_impl.trait_name}'."
+      )
+      return None
+    if looked_up.is_extern_handle:
+      checker.error(
+        f"Cannot implement '@extern' host trait '{looked_up.name}' for "
+        f"'{mono_struct_type.name}'; '@extern' traits represent opaque "
+        "host handles.",
+        node=cloned_impl,
+        code="E_INVALID_TRAIT_IMPL",
+      )
+      return None
+    inst_trait = looked_up
+    if looked_up.type_params and cloned_impl.trait_type_args:
+      inst_trait = checker._instantiate_trait_type(
+        looked_up, cloned_impl.trait_type_args, node=cloned_impl
+      )
+    mono_struct_type.add_implemented_trait(inst_trait)
+    looked_up.add_implementor(mono_struct_type)
+    if (
+      layouts_resolved
+      and not looked_up.is_arena_safe
+      and ArenaChecker.type_can_hold_arena_ref(
+        mono_struct_type, is_box_check=True
+      )
+    ):
+      checker.error(
+        f"Arena-backed type '{mono_struct_type.name}' cannot "
+        f"implement heap-safe trait '{looked_up.name}'; "
+        "annotate the trait with '@arena_safe' to allow "
+        "proto/arena implementors.",
+        node=cloned_impl,
+      )
+    if layouts_resolved and mono_struct_type.is_move_only_type(
+      checker.symbol_table
+    ):
+      checker.error(
+        f"Move-only type '{mono_struct_type.name}' cannot "
+        f"implement trait '{looked_up.name}'; traits require "
+        "copyable implementors (use generic '<T>' functions for "
+        "move-only types).",
+        node=cloned_impl,
+      )
+    return looked_up
+
+  @staticmethod
   def _register_mono_impl_block(
     checker: Any,
     decl: ImplBlockNode,
@@ -463,46 +521,9 @@ class GenericsChecker:
     cloned_impl.struct_type_args = []
     cloned_impl.is_monomorphized = True
 
-    raw_trait_type: TraitType | None = None
-    if cloned_impl.trait_name:
-      looked_up = checker.symbol_table.lookup_type(cloned_impl.trait_name)
-      if isinstance(looked_up, TraitType):
-        raw_trait_type = looked_up
-        inst_trait = raw_trait_type
-        if raw_trait_type.type_params and cloned_impl.trait_type_args:
-          inst_trait = checker._instantiate_trait_type(
-            raw_trait_type, cloned_impl.trait_type_args, node=cloned_impl
-          )
-        mono_struct_type.add_implemented_trait(inst_trait)
-        raw_trait_type.add_implementor(mono_struct_type)
-        if (
-          layouts_resolved
-          and not raw_trait_type.is_arena_safe
-          and ArenaChecker.type_can_hold_arena_ref(
-            mono_struct_type, is_box_check=True
-          )
-        ):
-          checker.error(
-            f"Arena-backed type '{mono_struct_type.name}' cannot "
-            f"implement heap-safe trait '{raw_trait_type.name}'; "
-            "annotate the trait with '@arena_safe' to allow "
-            "proto/arena implementors.",
-            node=cloned_impl,
-          )
-        if layouts_resolved and mono_struct_type.is_move_only_type(
-          checker.symbol_table
-        ):
-          checker.error(
-            f"Move-only type '{mono_struct_type.name}' cannot "
-            f"implement trait '{raw_trait_type.name}'; traits require "
-            "copyable implementors (use generic '<T>' functions for "
-            "move-only types).",
-            node=cloned_impl,
-          )
-      else:
-        checker.error(
-          f"Cannot implement undefined trait '{cloned_impl.trait_name}'."
-        )
+    raw_trait_type = GenericsChecker._attach_mono_impl_trait(
+      checker, cloned_impl, mono_struct_type, layouts_resolved
+    )
 
     for member in cloned_impl.members:
       if raw_trait_type and member.func_decl.name in raw_trait_type.methods:

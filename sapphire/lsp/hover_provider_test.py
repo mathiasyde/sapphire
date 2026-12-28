@@ -228,6 +228,42 @@ class TestHoverProvider(unittest.TestCase):
     self.assertIn("@arena_safe", res.contents.value)
     self.assertIn("proto", res.contents.value)
 
+  def test_extern_trait_annotation_and_symbol_hover(self):
+    from unittest.mock import MagicMock
+
+    from sapphire.lsp.server import SapphireLanguageServer, validate_source
+    from testing.test_utils import FakeWorkspace
+
+    ls = SapphireLanguageServer("test-lsp", "0.1.0", workspace=FakeWorkspace())
+    ls.text_document_publish_diagnostics = MagicMock()
+    doc_uri = "file:///extern_trait_hover.sp"
+    code = "@extern\ntrait HostImage {\n  func getWidth(): int;\n}\n"
+    ls.workspace.put_document(doc_uri, code)
+    validate_source(ls, doc_uri, code)
+
+    ann_hover = HoverProvider.provide_hover(
+      ls,
+      HoverParams(
+        text_document=TextDocumentIdentifier(uri=doc_uri),
+        position=Position(line=0, character=3),
+      ),
+    )
+    self.assertIsNotNone(ann_hover)
+    assert ann_hover is not None
+    self.assertIn("@extern trait", ann_hover.contents.value)
+    self.assertIn("opaque", ann_hover.contents.value)
+
+    trait_hover = HoverProvider.provide_hover(
+      ls,
+      HoverParams(
+        text_document=TextDocumentIdentifier(uri=doc_uri),
+        position=Position(line=1, character=8),
+      ),
+    )
+    self.assertIsNotNone(trait_hover)
+    assert trait_hover is not None
+    self.assertIn("**(@extern trait)** `HostImage`", trait_hover.contents.value)
+
   def test_method_hover_does_not_leak_toplevel_function_defaults(self):
     from unittest.mock import MagicMock
 

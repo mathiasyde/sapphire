@@ -189,6 +189,23 @@ class DeclarationPass(ImportLoaderMixin):
       seen.add(tp)
 
   @staticmethod
+  def _parse_trait_annotations(
+    checker: Any, decl: TraitDeclNode
+  ) -> tuple[bool, bool]:
+    """Returns `(is_arena_safe, is_extern_handle)` for a trait declaration."""
+    is_arena_safe = any(a.name == "arena_safe" for a in decl.annotations)
+    extern_anns = [a for a in decl.annotations if a.name == "extern"]
+    for ann in extern_anns:
+      if ann.arg is not None:
+        checker.error(
+          f"'@extern' on trait '{decl.name}' does not take an argument; "
+          "use bare '@extern'.",
+          node=decl,
+          code="E_INVALID_TRAIT_IMPL",
+        )
+    return is_arena_safe, bool(extern_anns)
+
+  @staticmethod
   def _declare_trait_global(checker: Any, decl: TraitDeclNode) -> None:
     if checker.symbol_table.lookup_current_scope(
       decl.name
@@ -198,13 +215,16 @@ class DeclarationPass(ImportLoaderMixin):
     DeclarationPass._validate_unique_type_params(
       checker, decl.type_params, decl
     )
-    is_arena_safe = any(a.name == "arena_safe" for a in decl.annotations)
+    is_arena_safe, is_extern_handle = DeclarationPass._parse_trait_annotations(
+      checker, decl
+    )
     trait_type = TraitType(
       decl.name,
       type_params=decl.type_params,
       ast_decl=decl,
       defining_module=checker.source_file_path or "__main__",
       is_arena_safe=is_arena_safe,
+      is_extern_handle=is_extern_handle,
     )
     # Forward-register trait before resolving member signatures so
     # self-referencing
@@ -234,33 +254,31 @@ class DeclarationPass(ImportLoaderMixin):
       DeclarationPass.validate_parameter_types(
         checker, member.parameters, member.name
       )
-      p_types = []
-      for p in member.parameters:
-        if p.name == "self" and p.param_type is None:
-          p_types.append(trait_type)
-        else:
-          p_types.append(checker._resolve_type_node(p.param_type))
+      p_types: list[Type] = [
+        trait_type
+        if p.name == "self" and p.param_type is None
+        else checker._resolve_type_node(p.param_type)
+        for p in member.parameters
+      ]
       ret_t = checker._resolve_return_types(member)
-      p_mutabilities = [p.is_mutable for p in member.parameters]
       param_names = [p.name for p in member.parameters]
-      has_self = bool(param_names) and param_names[0] == "self"
-      extern_name = None
-      for ann in member.annotations:
-        if ann.name == "export" and ann.arg:
-          extern_name = ann.arg
-          break
-      num_defaults = sum(
-        1 for p in member.parameters if p.default_expr is not None
+      extern_name = next(
+        (
+          ann.arg
+          for ann in member.annotations
+          if ann.name == "export" and ann.arg
+        ),
+        None,
       )
       param_defaults = [p.default_expr for p in member.parameters]
       trait_type.methods[member.name] = FunctionType(
         p_types,
         ret_t,
-        p_mutabilities,
+        [p.is_mutable for p in member.parameters],
         param_names=param_names,
-        has_self=has_self,
+        has_self=bool(param_names) and param_names[0] == "self",
         extern_name=extern_name,
-        num_defaults=num_defaults,
+        num_defaults=sum(1 for d in param_defaults if d is not None),
         param_defaults=param_defaults,
         ast_decl=member,
       )

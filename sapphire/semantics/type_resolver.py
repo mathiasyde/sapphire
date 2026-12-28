@@ -352,18 +352,15 @@ class TypeResolverMixin(ImplRegistrarMixin):
         return template
       resolved_args = list(resolved_type_args)
 
-    cache: dict[tuple[int, tuple[Any, ...]], TraitType] | None = getattr(
+    cache: dict[tuple[int, tuple[Any, ...]], TraitType] = getattr(
       self, "_trait_instantiations", None
-    )
-    if cache is None:
-      cache = {}
-      self._trait_instantiations = cache
+    ) or {}
+    self._trait_instantiations = cache
     cache_key = (
       id(template),
       tuple(self._trait_arg_cache_key(a) for a in resolved_args),
     )
-    cached = cache.get(cache_key)
-    if cached is not None:
+    if (cached := cache.get(cache_key)) is not None:
       return cached
 
     inst = TraitType(
@@ -373,6 +370,7 @@ class TypeResolverMixin(ImplRegistrarMixin):
       ast_decl=template.ast_decl,
       defining_module=template.defining_module,
       is_arena_safe=template.is_arena_safe,
+      is_extern_handle=template.is_extern_handle,
       type_args=resolved_args,
       generic_base=template,
     )

@@ -1506,6 +1506,200 @@ class TestTypeCheckerModules(TypeCheckerTestBase, unittest.TestCase):
       ImportLoaderMixin.clear_cache()
       self.assertEqual(ImportLoaderMixin._session_cache, {})
 
+  def test_generic_module_parsed_ast_cache_and_monomorphization_isolation(
+    self,
+  ) -> None:
+    """Verifies generic modules reuse `_parsed_ast_cache` with isolated ASTs."""
+    import os
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+
+    from sapphire.parser.parse_utils import parse_source as real_parse_source
+    from sapphire.semantics.import_loader import ImportLoaderMixin
+
+    ImportLoaderMixin.clear_cache()
+    with tempfile.TemporaryDirectory() as tmp:
+      box_path = str(Path(os.path.join(tmp, "box_mod.sp")).resolve())
+      with open(box_path, "w", encoding="utf-8") as fh:
+        fh.write(
+          "export { Box }\n"
+          "struct Box<T> { let value: T; }\n"
+        )
+      caller_a_path = os.path.join(tmp, "caller_a.sp")
+      caller_b_path = os.path.join(tmp, "caller_b.sp")
+      src_a = (
+        "import box_mod;\n"
+        "func f(): int {\n"
+        "  let b = box_mod.Box<int> { value = 7 };\n"
+        "  return b.value;\n"
+        "}\n"
+      )
+      src_b = (
+        "import box_mod;\n"
+        "func g(): String {\n"
+        '  let b = box_mod.Box<String> { value = "hi" };\n'
+        "  return b.value;\n"
+        "}\n"
+      )
+      with open(caller_a_path, "w", encoding="utf-8") as fh:
+        fh.write(src_a)
+      with open(caller_b_path, "w", encoding="utf-8") as fh:
+        fh.write(src_b)
+
+      with patch(
+        "sapphire.semantics.import_loader.parse_source",
+        side_effect=real_parse_source,
+      ) as mock_parse:
+        checker_a = self._check(src_a, source_file_path=caller_a_path)
+        self.assertEqual(mock_parse.call_count, 1)
+        self.assertIn(box_path, ImportLoaderMixin._parsed_ast_cache)
+
+        # Second caller instantiates a different type arg; AST template cache
+        # must prevent re-parsing while giving an isolated AST copy.
+        checker_b = self._check(src_b, source_file_path=caller_b_path)
+        self.assertEqual(mock_parse.call_count, 1)
+        self.assertIsNot(
+          checker_a._imported_module_sessions[box_path][0],
+          checker_b._imported_module_sessions[box_path][0],
+        )
+
+      ImportLoaderMixin.clear_cache()
+      self.assertEqual(ImportLoaderMixin._parsed_ast_cache, {})
+
+  def test_open_buffer_override_module_cache_hits_and_invalidates(self) -> None:
+    """Verifies content-hashed `_override_module_cache` avoids re-checking."""
+    import os
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+
+    from sapphire.semantics.import_loader import ImportLoaderMixin
+
+    ImportLoaderMixin.clear_cache()
+    with tempfile.TemporaryDirectory() as tmp:
+      dep_path = str(Path(os.path.join(tmp, "dep.sp")).resolve())
+      root_path = str(Path(os.path.join(tmp, "root.sp")).resolve())
+      disk_dep = "export { val }\nlet val: int = 1;\n"
+      mem_dep_v1 = "export { val }\nlet val: int = 10;\n"
+      mem_dep_v2 = 'export { val }\nlet val: String = "changed";\n'
+      root_src = "import dep;\nfunc main(): int { return dep.val; }\n"
+
+      with open(dep_path, "w", encoding="utf-8") as fh:
+        fh.write(disk_dep)
+      with open(root_path, "w", encoding="utf-8") as fh:
+        fh.write(root_src)
+
+      from sapphire.parser.ast_builder import ASTBuilder
+      from sapphire.parser.parse_utils import parse_source
+      from sapphire.semantics.type_checker import TypeChecker
+
+      def _check_with_overrides(overrides: dict[str, str]) -> TypeChecker:
+        ast = ASTBuilder().visit(parse_source(root_src).tree)
+        tc = TypeChecker(
+          source_file_path=root_path,
+          source_content=root_src,
+          source_overrides=overrides,
+        )
+        tc.check(ast)
+        return tc
+
+      orig_parse_check = ImportLoaderMixin._parse_and_check_imported_module
+      with patch.object(
+        ImportLoaderMixin,
+        "_parse_and_check_imported_module",
+        side_effect=orig_parse_check,
+      ) as mock_check:
+        # 1st check with open override populates `_override_module_cache`, NOT
+        # on-disk `_module_cache`.
+        _check_with_overrides({dep_path: mem_dep_v1})
+        self.assertEqual(mock_check.call_count, 1)
+        self.assertIn(dep_path, ImportLoaderMixin._override_module_cache)
+        self.assertNotIn(dep_path, ImportLoaderMixin._module_cache)
+
+        # 2nd check with identical open override must hit override cache.
+        _check_with_overrides({dep_path: mem_dep_v1})
+        self.assertEqual(mock_check.call_count, 1)
+
+        # Mutating open buffer invalidates override cache and surfaces new type.
+        from sapphire.common.errors import SemanticError
+
+        with self.assertRaises(SemanticError):
+          _check_with_overrides({dep_path: mem_dep_v2})
+        self.assertEqual(mock_check.call_count, 2)
+
+      ImportLoaderMixin.clear_cache()
+      self.assertEqual(ImportLoaderMixin._override_module_cache, {})
+      self.assertEqual(ImportLoaderMixin._override_session_cache, {})
+
+  def test_import_loader_ast_syntax_error_and_cache_eviction_caps(self) -> None:
+    """Covers ASTBuilder syntax errors, transitive disk deps, and cache caps."""
+    import os
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+
+    from sapphire.common.errors import SemanticError
+    from sapphire.parser.ast_builder import ASTBuilder
+    from sapphire.parser.parse_utils import parse_source
+    from sapphire.semantics.import_loader import ImportLoaderMixin
+    from sapphire.semantics.type_checker import TypeChecker
+
+    ImportLoaderMixin.clear_cache()
+    with tempfile.TemporaryDirectory() as tmp:
+      # 1. Imported module with f-string ASTBuilder syntax error.
+      bad_path = str(Path(os.path.join(tmp, "bad_fstr.sp")).resolve())
+      root_bad = str(Path(os.path.join(tmp, "root_bad.sp")).resolve())
+      with open(bad_path, "w", encoding="utf-8") as fh:
+        fh.write('export { s }\nlet s: String = f"oops {}";\n')
+      root_bad_src = "import bad_fstr;\nfunc main(): String { return bad_fstr.s; }\n"
+      with open(root_bad, "w", encoding="utf-8") as fh:
+        fh.write(root_bad_src)
+      with self.assertRaises(SemanticError):
+        self._check(root_bad_src, source_file_path=root_bad)
+
+      # 2. Override cache with transitive on-disk dependency + cache eviction.
+      leaf_path = str(Path(os.path.join(tmp, "leaf.sp")).resolve())
+      mid1_path = str(Path(os.path.join(tmp, "mid1.sp")).resolve())
+      mid2_path = str(Path(os.path.join(tmp, "mid2.sp")).resolve())
+      root_cap = str(Path(os.path.join(tmp, "root_cap.sp")).resolve())
+      with open(leaf_path, "w", encoding="utf-8") as fh:
+        fh.write("export { K }\nlet K: int = 3;\n")
+      mid1_src = "import leaf;\nexport { v1 }\nlet v1: int = leaf.K;\n"
+      mid2_src = "import leaf;\nexport { v2 }\nlet v2: int = leaf.K + 1;\n"
+      with open(mid1_path, "w", encoding="utf-8") as fh:
+        fh.write(mid1_src)
+      with open(mid2_path, "w", encoding="utf-8") as fh:
+        fh.write(mid2_src)
+      root_cap_src = (
+        "import mid1;\nimport mid2;\n"
+        "func main(): int { return mid1.v1 + mid2.v2; }\n"
+      )
+      with open(root_cap, "w", encoding="utf-8") as fh:
+        fh.write(root_cap_src)
+
+      with (
+        patch.object(ImportLoaderMixin, "_MAX_PARSED_AST_CACHE", 1),
+        patch.object(ImportLoaderMixin, "_MAX_OVERRIDE_CACHE", 1),
+      ):
+        ast = ASTBuilder().visit(parse_source(root_cap_src).tree)
+        tc = TypeChecker(
+          source_file_path=root_cap,
+          source_content=root_cap_src,
+          source_overrides={mid1_path: mid1_src, mid2_path: mid2_src},
+        )
+        tc.check(ast)
+        self.assertEqual(len(ImportLoaderMixin._parsed_ast_cache), 1)
+        self.assertEqual(len(ImportLoaderMixin._override_module_cache), 1)
+
+      # Missing disk path fingerprint returns None safely.
+      self.assertIsNone(
+        ImportLoaderMixin._effective_fingerprint(
+          os.path.join(tmp, "nonexistent.sp"), None
+        )
+      )
+      ImportLoaderMixin.clear_cache()
+
 
 if __name__ == "__main__":
   unittest.main()

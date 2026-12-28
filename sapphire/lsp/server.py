@@ -290,6 +290,7 @@ def _preload_module_dependencies(
   doc_uri: str,
   ast: ProgramNode,
   ws_root: str | None = None,
+  imported_sessions: dict[str, tuple[Any, str, Any]] | None = None,
 ) -> None:
   resolved_mods = _record_ast_dependencies(ls, doc_uri, ast, ws_root)
   for abs_mod_path, mod_uri in resolved_mods:
@@ -306,6 +307,26 @@ def _preload_module_dependencies(
     if mod_uri not in ls.store.ast_cache or (
       mtime_key is not None and cached_mtime != mtime_key
     ):
+      session = (
+        imported_sessions.get(abs_mod_path)
+        if isinstance(imported_sessions, dict)
+        else None
+      )
+      if session is not None and isinstance(session[0], ProgramNode):
+        sess_ast, _sess_code, sess_checker = session
+        if getattr(sess_ast, "file_uri", None) != mod_uri:
+          _mark_file_uri(sess_ast, mod_uri)
+        ls.store.update_analysis(
+          mod_uri,
+          sess_ast,
+          sess_checker.node_types,
+          sess_checker.symbol_table,
+          mtime_key=mtime_key,
+        )
+        _preload_module_dependencies(
+          ls, mod_uri, sess_ast, ws_root, imported_sessions=imported_sessions
+        )
+        continue
       try:
         with Path(abs_mod_path).open(encoding="utf-8") as f:
           sub_code = f.read()
@@ -327,7 +348,9 @@ def _preload_module_dependencies(
             sub_checker.symbol_table,
             mtime_key=mtime_key,
           )
-          _preload_module_dependencies(ls, mod_uri, sub_ast, ws_root)
+          _preload_module_dependencies(
+            ls, mod_uri, sub_ast, ws_root, imported_sessions=imported_sessions
+          )
       except Exception:  # pragma: no cover
         pass
 
@@ -473,6 +496,33 @@ def _to_lsp_diagnostic(
   )
 
 
+def _syntax_error_to_diagnostic(
+  syn_err: SapphireSyntaxError, doc_text: str
+) -> Diagnostic:
+  """Converts a `SapphireSyntaxError` into an LSP `Diagnostic`."""
+  err_line = max(1, syn_err.line or 1)
+  err_col = max(0, syn_err.column or 0)
+  err_len = 1
+  lines = doc_text.splitlines()
+  start_char = err_col
+  end_char = err_col + err_len
+  if 0 <= err_line - 1 < len(lines):
+    start_char, u16_len = codepoint_span_to_utf16(
+      lines[err_line - 1], err_col, err_len
+    )
+    end_char = start_char + max(1, u16_len)
+  return Diagnostic(
+    range=Range(
+      start=Position(line=err_line - 1, character=start_char),
+      end=Position(line=err_line - 1, character=end_char),
+    ),
+    message=f"Syntax Error: {syn_err.message}",
+    severity=DiagnosticSeverity.Error,
+    code="E_SYNTAX",
+    source="sapphire-parser",
+  )
+
+
 def validate_source(
   ls: SapphireLanguageServer, doc_uri: str, doc_text: str
 ) -> None:
@@ -481,6 +531,16 @@ def validate_source(
 
   # 1 & 2. Lexical and syntax validation (two-stage SLL -> LL)
   tree = parse_source(doc_text, error_listener=listener).tree
+
+  # Publish parser/lexer diagnostics immediately so editor squiggles update
+  # without waiting for partial semantic recovery, while still refreshing
+  # partial declarations (e.g., new structs/functions) for completion & hints.
+  published_syntax_early = bool(listener.diagnostics)
+  if published_syntax_early:
+    ls.store.set_syntax_errors(doc_uri, has_syntax_errors=True)
+    ls.text_document_publish_diagnostics(
+      PublishDiagnosticsParams(uri=doc_uri, diagnostics=listener.diagnostics)
+    )
 
   ast = None
   ast_error = None
@@ -504,29 +564,7 @@ def validate_source(
       _mark_file_uri(ast, doc_uri)
       checker.check(ast)
   except SapphireSyntaxError as syn_err:
-    err_line = max(1, syn_err.line or 1)
-    err_col = max(0, syn_err.column or 0)
-    err_len = 1
-    lines = doc_text.splitlines()
-    start_char = err_col
-    end_char = err_col + err_len
-    if 0 <= err_line - 1 < len(lines):
-      start_char, u16_len = codepoint_span_to_utf16(
-        lines[err_line - 1], err_col, err_len
-      )
-      end_char = start_char + max(1, u16_len)
-    listener.diagnostics.append(
-      Diagnostic(
-        range=Range(
-          start=Position(line=err_line - 1, character=start_char),
-          end=Position(line=err_line - 1, character=end_char),
-        ),
-        message=f"Syntax Error: {syn_err.message}",
-        severity=DiagnosticSeverity.Error,
-        code="E_SYNTAX",
-        source="sapphire-parser",
-      )
-    )
+    listener.diagnostics.append(_syntax_error_to_diagnostic(syn_err, doc_text))
   except Exception as e:  # pragma: no cover
     ast_error = str(e)
 
@@ -542,32 +580,38 @@ def validate_source(
     )
   )
   # Preserve existing semantic tokens when syntax errors occur during typing,
-  # while still keeping partial AST/symbol caches fresh when declarations exist,
-  # and clearing stale caches when the document becomes validly empty.
-  if ast:
+  # skipping token encoding work altogether when a valid token cache exists.
+  if ast and (not has_syntax_errors or doc_uri not in ls.tokens_cache):
     encoded = encode_semantic_tokens(checker.raw_tokens, doc_text=doc_text)
     ls.store.update_tokens(
       doc_uri, encoded, has_syntax_errors=has_syntax_errors
     )
 
   if has_usable_ast and isinstance(ast, ProgramNode):
+    had_cached_ast = doc_uri in ls.ast_cache
     ls.store.update_analysis(
       doc_uri, ast, checker.node_types, checker.symbol_table
     )
+    if not has_syntax_errors or not had_cached_ast:
+      ws_root = (
+        getattr(ls.workspace, "root_uri", None)
+        if ls.workspace is not None
+        else None
+      )
+      _preload_module_dependencies(
+        ls,
+        doc_uri,
+        ast,
+        ws_root,
+        imported_sessions=checker._imported_module_sessions,
+      )
 
-    # Process imports and pre-load dependency ASTs for definition navigation
-    ws_root = (
-      getattr(ls.workspace, "root_uri", None)
-      if ls.workspace is not None
-      else None
-    )
-    _preload_module_dependencies(ls, doc_uri, ast, ws_root)
-
-  # If syntax errors are present, report them immediately
+  # If syntax errors are present, report them (unless already published early).
   if has_syntax_errors:
-    ls.text_document_publish_diagnostics(
-      PublishDiagnosticsParams(uri=doc_uri, diagnostics=listener.diagnostics)
-    )
+    if not published_syntax_early:
+      ls.text_document_publish_diagnostics(
+        PublishDiagnosticsParams(uri=doc_uri, diagnostics=listener.diagnostics)
+      )
     return
 
   if ast_error and not ast:

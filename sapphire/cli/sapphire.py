@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from antlr4 import CommonTokenStream, FileStream
+from antlr4 import FileStream
 
 from sapphire.cli.diagnostics import Diagnostic, format_diagnostic
 from sapphire.cli.native_target import (
@@ -37,8 +37,7 @@ from sapphire.code_gen.transpiler_registry import TranspilerRegistry
 from sapphire.common.errors import SapphireError, SapphireSyntaxError
 from sapphire.parser.ast_builder import ASTBuilder
 from sapphire.parser.error_listener import CustomErrorListener
-from sapphire.parser.gen.SapphireLexer import SapphireLexer
-from sapphire.parser.gen.SapphireParser import SapphireParser
+from sapphire.parser.parse_utils import parse_source
 from sapphire.semantics.module_resolver import (
   find_sapphire_lib_dir,
   resolve_module_path,
@@ -394,17 +393,10 @@ def parse_command(args):
   error_listener = CustomErrorListener(
     file_path=source_file, source_content=input_stream
   )
-  lexer = SapphireLexer(input_stream)
-  lexer.removeErrorListeners()
-  lexer.addErrorListener(error_listener)
-  stream = CommonTokenStream(lexer)
-
-  parser = SapphireParser(stream)
-  parser.removeErrorListeners()
-  parser.addErrorListener(error_listener)
-
   print("Parsing program...")
-  tree = parser.program()
+  parse_res = parse_source(input_stream, error_listener=error_listener)
+  parser = parse_res.parser
+  tree = parse_res.tree
 
   if error_listener.errors > 0:
     print(
@@ -443,17 +435,8 @@ def dump_ast_command(args):
   error_listener = CustomErrorListener(
     file_path=source_file, source_content=input_stream
   )
-  lexer = SapphireLexer(input_stream)
-  lexer.removeErrorListeners()
-  lexer.addErrorListener(error_listener)
-  stream = CommonTokenStream(lexer)
-
-  parser = SapphireParser(stream)
-  parser.removeErrorListeners()
-  parser.addErrorListener(error_listener)
-
   print("Parsing program to Parse Tree...")
-  tree = parser.program()
+  tree = parse_source(input_stream, error_listener=error_listener).tree
 
   if error_listener.errors > 0:
     print(
@@ -574,17 +557,9 @@ def _check_file_recursive(
   error_listener = CustomErrorListener(
     file_path=file_path, source_content=input_stream, quiet=True
   )
-  lexer = SapphireLexer(input_stream)
-  lexer.removeErrorListeners()
-  lexer.addErrorListener(error_listener)
-
-  parser = SapphireParser(CommonTokenStream(lexer))
-  parser.removeErrorListeners()
-  parser.addErrorListener(error_listener)
-
   if is_root and not quiet:
     print("Parsing program to Parse Tree...")
-  tree = parser.program()
+  tree = parse_source(input_stream, error_listener=error_listener).tree
 
   if error_listener.errors > 0:
     error_diags.extend(error_listener.diagnostics)

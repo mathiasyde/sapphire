@@ -498,11 +498,10 @@ class ASTBuilderExprsMixin(SapphireVisitor):
     expr_col_offset: int,
   ) -> ASTNode:
     """Parses a single `{expr}` payload inside an interpolated string."""
-    from antlr4 import CommonTokenStream, InputStream, Token
+    from antlr4 import Token
 
     from sapphire.parser.error_listener import CustomErrorListener
-    from sapphire.parser.gen.SapphireLexer import SapphireLexer
-    from sapphire.parser.gen.SapphireParser import SapphireParser
+    from sapphire.parser.parse_utils import parse_source
 
     if not expr_str.strip():
       raise SapphireSyntaxError(
@@ -512,14 +511,14 @@ class ASTBuilderExprsMixin(SapphireVisitor):
       )
 
     err_listener = CustomErrorListener(quiet=True)
-    lexer = SapphireLexer(InputStream(expr_str))
-    lexer.removeErrorListeners()
-    lexer.addErrorListener(err_listener)
-    tokens = CommonTokenStream(lexer)
-    parser = SapphireParser(tokens)
-    parser.removeErrorListeners()
-    parser.addErrorListener(err_listener)
-    expr_tree = parser.expression()
+    parse_res = parse_source(
+      expr_str,
+      rule="expression",
+      error_listener=err_listener,
+      require_eof=True,
+    )
+    tokens = parse_res.token_stream
+    expr_tree = parse_res.tree
 
     if err_listener.errors > 0:
       diag = err_listener.diagnostics[0]

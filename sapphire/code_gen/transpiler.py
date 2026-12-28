@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from antlr4 import CommonTokenStream, FileStream
+from antlr4 import FileStream
 
 from sapphire.code_gen.intrinsics import is_builtin_module
 from sapphire.code_gen.lua_transpiler import (
@@ -39,8 +39,7 @@ from sapphire.parser.error_listener import (
   CustomErrorListener,
   format_syntax_error_message,
 )
-from sapphire.parser.gen.SapphireLexer import SapphireLexer
-from sapphire.parser.gen.SapphireParser import SapphireParser
+from sapphire.parser.parse_utils import parse_source
 from sapphire.semantics.type_checker import TypeChecker
 
 __all__ = [
@@ -171,17 +170,9 @@ def _parse_and_check(  # noqa: C901
     quiet=quiet or raise_on_error,
   )
 
-  lexer = SapphireLexer(input_stream)
-  lexer.removeErrorListeners()
-  lexer.addErrorListener(error_listener)
-
-  parser = SapphireParser(CommonTokenStream(lexer))
-  parser.removeErrorListeners()
-  parser.addErrorListener(error_listener)
-
   if verbose and not quiet:
     print("Parsing program to Parse Tree...")
-  tree = parser.program()
+  tree = parse_source(input_stream, error_listener=error_listener).tree
 
   if error_listener.errors > 0:
     err_text = (

@@ -79,8 +79,14 @@ Server.
 
 An ANTLR visitor walks the concrete parse tree, maps each grammar alternative to
 its corresponding AST node, attaches source spans, and discards parser-only
-punctuation. Any syntax errors encountered during lexing or parsing are routed
-through a centralized error listener that formats source-code snippets.
+punctuation. Parsing uses ANTLR4's two-stage prediction strategy
+(`sapphire/parser/parse_utils.py`): inputs are lexed once into a buffered token
+stream and parsed first in fast `SLL` mode with `BailErrorStrategy`, falling
+back to full `LL` mode with `DefaultErrorStrategy` only on SLL ambiguities or
+syntax errors. This avoids expensive full-context Python ATN simulation on valid
+code while keeping syntax diagnostics and error recovery identical. Any syntax
+errors encountered during lexing or parsing are routed through a centralized
+error listener that formats source-code snippets.
 
 ## Stage 2: Semantic analysis and type checking
 

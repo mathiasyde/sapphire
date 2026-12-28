@@ -11,14 +11,13 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from antlr4 import CommonTokenStream, FileStream
+from antlr4 import FileStream
 
 from sapphire.common.errors import SapphireError, SapphireSyntaxError
 from sapphire.parser.ast import FuncDeclNode, ImplBlockNode
 from sapphire.parser.ast_builder import ASTBuilder
 from sapphire.parser.error_listener import CustomErrorListener
-from sapphire.parser.gen.SapphireLexer import SapphireLexer
-from sapphire.parser.gen.SapphireParser import SapphireParser
+from sapphire.parser.parse_utils import parse_source
 
 
 class TestDiscoveryError(SapphireError):
@@ -64,14 +63,7 @@ def parse_ast(sp_file: str):
   error_listener = CustomErrorListener(
     file_path=sp_file, source_content=input_stream, quiet=True
   )
-  lexer = SapphireLexer(input_stream)
-  lexer.removeErrorListeners()
-  lexer.addErrorListener(error_listener)
-  stream = CommonTokenStream(lexer)
-  parser = SapphireParser(stream)
-  parser.removeErrorListeners()
-  parser.addErrorListener(error_listener)
-  tree = parser.program()
+  tree = parse_source(input_stream, error_listener=error_listener).tree
   if error_listener.errors > 0:
     err_text = (
       "\n".join(error_listener.error_messages)

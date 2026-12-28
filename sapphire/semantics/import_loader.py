@@ -10,8 +10,6 @@ from dataclasses import fields as dataclass_fields
 from pathlib import Path
 from typing import Any, ClassVar
 
-from antlr4 import CommonTokenStream, InputStream
-
 try:
   from pygls.uris import from_fs_path
 except ImportError:
@@ -29,8 +27,7 @@ from sapphire.parser.ast import (
 )
 from sapphire.parser.ast_builder import ASTBuilder
 from sapphire.parser.error_listener import CustomErrorListener
-from sapphire.parser.gen.SapphireLexer import SapphireLexer
-from sapphire.parser.gen.SapphireParser import SapphireParser
+from sapphire.parser.parse_utils import parse_source
 from sapphire.semantics.module_resolver import resolve_module_path
 from sapphire.semantics.symbol_table import (
   EnumType,
@@ -299,13 +296,7 @@ class ImportLoaderMixin:
     err_listener = CustomErrorListener(
       file_path=target_file, source_content=sub_code, quiet=True
     )
-    sub_lexer = SapphireLexer(InputStream(sub_code))
-    sub_lexer.removeErrorListeners()
-    sub_lexer.addErrorListener(err_listener)
-    sub_parser = SapphireParser(CommonTokenStream(sub_lexer))
-    sub_parser.removeErrorListeners()
-    sub_parser.addErrorListener(err_listener)
-    sub_tree = sub_parser.program()
+    sub_tree = parse_source(sub_code, error_listener=err_listener).tree
 
     mod_errors: list[str] = list(err_listener.error_messages)
     mod_diagnostics: list[Diagnostic] = [

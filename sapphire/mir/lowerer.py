@@ -21,8 +21,6 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any, override
 
-from antlr4 import CommonTokenStream, InputStream
-
 from sapphire.common.errors import SapphireSyntaxError
 from sapphire.parser.ast import (
   ASTNode,
@@ -36,8 +34,7 @@ from sapphire.parser.ast import (
 )
 from sapphire.parser.ast_builder import ASTBuilder
 from sapphire.parser.error_listener import CustomErrorListener
-from sapphire.parser.gen.SapphireLexer import SapphireLexer
-from sapphire.parser.gen.SapphireParser import SapphireParser
+from sapphire.parser.parse_utils import parse_source
 from sapphire.semantics.semantic_context import SemanticContext
 from sapphire.semantics.symbol_table import VariableSymbol
 from sapphire.semantics.type_checker import SemanticError, TypeChecker
@@ -984,18 +981,10 @@ def _parse_and_check_source(
   source: str, *, source_file: str
 ) -> tuple[ProgramNode, TypeChecker]:
   """Parses and type-checks Sapphire source, raising on syntax/type errors."""
-  stream = InputStream(source)
-  lexer = SapphireLexer(stream)
   listener = CustomErrorListener(
     file_path=source_file, source_content=source, quiet=True
   )
-  lexer.removeErrorListeners()
-  lexer.addErrorListener(listener)
-  tokens = CommonTokenStream(lexer)
-  parser = SapphireParser(tokens)
-  parser.removeErrorListeners()
-  parser.addErrorListener(listener)
-  tree = parser.program()
+  tree = parse_source(source, error_listener=listener).tree
   if listener.errors:
     raise SapphireSyntaxError("\n".join(listener.error_messages))
 

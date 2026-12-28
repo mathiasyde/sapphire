@@ -10,7 +10,6 @@ from dataclasses import fields as dataclass_fields
 from pathlib import Path
 from typing import Any, override
 
-from antlr4 import CommonTokenStream, InputStream
 from antlr4.error.ErrorListener import ErrorListener
 from lsprotocol.types import (
   TEXT_DOCUMENT_CODE_ACTION,
@@ -88,8 +87,7 @@ from sapphire.lsp.workspace_store import (
 )
 from sapphire.parser.ast import ASTNode, ProgramNode
 from sapphire.parser.ast_builder import ASTBuilder
-from sapphire.parser.gen.SapphireLexer import SapphireLexer
-from sapphire.parser.gen.SapphireParser import SapphireParser
+from sapphire.parser.parse_utils import parse_source
 
 DEFAULT_DEBOUNCE_MS = 150.0
 DEFAULT_DEPENDENT_DEBOUNCE_MS = 400.0
@@ -311,12 +309,7 @@ def _preload_module_dependencies(
       try:
         with Path(abs_mod_path).open(encoding="utf-8") as f:
           sub_code = f.read()
-        sub_stream = InputStream(sub_code)
-        sub_lexer = SapphireLexer(sub_stream)
-        sub_lexer.removeErrorListeners()
-        sub_parser = SapphireParser(CommonTokenStream(sub_lexer))
-        sub_parser.removeErrorListeners()
-        sub_tree = sub_parser.program()
+        sub_tree = parse_source(sub_code).tree
         sub_ast = ASTBuilder().visit(sub_tree)
         if sub_ast:
           _mark_file_uri(sub_ast, mod_uri)
@@ -484,20 +477,10 @@ def validate_source(
   ls: SapphireLanguageServer, doc_uri: str, doc_text: str
 ) -> None:
   """Run lexical, syntactic, and semantic validation on the source text."""
-  input_stream = InputStream(doc_text)
   listener = ANTLRDiagnosticListener(doc_text)
 
-  # 1. Lexical validation
-  lexer = SapphireLexer(input_stream)
-  lexer.removeErrorListeners()
-  lexer.addErrorListener(listener)
-  token_stream = CommonTokenStream(lexer)
-
-  # 2. Syntax validation
-  parser = SapphireParser(token_stream)
-  parser.removeErrorListeners()
-  parser.addErrorListener(listener)
-  tree = parser.program()
+  # 1 & 2. Lexical and syntax validation (two-stage SLL -> LL)
+  tree = parse_source(doc_text, error_listener=listener).tree
 
   ast = None
   ast_error = None

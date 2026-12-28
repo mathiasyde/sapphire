@@ -494,10 +494,14 @@ var elite_goblin = clone base_goblin {
   mutable module-level variable`). Keep mutable globals module-private and
   export typed getter/setter functions (`is_combat_log_enabled()`,
   `set_combat_log_enabled(...)`) instead.
-- Declare runtime globals with `@extern`:
+- Declare runtime globals with bare `@extern`, or auto-import a host
+  Python/Lua module with `@extern("module.path")`:
   ```sapphire
   @extern
   var love: love2d.LoveEngine;
+
+  @extern("my_host_mock")
+  var host_mock: HostMock;
   ```
 
 ### Love2D bindings (`sapphire/lib/love2d/`) and trait rules

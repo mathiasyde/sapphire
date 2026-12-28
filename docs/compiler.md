@@ -279,10 +279,13 @@ flowchart TD
   multi-yield expressions into multiple locals, and spills modules exceeding
   120 top-level declarations into a module table to stay well below Lua 5.1's
   200-local limit.
-- **Host engine interop**: `@extern var` declarations bind directly to host
-  globals (such as `love`), `@export("path")` functions emit global Lua
-  definitions (such as `function love.update(dt)`), and calls on host trait
-  fields use dot (`.`) rather than colon (`:`) syntax.
+- **Host engine interop**: Bare `@extern var` declarations bind directly to
+  ambient host globals (such as `love`), `@extern("module.path") var`
+  declarations load host Lua modules via `_SP_RT._sapphire_require_extern`
+  (falling back to `_G[name]` only on module-not-found while propagating
+  syntax/runtime errors inside the module), `@export("path")` functions emit
+  global Lua definitions (such as `function love.update(dt)`), and calls on
+  host trait fields use dot (`.`) rather than colon (`:`) syntax.
 
 ### Native AOT (`native`) and LLVM 18 IR (`llvm`) targets
 

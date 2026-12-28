@@ -1258,3 +1258,86 @@ class TestStdlibModules(unittest.TestCase):
       print("OK")
       """
       self.assertEqual(self._run_lua(harness), "OK")
+
+  def test_love2d_headless_lua_mock_via_extern_module(self):
+    """Headless Lua tests can mock lib.love2d via @extern('mock_love_host')."""
+    import pathlib
+
+    from sapphire.code_gen.transpiler import transpile_file
+
+    mock_lua = """
+    local M = {}
+    local draw_count = 0
+
+    function M.create_engine()
+      draw_count = 0
+      return {
+        graphics = {
+          newImage = function(path)
+            return {
+              getWidth = function(_) return 32.0 end,
+              getHeight = function(_) return 32.0 end,
+              getDimensions = function(_) return 32.0, 32.0 end,
+            }
+          end,
+          draw = function(img, x, y)
+            draw_count = draw_count + 1
+          end,
+        },
+      }
+    end
+
+    function M.get_draw_count()
+      return draw_count
+    end
+
+    return M
+    """
+    code = """
+    import lib.love2d.graphics;
+    import lib.love2d.love2d;
+
+    export {
+      run_headless_mock_check,
+    }
+
+    @extern
+    trait MockLoveHost {
+      static func create_engine(): love2d.LoveEngine;
+      static func get_draw_count(): int;
+    }
+
+    @extern("mock_love_host")
+    var mock_host: MockLoveHost;
+
+    @extern
+    var love: love2d.LoveEngine;
+
+    func run_headless_mock_check(): int {
+      love = mock_host.create_engine();
+      let img = love.graphics.newImage("sprite.png");
+      love.graphics.drawImageAt(img, 10.0, 20.0);
+      return mock_host.get_draw_count();
+    }
+    """
+    with tempfile.TemporaryDirectory() as tmpdir:
+      pathlib.Path(tmpdir, "mock_love_host.lua").write_text(
+        mock_lua, encoding="utf-8"
+      )
+      sp_path = os.path.join(tmpdir, "headless_test.sp")
+      out_lua = os.path.join(tmpdir, "headless_test.lua")
+      pathlib.Path(sp_path).write_text(code, encoding="utf-8")
+      transpile_file(
+        sp_path,
+        output_file=out_lua,
+        target="lua",
+        quiet=True,
+        _output_root=tmpdir,
+      )
+      harness = f"""
+      package.path = {tmpdir!r} .. "/?.lua;" .. package.path
+      local m = dofile({out_lua!r})
+      assert(m.run_headless_mock_check() == 1)
+      print("OK")
+      """
+      self.assertEqual(self._run_lua(harness), "OK")

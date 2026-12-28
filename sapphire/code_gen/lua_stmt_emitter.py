@@ -1,5 +1,6 @@
 """Statement and control-flow code generation mixin for LuaTranspiler."""
 
+import json
 from typing import Any
 
 from sapphire.code_gen.base_transpiler import (
@@ -288,8 +289,47 @@ class LuaStmtMixin(LuaStmtLiftingMixin, LuaControlFlowMixin):
         value_copy=not self.is_borrowed_decl(node),
       )
 
+  def _try_emit_extern_var_decl(self, node: VarDeclNode) -> bool:
+    """Handles `@extern` var declarations; emits `require` for `@extern('mod')`.
+
+    Bare `@extern` declarations (without a string argument) bind directly to
+    ambient Lua globals and emit nothing.
+    """
+    extern_ann = next(
+      (a for a in node.annotations if a.name == "extern"), None
+    )
+    if extern_ann is None:
+      return False
+    if not extern_ann.arg:
+      return True
+    is_mod_ns_top = bool(
+      self._module_ns_names and self.indent_level == 0 and not self.dev_mode
+    )
+    is_dev_top = bool(self.dev_mode and self.indent_level == 0)
+    mod_lit = json.dumps(extern_ann.arg)
+    for name in node.names:
+      fallback_lit = json.dumps(name)
+      self.newline()
+      if is_mod_ns_top:
+        sym = self._lua_mod_sym(name)
+        self.emit(
+          f"{sym} = _SP_RT._sapphire_require_extern({mod_lit}, {fallback_lit})"
+        )
+      elif is_dev_top:
+        sym = self._mangle_name(name)
+        self.emit(
+          f"{sym} = _SP_RT._sapphire_require_extern({mod_lit}, {fallback_lit})"
+        )
+      else:
+        sym, _ = self._plan_local_name(name)
+        self.emit(
+          f"local {sym} = _SP_RT._sapphire_require_extern("
+          f"{mod_lit}, {fallback_lit})"
+        )
+    return True
+
   def visit_VarDeclNode(self, node: VarDeclNode) -> None:
-    if any(a.name == "extern" for a in node.annotations):
+    if self._try_emit_extern_var_decl(node):
       return
 
     is_mod_ns_top = bool(

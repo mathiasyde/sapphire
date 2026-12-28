@@ -1814,9 +1814,13 @@ var py_math: PyMath;
 * **Declaration requirements**: Variable declarations marked with `@extern`
   must specify an explicit type annotation and cannot have an initializer
   expression (`@extern var x = 5;` is rejected).
-* **Module import form (`@extern("module.name")`)**: On the Python backend,
-  passing a dotted module path emits `import <module.name> as <name>` while
-  exposing the binding under the declared Sapphire trait/type.
+* **Module import form (`@extern("module.name")`)**: Passing a dotted module
+  path imports the host module while exposing the binding under the declared
+  Sapphire trait/type—emitting `import <module.name> as <name>` (with
+  `ImportError` fallback) on Python and
+  `_SP_RT._sapphire_require_extern("<module.name>", "<name>")` (`require` with
+  ambient global fallback on module-not-found, while propagating errors inside
+  the module) on Lua 5.1.
 
 ### `@export` (transpiled symbol renaming)
 

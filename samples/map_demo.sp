@@ -33,7 +33,8 @@ func main() {
 
   let ins_val = mut_map.insert("gamma", 3);
   let ins_named = mut_map.insert(key = "delta", value = 4);
-  print(f"Inserted gamma: {ins_val}, map size: {mut_map.size()}");
+  print(f"Inserted gamma: {ins_val}, delta: {ins_named}, "
+        + f"map size: {mut_map.size()}");
 
   if let rem_val ?= mut_map.remove("beta") {
     print(f"Removed beta val: {rem_val}");

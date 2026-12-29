@@ -70,4 +70,8 @@ func main() {
     x = 0.0,
     y = 0.0,
   };
+
+  print(f"Stacks: {int_stack.get_top()}, {string_stack.get_top()}");
+  print(f"Identity: {x}, {pi}, {y}");
+  print(f"Pair: {pair.key}={pair.value}, Origin: ({origin.x}, {origin.y})");
 }

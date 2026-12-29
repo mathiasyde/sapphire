@@ -16,7 +16,6 @@
  */
 
 import lib.love2d.enums;
-import lib.love2d.graphics;
 import lib.love2d.love2d;
 
 @extern
@@ -86,7 +85,7 @@ proto DroneSpec {
 
 func apply_drone_specs(var active_drones: [Drone]) {
   var arena = Arena();
-  var base_spec = DroneSpec {
+  let base_spec = DroneSpec {
     speed = DRONE_BASE_SPEED,
     radius = 12.0,
   } in arena;

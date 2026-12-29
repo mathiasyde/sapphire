@@ -106,4 +106,5 @@ func main() {
       method = "POST",
       body = "{\"name\": \"Alice\"}",
       timeout_ms = 10000);
+  print(f"POST /users status: {post_response.status_code}");
 }

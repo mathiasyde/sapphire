@@ -265,6 +265,32 @@ class LowererRefsTest(unittest.TestCase):
     program = lower_source(src)
     assert_valid_mir(program)
 
+  def test_optional_chaining_on_smart_refs(self) -> None:
+    """Covers `?.field`, `?.method()`, and `?.mut_method()` on smart refs."""
+    src = """
+    struct Counter {
+      var val: int;
+    }
+    impl Counter {
+      func read(): int { return self.val; }
+      var func bump(delta: int) { self.val += delta; }
+    }
+    func exercise(): int {
+      var opt_ref: Ref<Counter>? = Ref(Counter { val = 10 });
+      opt_ref?.bump(5);
+      let a = opt_ref?.val ?? 0;
+      let b = opt_ref?.read() ?? 0;
+      let opt_shared: SharedRef<Counter>? = SharedRef(Counter { val = 7 });
+      let c = opt_shared?.val ?? 0;
+      let d = opt_shared?.read() ?? 0;
+      let empty: Ref<Counter>? = none;
+      let e = empty?.read() ?? 1;
+      return a + b + c + d + e;
+    }
+    """
+    program = lower_source(src)
+    assert_valid_mir(program)
+
 
 if __name__ == "__main__":
   unittest.main()

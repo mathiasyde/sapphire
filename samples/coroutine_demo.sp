@@ -3,7 +3,7 @@
 func fibonacci(count: int): Coroutine<int> {
   var a = 0;
   var b = 1;
-  for i in range(count) {
+  for _ in range(count) {
     yield a;
     let next = a + b;
     a = b;

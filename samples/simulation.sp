@@ -120,7 +120,7 @@ func main() {
                                      x = 0.0, y = 0.0, hp = 30, spd = 1.5);
 
   // B. Clone active characters from the archetype and shadow individual traits
-  var goblin_1 = clone base_goblin {
+  let goblin_1 = clone base_goblin {
     self.id = 101;
     self.position = Vector2D(x = 10.0, y = 5.0);
   };
@@ -131,7 +131,7 @@ func main() {
   };
 
   // Create a Hero instance from scratch
-  var hero = Character.create(sim_arena, id = 1, name = "Arthur", x = 8.0,
+  let hero = Character.create(sim_arena, id = 1, name = "Arthur", x = 8.0,
                               y = 5.0, hp = 80, spd = 2.5);
 
   // C. Show dynamic prototypal inheritance live updates!
@@ -148,17 +148,20 @@ func main() {
     let damage_dealt = execute_strike(attacker = hero,
                                       defender = active_target,
                                       bonus = 10);
+    print(f"Strike dealt {damage_dealt} damage");
   } else {
     // Fallback block if target is none
   }
 
   // E. Optional Chaining: checking speed on a potential target
   let target_speed = target?.speed;
+  print(f"Target speed: {target_speed ?? 0.0}");
 
   // F. Local borrow checker and call-site exclusivity
   // The following call is safe since hero (attacker) and goblin_2 (defender)
   // do not overlap:
   let damage = execute_strike(attacker = hero, defender = goblin_2);
+  print(f"Follow-up strike dealt {damage} damage");
 
   // Note: The Sapphire compiler would statically reject the following call
   // because goblin_2 cannot be passed as both a constant reference and a

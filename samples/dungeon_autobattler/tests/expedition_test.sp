@@ -28,7 +28,7 @@ impl testing.TestCase for ExpeditionTest {
     self.expect_eq(first_run.total_damage, replayed_run.total_damage);
     self.expect_eq(first_run.surviving_heroes, replayed_run.surviving_heroes);
     self.expect_eq(first_run.checksum, replayed_run.checksum);
-    self.expect_eq(first_run.log_lines.size(), replayed_run.log_lines.size());
+    self.assert_eq(first_run.log_lines.size(), replayed_run.log_lines.size());
     self.expect_true(first_run.rooms_cleared >= 4);
 
     // Pin the known baseline metrics for seed 42 / 2 floors so refactors

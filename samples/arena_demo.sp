@@ -125,7 +125,7 @@ func demo_scoped_raii_cleanup(): float {
     let p1 = Particle(pos = origin, lifetime = 1.5);
     let p2 = Particle(pos = origin, lifetime = 2.5);
 
-    let temp_boss = Boss {
+    let _temp_boss = Boss {
       name = "Dungeon Boss",
       hp = 500,
       pos = copy origin,
@@ -134,7 +134,7 @@ func demo_scoped_raii_cleanup(): float {
 
     total_lifetime = p1.lifetime + p2.lifetime;
 
-    // Leaving this scope tears down temp_arena and frees temp_boss
+    // Leaving this scope tears down temp_arena and frees _temp_boss
     // automatically.
   }
 

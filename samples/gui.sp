@@ -80,7 +80,7 @@ func main() {
   var theme_arena = Arena();
 
   // Base Light Theme
-  var light_theme = ComponentTheme {
+  let light_theme = ComponentTheme {
     bg_color = "#F0F0F4",
     text_color = "#222222",
     corner_radius = 6.0,
@@ -103,7 +103,7 @@ func main() {
   } in theme_arena;
 
   // Child button linked to its parent widget
-  var submit_btn = Button {
+  let submit_btn = Button {
     id = "btn_submit",
     label = "Submit Form",
     theme = primary_button_theme,

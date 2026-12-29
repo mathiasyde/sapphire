@@ -254,6 +254,7 @@ EXPECTATIONS: dict[str, dict[str, object]] = {
         "test_shared_ref_in_maps_with_trait_fields_and_aliases": 111,
         "test_ref_non_owning_param_borrows": 130,
         "test_ref_param_borrow_vs_move_drop_timing": 11121,
+        "test_optional_chaining_on_ref_and_shared_ref": 47,
     },
     "recursion_test.sp": {
         "test_direct_recursion": 120,

@@ -66,6 +66,9 @@ rendered docs and try code in the browser at
   proposals, priorities, verdicts, and design rationale.
 * [development.md](development.md) — Local development setup, test commands,
   and tooling workflow.
+* [releases/v0.2.1.md](releases/v0.2.1.md) — `v0.2.1` release notes (ownership
+  ergonomics, no-shadowing, full Love2D 11.x bindings, LSP Rename Symbol, and
+  compiler lints).
 * [releases/v0.2.0.md](releases/v0.2.0.md) — `v0.2.0` release notes (Stage 1
   native Rust/LLVM 18 backend, ray tracer showcase, cross-backend parity, and
   audit hardening).

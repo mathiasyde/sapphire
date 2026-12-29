@@ -67,7 +67,7 @@ func main() {
   print("Exported WSGI entrypoint 'app' is ready for requests.");
 
   // Simulate handling a request via the exported WSGI callback
-  var mock_env = {
+  let mock_env = {
     "REQUEST_METHOD": "GET",
     "PATH_INFO": "/api/status",
   };

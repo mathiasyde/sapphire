@@ -87,7 +87,7 @@ impl VisualizerState {
       ));
     }
 
-    var engine = combat.BattleEngine.create(squad, enemies);
+    let engine = combat.BattleEngine.create(squad, enemies);
     return VisualizerState {
       floor_ctx = move floor_ctx,
       floor_map = floor_map,

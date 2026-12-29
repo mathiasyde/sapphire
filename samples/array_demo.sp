@@ -48,6 +48,7 @@ func main() {
   let unsorted = [3, 1, 4, 1, 5, 9, 2, 6];
   let sorted_asc = unsorted.sort();
   let sorted_desc = unsorted.sort(reverse = true);
+  print(f"Sorted min={sorted_asc[0]}, max={sorted_desc[0]}");
 
   let joined_str = words.join(" ");
   print(f"Joined words: {joined_str}");

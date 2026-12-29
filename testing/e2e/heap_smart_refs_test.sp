@@ -182,3 +182,33 @@ func test_ref_param_borrow_vs_move_drop_timing(): int {
   // 7 + 7 + 100 + 7 + 1000 + 10000 = 11121
   return score;
 }
+
+struct ChainBox {
+  var val: int;
+}
+
+impl ChainBox {
+  func read(): int {
+    return self.val;
+  }
+
+  var func bump(delta: int) {
+    self.val += delta;
+  }
+}
+
+@test
+func test_optional_chaining_on_ref_and_shared_ref(): int {
+  var opt_ref: Ref<ChainBox>? = Ref(ChainBox { val = 10 });
+  opt_ref?.bump(5);
+  let a = opt_ref?.val ?? 0;
+  let b = opt_ref?.read() ?? 0;
+  let opt_shared: SharedRef<ChainBox>? = SharedRef(ChainBox { val = 7 });
+  let c = opt_shared?.val ?? 0;
+  let d = opt_shared?.read() ?? 0;
+  let empty: Ref<ChainBox>? = none;
+  let e = empty?.val ?? 1;
+  let f = empty?.read() ?? 2;
+  // 15 + 15 + 7 + 7 + 1 + 2 = 47
+  return a + b + c + d + e + f;
+}

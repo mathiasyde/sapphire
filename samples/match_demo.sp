@@ -38,10 +38,10 @@ func run_side_effects(dir: Direction) {
   // The result of the match expression is unused.
   match dir {
     Direction.North -> {
-      let step = 1;
+      print("Heading north");
     },
     ... -> {
-      let step = 0;
+      print("Heading another direction");
     },
   }
 }

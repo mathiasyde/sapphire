@@ -113,7 +113,6 @@ launches:
 
 ```sapphire
 import lib.love2d.enums;
-import lib.love2d.graphics;
 import lib.love2d.love2d;
 
 @extern
@@ -122,7 +121,7 @@ var love: love2d.Love;
 let SPEED = 240.0;
 
 var hero_x = 200.0;
-var hero_y = 200.0;
+let hero_y = 200.0;
 
 @export("love.load")
 func load() {

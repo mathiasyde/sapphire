@@ -98,7 +98,7 @@ To compile and run as a native executable via LLVM AOT (`-t native` /
 ```bash
 # Example for Linux x86_64 (use macos-arm64 on Apple Silicon)
 mkdir -p ~/.local/share/sapphire/native
-tar -xzf sapphire-native-v0.2.0-linux-x86_64.tar.gz \
+tar -xzf sapphire-native-v0.2.1-linux-x86_64.tar.gz \
   -C ~/.local/share/sapphire/native
 ```
 
@@ -142,7 +142,6 @@ mode hot-reloading. Create a file named `game.sp`:
 
 ```sapphire
 import lib.love2d.enums;
-import lib.love2d.graphics;
 import lib.love2d.love2d;
 
 @extern

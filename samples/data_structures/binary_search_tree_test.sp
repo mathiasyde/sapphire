@@ -10,7 +10,7 @@ struct BinarySearchTreeTest {}
 impl testing.TestCase for BinarySearchTreeTest {
   @test
   func test_empty_tree() {
-    var bst = bst_lib.BinarySearchTree();
+    let bst = bst_lib.BinarySearchTree();
     self.expect_true(bst.empty());
     self.expect_eq(bst.size(), 0);
     self.expect_false(bst.contains(10));

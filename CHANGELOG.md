@@ -8,6 +8,68 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-29
+
+See [docs/releases/v0.2.1.md](docs/releases/v0.2.1.md) for full release notes.
+
+### Added
+
+* **Ownership & local borrow-checker ergonomics**:
+  * Consuming `move` parameters (`func take(move x: T)`), consuming optional
+    unwraps (`if let x ?= move opt`), and optional ownership extraction
+    (`opt.extract()`).
+  * Explicit escaping closure capture lists (`[copy x, move y] (args) -> ...`).
+  * Non-owning `Ref<T>` borrows in function parameters, branch-aware
+    `if`/`else` and `match` NLL unfreezing, local constant-index disjointness,
+    and field-path closure capture aliasing checks.
+  * Lazy, in-place borrowed `map.get_or_insert(key, default)`.
+* **Host interop & full Love2D 11.x bindings**:
+  * `@extern trait` opaque host handles and `@extern("module.path")` Lua
+    `require` imports.
+  * Expanded built-in `lib.love2d.*` bindings covering the full Love2D 11.x API.
+* **LSP Rename Symbol & editor responsiveness**:
+  * Workspace-wide Rename Symbol (`F2` via `prepareRename` + `rename`) across
+    scopes, named arguments, fields, traits, enums, generics, and imports.
+  * Debounced `didChange` validation, scoped open-dependent revalidation,
+    hardened import caching, early syntax diagnostics, and two-stage SLL→LL
+    parsing across the compiler and LSP.
+* **Compiler lints, hints, and `--deny-warnings`**:
+  * Structured `WarningCode` diagnostics for unused imports, unused variables,
+    unnecessary `var`, single-statement optional unwraps (`?.`), allocating
+    map `.keys()`/`.values()` iteration, loop string concatenation, and
+    non-fatal test preconditions, plus cross-language migration hints and
+    `sapphire check --deny-warnings`.
+* **Documentation & website**:
+  * Stage 2 Rust frontend and Stage 3 emitter design doc
+    (`docs/rust_frontend_design.md`), lifetime-annotation-free local borrow
+    checker documentation across the spec and comparisons, and expanded
+    homepage optionals & `guard` showcase.
+
+### Changed
+
+* **Identifier & type-parameter shadowing forbidden**: Re-declaring an
+  identifier or generic type parameter that shadows an enclosing lexical scope
+  is now a compile-time error across all backends.
+* **Erased traits move-only by default**: Trait-typed values (`Trait`) are now
+  move-only by default unless explicitly copied via `copy`.
+* **`lib.love2d.LoveEngine` renamed to `lib.love2d.Love`**: Simplified the root
+  Love2D host trait name across bindings, samples, docs, and release checks.
+
+### Fixed
+
+* **MIR optional chaining on smart references**: Auto-dereference `Ref<T>?` and
+  `SharedRef<T>?` receivers during optional field (`?.field`) and method
+  (`?.method(...)`) chaining in MIR lowering for full Python/Lua/Native parity.
+* **Lua match-arm codegen**: Fixed Lua code generation for expression-bodied
+  `match` arms in statement position.
+* **Unused-variable lint on type aliases**: Tracked type-position references
+  to type aliases so referenced aliases no longer emit false-positive
+  `W_UNUSED_VARIABLE` warnings.
+* **Sample, doc, and release-workflow hygiene**: Fixed stale `LoveEngine`
+  reference in `.github/workflows/release.yml` wheel smoke test and resolved
+  all compiler warnings across `samples/`, `README.md`, docs, and website
+  snippets.
+
 ## [0.2.0] - 2026-12-26
 
 See [docs/releases/v0.2.0.md](docs/releases/v0.2.0.md) for full release notes.

@@ -93,27 +93,27 @@ func eval_local_mutation(target: String, rhs: String,
 // Replaces `{var}` placeholders using any @arena_safe StateReader, leaving
 // unknown placeholders or unclosed braces intact.
 func interpolate(text: String, reader: state.StateReader): String {
-  var out = "";
+  var parts: [String] = [];
   var pos = 0;
   while pos < text.size() {
     guard let open_brace ?= text.find("{", pos) else {
-      out += text.slice(pos);
+      parts.push(text.slice(pos));
       break;
     }
     guard let close_brace ?= text.find("}", open_brace + 1) else {
-      out += text.slice(pos);
+      parts.push(text.slice(pos));
       break;
     }
-    out += text.slice(pos, open_brace);
+    parts.push(text.slice(pos, open_brace));
     let name = text.slice(open_brace + 1, close_brace).strip();
     if let val ?= reader.get_value(name) {
-      out += val.format();
+      parts.push(val.format());
     } else {
-      out += text.slice(open_brace, close_brace + 1);
+      parts.push(text.slice(open_brace, close_brace + 1));
     }
     pos = close_brace + 1;
   }
-  return out;
+  return parts.join("");
 }
 
 // Applies a CompareOp to two integers using an exhaustive match expression.

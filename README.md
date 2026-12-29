@@ -116,7 +116,7 @@ func main() {
   } in arena;
 
   // Dynamic cloning with live delegation and local property shadowing
-  var elite_goblin = clone base_goblin {
+  let elite_goblin = clone base_goblin {
     self.health = 120;
   };
   var target_ref: Entity? = elite_goblin;
@@ -254,7 +254,7 @@ source, install `clang` and unpack the prebuilt archive for your platform
 
 ```bash
 mkdir -p ~/.local/share/sapphire/native
-tar -xzf sapphire-native-v0.2.0-linux-x86_64.tar.gz \
+tar -xzf sapphire-native-v0.2.1-linux-x86_64.tar.gz \
   -C ~/.local/share/sapphire/native
 ```
 

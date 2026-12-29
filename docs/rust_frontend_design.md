@@ -149,6 +149,11 @@ immutable `SemanticContext` indexed by `NodeId`:
    Python byte-for-byte.
 6. **Pass 4 — Type checking and safety analyses (`TypeChecker`, `BorrowChecker`,
    `ArenaChecker`, `OwnershipChecker`):** Enforces Sapphire's static guarantees:
+   * Strict lexical no-shadowing across blocks, `if let`/`guard let`, `for`
+     loops, function/method/lambda parameters, module declarations/built-ins,
+     and generic type parameters (`E_DUPLICATE_SYMBOL` with `RelatedSpan` to
+     the outer declaration; sibling scopes, `_`, and `clone { self... }`
+     exempt).
    * Local type inference, bidirectional lambda/optional inference, exhaustive
      `match` checks, and `guard` narrowing.
    * Lifetime-annotation-free scope-bound exclusivity, non-lexical lifetime

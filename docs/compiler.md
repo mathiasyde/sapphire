@@ -123,10 +123,17 @@ flowchart TD
 
 ### Scopes, types, and the semantic side-table
 
-- **Lexical scoping and shared namespace**: Scopes form a parent-linked chain
-  pushed and popped as blocks are entered and exited. Structs, functions,
-  traits, enums, and variables share a single namespace per scope level to
-  prevent shadowing ambiguity.
+- **Lexical scoping, unified namespace, and no-shadowing**: Scopes form a
+  parent-linked chain pushed and popped as blocks are entered and exited.
+  Structs, functions, traits, enums, imports, built-ins, and variables share a
+  unified namespace, and `shadowing_checker.py` rejects both same-scope
+  redeclaration and enclosing-scope shadowing (including `if let`/`guard let`,
+  `for` vars, parameters, lambda parameters, and generic type parameters) with
+  `E_DUPLICATE_SYMBOL` and a `RelatedSpan` pointing at the outer declaration.
+  Disjoint sibling scopes, `_`, and implicit `clone { self... }` receiver
+  blocks remain allowed; Python codegen still retains per-block alpha-renaming
+  for sibling scopes because Python functions are function-scoped rather than
+  block-scoped.
 - **Type compatibility**: Assignability rules allow safe widening (such as
   `int` to `float`, `none` to `T?`, and `T` to `T?`) while rejecting unsafe
   narrowing such as assigning an optional directly to a non-optional target.
@@ -148,7 +155,7 @@ Pass 4 delegates specialized verification to focused checkers:
   analysis (informed by Pass 3.5).
 - **Arena and prototype lifetimes**: Validates that `proto` allocations stay
   bound to live arenas, tracks host versus element arena dependencies across
-  shadowing and control-flow branches, and rejects escaping references.
+  lexical scopes and control-flow branches, and rejects escaping references.
 - **Ownership, RAII, and zero-copy local borrows**:
   - Distinguishes move-only RAII resources (checked across coroutine `yield`
     points) from implicitly copyable primitives and explicitly copyable structs

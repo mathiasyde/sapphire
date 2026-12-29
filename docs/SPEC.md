@@ -227,6 +227,29 @@ must be explicitly declared:
   `struct`s, `Ref<T>`, or `Coroutine<T>`) must be definitely assigned on every
   control-flow path before they are read.
 
+### Lexical scoping and no-shadowing rule
+
+Sapphire uses block-level lexical scoping with a single unified namespace per
+scope and **forbids identifier and type-parameter shadowing**
+(`E_DUPLICATE_SYMBOL`):
+
+* **No redeclaration or shadowing**: No `let`/`var` local, `if let`/`if var`
+  or `guard let`/`guard var` binding (including `if let x ?= x`), `for` loop
+  variable, function/method/lambda parameter, or generic type parameter may
+  redeclare an identifier in the same scope or shadow any visible declaration
+  or type in an enclosing scope (outer blocks, parameters, enclosing lambdas,
+  module-level variables/functions/types/imports, or built-ins).
+* **Allowed non-shadowing forms**:
+  * **Disjoint sibling scopes**: Sequential `{ ... }` blocks, `if`/`else`
+    branches, sequential `for` loops, and sibling `match` arms are independent
+    scopes and may reuse names freely.
+  * **Wildcard `_`**: Ignored in every binding position and never conflicts.
+  * **Implicit `clone` receiver**: `clone base { self.field = ...; }` inside a
+    struct or prototype method rebinds `self` to the cloned instance.
+  * **Bodyless trait signatures**: Parameter names on abstract trait method
+    declarations without a body form part of the keyword-argument interface and
+    do not introduce a lexical body scope.
+
 ### Value semantics, scoped local borrows & explicit copy
 
 Sapphire unifies local variable bindings with function parameters so expensive
@@ -1954,6 +1977,11 @@ Every conforming Sapphire backend must implement the following identically:
 * **Modular `@arena_safe` traits**: Traits are heap-safe by default; only
   `@arena_safe` traits may be implemented by `proto` or arena-holding structs,
   and `@arena_safe` traits cannot be boxed in `Ref<T>` / `SharedRef<T>`.
+* **No identifier or type-parameter shadowing**: Redeclaring a name in the same
+  scope or shadowing any enclosing declaration, import, type, or built-in is a
+  compile-time error (`E_DUPLICATE_SYMBOL`) across all backends (disjoint
+  sibling scopes, `_`, and implicit `clone { self... }` receiver blocks are
+  exempt).
 
 ### Backend-defined behaviors
 

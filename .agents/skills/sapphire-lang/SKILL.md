@@ -39,6 +39,7 @@ Quick translation from Rust, Swift, Python, and Lua muscle memory:
 | `super.m()` / `self.m()` in override | `Parent.m(self, ...)` |
 | `match` value block / wildcard | `yield <expr>;`, `->`, trailing `,`, `... ->` |
 | `if let x ?= opt { x.f(); }` | `opt?.f();` (or `let _ = opt?.f();`) |
+| `if let x ?= x` / inner `let x` | Use a distinct name (`if let val ?= opt_x`); shadowing is forbidden |
 | `var x = 1;` never mutated | `let x = 1;` (`var` only when mutated) |
 
 **Agent verification loop** (run after every edit):
@@ -100,6 +101,11 @@ Quick translation from Rust, Swift, Python, and Lua muscle memory:
 - `var`: Mutable variable binding or struct field.
 - Module-level `let` bindings must be initialized with compile-time constant
   expressions (literals or plain struct literals, not function calls).
+- **No shadowing**: Redeclaring an identifier in the same scope or shadowing
+  any enclosing local, parameter, module declaration, import, built-in, or
+  generic type parameter is a compile error (`E_DUPLICATE_SYMBOL`). Disjoint
+  sibling scopes (sequential `for` loops, `if`/`else` branches), `_`, and
+  implicit `clone { self... }` blocks remain valid.
 
 ```sapphire
 let TILE_SIZE = 32;

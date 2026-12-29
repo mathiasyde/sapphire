@@ -24,7 +24,7 @@ proto GraphNode {
 }
 
 impl GraphNode {
-  var func add_edge(var neighbor: GraphNode) {
+  var func add_edge(neighbor: GraphNode) {
     self.neighbors.push(neighbor);
   }
 
@@ -126,7 +126,7 @@ func demo_cyclic_graph() {
   var a = GraphNode { id = "NodeA", neighbors = [] } in graph_arena;
   var b = GraphNode { id = "NodeB", neighbors = [] } in graph_arena;
   var c = GraphNode { id = "NodeC", neighbors = [] } in graph_arena;
-  var d = GraphNode { id = "NodeD", neighbors = [] } in graph_arena;
+  let d = GraphNode { id = "NodeD", neighbors = [] } in graph_arena;
 
   // Create cycle: A -> B -> C -> A, plus a branch C -> D
   a.add_edge(b);

@@ -211,9 +211,7 @@ impl GameEngine {
       GameState.Playing -> {
         self.player.draw();
 
-        if let enemy ?= self.active_enemy {
-          enemy.draw();
-        }
+        self.active_enemy?.draw();
       },
       // In practice we'd render the main-menu and game-over screens here.
       ... -> {},

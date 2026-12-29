@@ -123,13 +123,11 @@ impl TooltipCache {
   var func prune_expired(): int {
     // Collect stale keys first because maps are frozen during key iteration.
     var stale_keys: [String] = [];
-    for key in self.entries.keys() {
-      if let weak_ref ?= self.entries.get(key) {
-        if let _ ?= weak_ref.upgrade() {
-          // Entry is still live.
-        } else {
-          stale_keys.push(key);
-        }
+    for key, weak_ref in self.entries {
+      if let _ ?= weak_ref.upgrade() {
+        // Entry is still live.
+      } else {
+        stale_keys.push(key);
       }
     }
     for key in stale_keys {

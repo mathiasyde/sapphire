@@ -40,7 +40,7 @@ impl testing.TestCase for CoreTest {
     self.expect_eq(zero_rng.next_int(), 48271);
 
     // Negative seeds normalize into [1, MODULUS - 1].
-    var neg_rng = rng.Rng(-42);
+    let neg_rng = rng.Rng(-42);
     self.expect_true(neg_rng.state() > 0);
     self.expect_true(neg_rng.state() < rng.Rng.MODULUS);
 

@@ -28,7 +28,6 @@ export interface SampleExample {
 
 const LOVE2D_GENERATED_LUA = `-- Emitted by: sapphire build samples/love2d_demo.sp -t lua -o main.lua
 local enums = require("lib.love2d.enums")
-local graphics = require("lib.love2d.graphics")
 local love2d = require("lib.love2d.love2d")
 
 local SPEED = 250.0

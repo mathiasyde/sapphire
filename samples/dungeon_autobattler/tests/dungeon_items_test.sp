@@ -26,7 +26,7 @@ impl testing.TestCase for DungeonItemsTest {
     var plain_clone = clone base_sword {} in arena;
     // Affix clone overrides affix_label, element, and atk_bonus, but leaves
     // def_bonus delegating to base_sword.
-    var fiery_clone = items.ItemTemplate.clone_with_affix(
+    let fiery_clone = items.ItemTemplate.clone_with_affix(
       base_sword, fiery, arena
     );
 
@@ -65,10 +65,10 @@ impl testing.TestCase for DungeonItemsTest {
   func test_enemy_archetype_cloning_and_shrine_curse() {
     var arena = Arena();
     var base_raider = items.EnemyTemplate.create_archetype(1, false, arena);
-    var scout = items.EnemyTemplate.spawn_variant(
+    let scout = items.EnemyTemplate.spawn_variant(
       base_raider, "Goblin Scout", -5, arena
     );
-    var brute = items.EnemyTemplate.spawn_variant(
+    let brute = items.EnemyTemplate.spawn_variant(
       base_raider, "Goblin Brute", 15, arena
     );
 
@@ -159,7 +159,7 @@ impl testing.TestCase for DungeonItemsTest {
     // the Boss room.
     for seed in range(1, 12) {
       var floor_rng = rng.Rng(seed * 17);
-      var floor = dungeon.FloorMap(seed, floor_rng);
+      let floor = dungeon.FloorMap(seed, floor_rng);
       let count = floor.room_count();
       self.expect_true(count >= 6);
       self.expect_true(count <= 8);

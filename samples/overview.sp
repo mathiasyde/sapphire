@@ -104,8 +104,7 @@ func main() {
   // Variable declarations and type inference
   // Constant binding
   let player_one = Character.create(game_arena, id = 1, name = "Galahad");
-  // Mutable binding
-  var player_two = Character.create(game_arena, id = 2, name = "Lancelot",
+  let player_two = Character.create(game_arena, id = 2, name = "Lancelot",
                                     max_hp = 120);
 
   // Optionals and swift-style optional unwrapping
@@ -132,7 +131,7 @@ func main() {
                                          max_hp = 30);
 
   // Clone creates a live reference delegation back to prototype_enemy
-  var active_clone = clone prototype_enemy {
+  let active_clone = clone prototype_enemy {
     self.health = 25;  // Shadowed locally
   };
 
@@ -146,17 +145,17 @@ func main() {
   }
 
   // First-class functions and closures
-  var damage_multiplier: (int) -> int = x -> x * 2;
+  let damage_multiplier: (int) -> int = x -> x * 2;
 
   // Single-expression lambda with multiple arguments
-  var sum_func: (int, int) -> int = (x, y) -> x + y;
+  let sum_func: (int, int) -> int = (x, y) -> x + y;
 
   // Unary operators (arithmetic negation and prefix positive)
   let base_score = -50;
   let positive_adjustment = +10;
 
   // Implicit type-widening: assigning int to float and mixing in arithmetic
-  var coord_x: float = 10;
+  let coord_x: float = 10;
   let mixed_result = coord_x + positive_adjustment;
 
   // Array literals & collection indexing
@@ -180,6 +179,7 @@ func main() {
     score += 5;
   }
 
-  print(f"Scores: first={first_score}, doubled_total={doubled_total}, "
+  print(f"Scores (max_players={MAX_PLAYERS}): first={first_score}, "
+        + f"base={base_score}, doubled_total={doubled_total}, "
         + f"mixed={mixed_result}");
 }

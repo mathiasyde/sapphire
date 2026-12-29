@@ -687,19 +687,19 @@ impl BattleEngine {
 // Builds the default 3-leaf AI decision tree:
 //   in_range? -> (energy >= skill_cost? -> CastSkill : BasicAttack) : Advance.
 func build_default_ai(skill_cost: int): Ref<BehaviorNode> {
-  var cast_leaf = Ref(BehaviorNode {
+  let cast_leaf = Ref(BehaviorNode {
     kind = NodeKind.LeafAction,
     action = ActionKind.CastSkill,
   });
-  var attack_leaf = Ref(BehaviorNode {
+  let attack_leaf = Ref(BehaviorNode {
     kind = NodeKind.LeafAction,
     action = ActionKind.BasicAttack,
   });
-  var advance_leaf = Ref(BehaviorNode {
+  let advance_leaf = Ref(BehaviorNode {
     kind = NodeKind.LeafAction,
     action = ActionKind.Advance,
   });
-  var energy_check = Ref(BehaviorNode {
+  let energy_check = Ref(BehaviorNode {
     kind = NodeKind.CheckEnergy,
     threshold = skill_cost,
     on_true = move cast_leaf,

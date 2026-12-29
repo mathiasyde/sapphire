@@ -126,7 +126,7 @@ impl testing.TestCase for UnitsGridTest {
 
   @test
   func test_combat_unit_lifecycle_clamping_and_dead_state() {
-    var squad = units.create_default_squad();
+    let squad = units.create_default_squad();
     var hero = copy squad[0];
 
     // Energy ignores non-positive gains, caps at max_energy, and resets.

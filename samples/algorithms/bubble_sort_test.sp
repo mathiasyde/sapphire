@@ -16,7 +16,7 @@ impl testing.TestCase for BubbleSortTest {
 
     var single = [42];
     bs.bubble_sort(single);
-    self.expect_eq(single.size(), 1);
+    self.assert_eq(single.size(), 1);
     self.expect_eq(single[0], 42);
   }
 

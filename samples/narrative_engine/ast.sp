@@ -144,12 +144,8 @@ impl CondExpr {
       }
       return;
     }
-    if let left_node ?= self.left {
-      left_node.collect_vars(out);
-    }
-    if let right_node ?= self.right {
-      right_node.collect_vars(out);
-    }
+    self.left?.collect_vars(out);
+    self.right?.collect_vars(out);
   }
 }
 

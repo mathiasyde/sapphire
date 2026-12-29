@@ -78,13 +78,9 @@ impl TreeNode {
   }
 
   func collect_inorder(var out: [int]) {
-    if let left_child ?= self.left {
-      left_child.collect_inorder(out);
-    }
+    self.left?.collect_inorder(out);
     let _ = out.push(self.value);
-    if let right_child ?= self.right {
-      right_child.collect_inorder(out);
-    }
+    self.right?.collect_inorder(out);
   }
 }
 
@@ -136,9 +132,7 @@ impl BinarySearchTree {
 
   func inorder(): [int] {
     var result: [int] = [];
-    if let root_node ?= self.root {
-      root_node.collect_inorder(result);
-    }
+    self.root?.collect_inorder(result);
     return result;
   }
 }

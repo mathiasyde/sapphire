@@ -333,7 +333,7 @@ class DeclarationPass(ImportLoaderMixin):
             "explicit type annotation.",
             node=decl,
           )
-        sym = VariableSymbol(name, v_type, decl.is_mutable)
+        sym = VariableSymbol(name, v_type, decl.is_mutable, ast_decl=decl)
         # Mark so Pass 2 (`visit_VarDeclNode`) knows this global was
         # pre-declared.
         sym.from_declare_globals = True
@@ -379,7 +379,7 @@ class DeclarationPass(ImportLoaderMixin):
               node=decl,
             )
             continue
-          sym = VariableSymbol(name, val_t, decl.is_mutable)
+          sym = VariableSymbol(name, val_t, decl.is_mutable, ast_decl=decl)
           sym.from_declare_globals = True
           if is_type_alias:
             sym.is_type_alias = True
@@ -550,7 +550,7 @@ class DeclarationPass(ImportLoaderMixin):
                 node=decl,
               )
               continue
-            sym = VariableSymbol(name, val_t, False)
+            sym = VariableSymbol(name, val_t, False, ast_decl=decl)
             sym.from_declare_globals = True
             sym.is_type_alias = True
             sym.is_constant_expr = True

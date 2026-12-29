@@ -18,7 +18,7 @@ from sapphire.semantics.symbol_table import (
   PrimitiveType,
 )
 from sapphire.semantics.type_checker import SemanticError, TypeChecker
-from testing.test_utils import TypeCheckerTestBase
+from testing.test_utils import TypeCheckerTestBase, parse_source
 
 
 class TestTypeCheckerBasics(TypeCheckerTestBase, unittest.TestCase):
@@ -1682,6 +1682,226 @@ class TestTypeCheckerBasics(TypeCheckerTestBase, unittest.TestCase):
     with self.assertRaises(SemanticError) as ctx3:
       self._check('func f() { var s = "a"; s -= "b"; }')
     self.assertIn("requires numeric types", str(ctx3.exception))
+
+  def test_forbid_intra_function_shadowing(self):
+    """Rejects all forms of intra-function variable and parameter shadowing."""
+    cases = [
+      (
+        "nested block let over outer let",
+        "func f() { let a = 1; { let a = 0; } }",
+        "Identifier 'a' shadows an existing declaration in an enclosing scope.",
+      ),
+      (
+        "local over function parameter",
+        "func f(x: int) { let x = 2; }",
+        "Identifier 'x' shadows an existing declaration in an enclosing scope.",
+      ),
+      (
+        "local over method parameter",
+        "struct S {}\nimpl S { func m(x: int) { let x = 2; } }",
+        "Identifier 'x' shadows an existing declaration in an enclosing scope.",
+      ),
+      (
+        "if let self-unwrap shadowing",
+        "func f(x: int?) { if let x ?= x { let _ = x; } }",
+        "Identifier 'x' shadows an existing declaration in an enclosing scope.",
+      ),
+      (
+        "if var shadowing outer local",
+        "func f(opt: int?) { var v = 1; if var v ?= opt { v += 1; } }",
+        "Identifier 'v' shadows an existing declaration in an enclosing scope.",
+      ),
+      (
+        "guard let same-scope shadowing",
+        "func f(opt: int?) { let x = 1; guard let x ?= opt else { return; } }",
+        "Identifier 'x' is already defined in this scope.",
+      ),
+      (
+        "guard let self-unwrap over parameter",
+        "func f(x: int?) { guard let x ?= x else { return; } let _ = x; }",
+        "Identifier 'x' shadows an existing declaration in an enclosing scope.",
+      ),
+      (
+        "multi-clause guard duplicate binding",
+        "func f(a: int?, b: int?) { guard let x ?= a; let x ?= b else { return; } }",
+        "Identifier 'x' is already defined in this scope.",
+      ),
+      (
+        "multi-binding var decl duplicate name",
+        "func pair(): int, int { return 1, 2; }\nfunc f() { let a, a = pair(); }",
+        "Identifier 'a' is already defined in this scope.",
+      ),
+      (
+        "nested for loop shadowing outer for var",
+        "func f() { for i in range(3) { for i in range(2) { let _ = i; } } }",
+        "Identifier 'i' shadows an existing declaration in an enclosing scope.",
+      ),
+      (
+        "for loop shadowing outer local",
+        "func f() { var i = 0; for i in range(3) { let _ = i; } }",
+        "Identifier 'i' shadows an existing declaration in an enclosing scope.",
+      ),
+      (
+        "for map duplicate key and value var",
+        'func f() { let m = {"a": 1}; for k, k in m { let _ = k; } }',
+        "Identifier 'k' is already defined in this scope.",
+      ),
+      (
+        "lambda param shadowing outer local",
+        "func f() { let x = 1; let cb = (x: int) -> x + 1; let _ = cb(2); }",
+        "Identifier 'x' shadows an existing declaration in an enclosing scope.",
+      ),
+      (
+        "nested lambda param shadowing outer lambda param",
+        "func f() { let a = (x: int) -> { let b = (x: int) -> x; return b(1); }; let _ = a(2); }",
+        "Identifier 'x' shadows an existing declaration in an enclosing scope.",
+      ),
+    ]
+    for label, code, expected in cases:
+      with self.subTest(case=label):
+        with self.assertRaises(SemanticError) as ctx:
+          self._check(code)
+        self.assertIn(expected, str(ctx.exception))
+        self.assertIn("E_DUPLICATE_SYMBOL", str(ctx.exception))
+
+  def test_forbid_module_builtin_and_type_param_shadowing(self):
+    """Rejects shadowing of module decls, imports, built-ins, and type params."""
+    cases = [
+      (
+        "local shadows module let",
+        "let LIMIT = 10;\nfunc f() { let LIMIT = 5; }",
+        "Identifier 'LIMIT' shadows an existing declaration in an enclosing scope.",
+      ),
+      (
+        "param shadows module var",
+        "var counter = 0;\nfunc f(counter: int) { let _ = counter; }",
+        "Identifier 'counter' shadows an existing declaration in an enclosing scope.",
+      ),
+      (
+        "local shadows module func",
+        "func helper(): int { return 1; }\nfunc f() { let helper = 2; }",
+        "Identifier 'helper' shadows an existing declaration in an enclosing scope.",
+      ),
+      (
+        "param shadows module func",
+        "func helper(): int { return 1; }\nfunc f(helper: int) { let _ = helper; }",
+        "Identifier 'helper' shadows an existing declaration in an enclosing scope.",
+      ),
+      (
+        "local shadows imported module",
+        "import std.math;\nfunc f() { let math = 1; }",
+        "Identifier 'math' shadows an existing declaration in an enclosing scope.",
+      ),
+      (
+        "param shadows imported module",
+        "import std.math;\nfunc f(math: int) { let _ = math; }",
+        "Identifier 'math' shadows an existing declaration in an enclosing scope.",
+      ),
+      (
+        "local shadows module struct",
+        "struct Item { var x: int; }\nfunc f() { let Item = 1; }",
+        "Identifier 'Item' shadows an existing declaration in an enclosing scope.",
+      ),
+      (
+        "local shadows builtin function",
+        "func f() { let print = 1; }",
+        "Identifier 'print' shadows an existing declaration in an enclosing scope.",
+      ),
+      (
+        "local shadows builtin type",
+        "func f() { let String = 1; }",
+        "Identifier 'String' shadows an existing type in an enclosing scope.",
+      ),
+      (
+        "generic func param shadows module symbol",
+        "let x = 1;\nfunc id<T>(x: T): T { return x; }",
+        "Identifier 'x' shadows an existing declaration in an enclosing scope.",
+      ),
+      (
+        "trait default method param shadows module symbol",
+        "let v = 1;\ntrait Greeter { func hi(v: int): int { return v; } }",
+        "Identifier 'v' shadows an existing declaration in an enclosing scope.",
+      ),
+      (
+        "struct type param shadows module struct",
+        "struct Key {}\nstruct Box<Key> { var v: Key; }",
+        "Type parameter 'Key' shadows an existing declaration in an enclosing scope.",
+      ),
+      (
+        "method type param shadows impl type param",
+        "struct Box<T> { var v: T; }\nimpl Box<T> { func id<T>(x: T): T { return x; } }",
+        "Type parameter 'T' shadows an existing declaration in an enclosing scope.",
+      ),
+      (
+        "func type param shadows builtin type",
+        "func wrap<String>(x: String): String { return x; }",
+        "Type parameter 'String' shadows an existing declaration in an enclosing scope.",
+      ),
+    ]
+    for label, code, expected in cases:
+      with self.subTest(case=label):
+        with self.assertRaises(SemanticError) as ctx:
+          self._check(code)
+        self.assertIn(expected, str(ctx.exception))
+        self.assertIn("E_DUPLICATE_SYMBOL", str(ctx.exception))
+
+  def test_shadowing_diagnostic_includes_related_span_and_allowed_cases(self):
+    """Verifies RelatedSpan points to outer decl and disjoint/exempt forms pass."""
+    src = "func demo() {\n  let outer = 1;\n  {\n    let outer = 2;\n  }\n}\n"
+    checker = TypeChecker(source_content=src)
+    with self.assertRaises(SemanticError):
+      checker.check(parse_source(src))
+    self.assertEqual(len(checker.diagnostics), 1)
+    diag = checker.diagnostics[0]
+    self.assertEqual(diag.code, "E_DUPLICATE_SYMBOL")
+    self.assertEqual(diag.line, 4)
+    self.assertTrue(diag.related, "Expected RelatedSpan pointing to line 2")
+    self.assertEqual(diag.related[0].line, 2)
+    self.assertIn("previous declaration of 'outer' is here", diag.related[0].message)
+
+    # Allowed: sibling blocks, if/else, sequential for loops, match arms,
+    # wildcard '_', and implicit `self` inside `clone` blocks in methods.
+    self._check("""
+    proto Unit { var hp: int; }
+    struct Spawner { var arena: Arena; var base: Unit; }
+    impl Spawner {
+      func spawn(): Unit {
+        return clone self.base {
+          self.hp = 50;
+        };
+      }
+    }
+    func valid_scopes(flag: bool, opt: int?) {
+      {
+        let x = 1;
+        let _ = x;
+      }
+      {
+        let x = 2;
+        let _ = x;
+      }
+      if flag {
+        let branch_val = 10;
+        let _ = branch_val;
+      } else {
+        let branch_val = 20;
+        let _ = branch_val;
+      }
+      for i in range(2) {
+        let _ = i;
+      }
+      for i in range(3) {
+        let _ = i;
+      }
+      if let v ?= opt {
+        let _ = v;
+      }
+      if let v ?= opt {
+        let _ = v;
+      }
+      let _, _ = 1, 2;
+    }
+    """)
 
 
 if __name__ == "__main__":

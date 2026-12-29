@@ -87,7 +87,7 @@ class StmtVisitorMixin(LvalueCheckerMixin):
 
       if name == "_":
         continue
-      sym = VariableSymbol(name, v_type, node.is_mutable)
+      sym = VariableSymbol(name, v_type, node.is_mutable, ast_decl=node)
       self.symbol_table.define(name, sym)
       if (
         self.current_function is not None
@@ -141,15 +141,10 @@ class StmtVisitorMixin(LvalueCheckerMixin):
     if any(a.name == "extern" for a in node.annotations):
       return
 
-    for name in node.names:
-      if name == "_":
-        continue
-      existing = self.symbol_table.lookup_current_scope(name)
-      if existing and not (
-        isinstance(existing, VariableSymbol) and existing.from_declare_globals
-      ):
-        self.error(f"Identifier '{name}' is already defined in this scope.")
-        return
+    from sapphire.semantics.shadowing_checker import check_var_decl_names
+
+    if not check_var_decl_names(self, node):
+      return
 
     if not node.exprs:
       self._define_uninitialized_vars(node)

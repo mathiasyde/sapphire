@@ -195,8 +195,10 @@ class VariableSymbol(Symbol):
     is_parameter: bool = False,
     is_consuming_param: bool = False,
     is_closure_capture: bool = False,
+    ast_decl: Any | None = None,
   ):
     super().__init__(name, symbol_type)
+    self.ast_decl = ast_decl
     self.is_mutable = is_mutable
     self.is_parameter = is_parameter
     self.is_consuming_param = is_consuming_param
@@ -255,8 +257,14 @@ class StructSymbol(Symbol):
 
   __slots__ = ()
 
-  def __init__(self, name: str, struct_type: StructType):
+  def __init__(
+    self,
+    name: str,
+    struct_type: StructType,
+    ast_decl: Any | None = None,
+  ):
     super().__init__(name, struct_type)
+    self.ast_decl = ast_decl if ast_decl is not None else struct_type.ast_decl
 
 
 class TraitSymbol(Symbol):
@@ -264,8 +272,14 @@ class TraitSymbol(Symbol):
 
   __slots__ = ()
 
-  def __init__(self, name: str, trait_type: TraitType):
+  def __init__(
+    self,
+    name: str,
+    trait_type: TraitType,
+    ast_decl: Any | None = None,
+  ):
     super().__init__(name, trait_type)
+    self.ast_decl = ast_decl if ast_decl is not None else trait_type.ast_decl
 
 
 class EnumSymbol(Symbol):
@@ -273,8 +287,14 @@ class EnumSymbol(Symbol):
 
   __slots__ = ()
 
-  def __init__(self, name: str, enum_type: EnumType):
+  def __init__(
+    self,
+    name: str,
+    enum_type: EnumType,
+    ast_decl: Any | None = None,
+  ):
     super().__init__(name, enum_type)
+    self.ast_decl = ast_decl if ast_decl is not None else enum_type.ast_decl
 
 
 class ModuleType(Type):
@@ -303,8 +323,10 @@ class ModuleSymbol(Symbol):
     exports: dict[str, Symbol] | None = None,
     file_path: str | None = None,
     has_parse_error: bool = False,
+    ast_decl: Any | None = None,
   ):
     super().__init__(name, ModuleType(module_path))
+    self.ast_decl = ast_decl
     self.module_path = module_path
     self.exports: dict[str, Symbol] = exports or {}
     self.file_path: str | None = file_path

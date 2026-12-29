@@ -189,6 +189,10 @@ class TestErrorCodes(unittest.TestCase):
         ErrorCode.E_DUPLICATE_SYMBOL,
       ),
       (
+        "func f() { let x = 1; { let x = 2; } }",
+        ErrorCode.E_DUPLICATE_SYMBOL,
+      ),
+      (
         "func g(a: int, b: int) {}\nfunc f() { g(1); }",
         ErrorCode.E_ARITY_MISMATCH,
       ),

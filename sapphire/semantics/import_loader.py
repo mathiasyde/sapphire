@@ -923,7 +923,7 @@ class ImportLoaderMixin:
               code="E_DUPLICATE_SYMBOL",
             )
             continue
-          mod_sym = ModuleSymbol(module_name, imp.path)
+          mod_sym = ModuleSymbol(module_name, imp.path, ast_decl=imp)
           checker.symbol_table.define(module_name, mod_sym)
           checker.symbol_table.define_type(module_name, ModuleType(imp.path))
         else:

@@ -324,6 +324,166 @@ class UnusedLintsTest(unittest.TestCase):
     checker = _check(code)
     self.assertEqual(checker.warnings, [])
 
+  def test_module_type_alias_used_only_in_type_annotations(self):
+    """Issue #297: module-level type aliases in type positions are used."""
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      (root / "models.sp").write_text(
+        "export { Widget, Drawable, Box, id }\n"
+        "struct Widget { var value: int = 0; }\n"
+        "trait Drawable { func draw(): int; }\n"
+        "impl Drawable for Widget {\n"
+        "  func draw(): int { return self.value; }\n"
+        "}\n"
+        "struct Box<T> { var item: T; }\n"
+        "func id<T>(x: T): T { return copy x; }\n",
+        encoding="utf-8",
+      )
+      main_sp = root / "main.sp"
+      main_code = (
+        "import models;\n"
+        "export { ExportedWidget }\n"
+        "let ExportedWidget = models.Widget;\n"
+        "let _IgnoredWidget = models.Widget;\n"
+        "let Widget = models.Widget;\n"
+        "let FieldWidget = models.Widget;\n"
+        "let OptWidget = models.Widget;\n"
+        "let ArrWidget = models.Widget;\n"
+        "let MapWidget = models.Widget;\n"
+        "let FnArgWidget = models.Widget;\n"
+        "let FnRetWidget = models.Widget;\n"
+        "let GenArgWidget = models.Widget;\n"
+        "let CallArgWidget = models.Widget;\n"
+        "let DynDrawable = models.Drawable;\n"
+        "let ChainedBase = models.Widget;\n"
+        "let ChainedWidget = ChainedBase;\n"
+        "let RetWidget = models.Widget;\n"
+        "struct Holder {\n"
+        "  var inner: FieldWidget;\n"
+        "}\n"
+        "func read_value(w: Widget): int {\n"
+        "  return w.value;\n"
+        "}\n"
+        "func check_types(\n"
+        "  h: Holder,\n"
+        "  opt: OptWidget?,\n"
+        "  arr: [ArrWidget],\n"
+        "  tbl: [String: MapWidget],\n"
+        "  cb: (FnArgWidget) -> FnRetWidget,\n"
+        "  boxed: models.Box<GenArgWidget>,\n"
+        "  chained: ChainedWidget,\n"
+        "  dyn_item: DynDrawable\n"
+        "): RetWidget {\n"
+        "  let _ = opt;\n"
+        "  let _ = arr;\n"
+        "  let _ = tbl;\n"
+        "  let _ = cb;\n"
+        "  let _ = boxed;\n"
+        "  let _ = read_value(h.inner) + dyn_item.draw();\n"
+        "  return models.id<CallArgWidget>(chained);\n"
+        "}\n"
+      )
+      main_sp.write_text(main_code, encoding="utf-8")
+      checker = _check(main_code, file_path=str(main_sp))
+      self.assertEqual(checker.warnings, [])
+
+  def test_type_aliases_in_inheritance_impls_inits_and_generics(self):
+    """Covers aliases in parents, impls, struct literals, and generic ctors."""
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      (root / "models.sp").write_text(
+        "export { Base, Drawable, Plain, Box, CtorBox }\n"
+        "struct Base { var id: int = 0; }\n"
+        "impl Base { func __init__(id: int) { self.id = id; } }\n"
+        "trait Drawable { func draw(): int; }\n"
+        "struct Plain { var n: int = 0; }\n"
+        "struct Box<T> { var v: T; }\n"
+        "struct CtorBox<T> { var v: T; }\n"
+        "impl CtorBox<T> { func __init__(v: T) { self.v = v; } }\n",
+        encoding="utf-8",
+      )
+      main_sp = root / "main.sp"
+      main_code = (
+        "import models;\n"
+        "let BaseAlias = models.Base;\n"
+        "let DrawAlias = models.Drawable;\n"
+        "let PlainAlias = models.Plain;\n"
+        "let BoxAlias = models.Box;\n"
+        "let CtorBoxAlias = models.CtorBox;\n"
+        "struct Child: BaseAlias {}\n"
+        "impl Child {\n"
+        "  func __init__(id: int): BaseAlias(id) {}\n"
+        "}\n"
+        "impl DrawAlias for Child {\n"
+        "  func draw(): int { return self.id; }\n"
+        "}\n"
+        "func demo(): int {\n"
+        "  let p = PlainAlias { n = 1 };\n"
+        "  let b = BoxAlias<int> { v = 2 };\n"
+        "  let c = CtorBoxAlias<int>(3);\n"
+        "  let ch = Child(4);\n"
+        "  return p.n + b.v + c.v + ch.draw();\n"
+        "}\n"
+      )
+      main_sp.write_text(main_code, encoding="utf-8")
+      checker = _check(main_code, file_path=str(main_sp))
+      self.assertEqual(checker.warnings, [])
+
+  def test_type_alias_shadowing_local_aliases_and_unused_warnings(self):
+    """Unused aliases still warn; type params and local aliases shadow."""
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      (root / "models.sp").write_text(
+        "export { Widget, Guard }\n"
+        "struct Widget { var value: int = 0; }\n"
+        "struct Guard { var id: int = 0; }\n"
+        "impl Guard { func __del__() {} }\n",
+        encoding="utf-8",
+      )
+      main_sp = root / "main.sp"
+      main_code = (
+        "import models;\n"
+        "let UnusedWidget = models.Widget;\n"
+        "let T = models.Widget;\n"
+        "let ShadowedByParam = models.Widget;\n"
+        "let UsedWithSameParam = models.Widget;\n"
+        "let ShadowedByLocal = models.Widget;\n"
+        "func generic_id<T>(x: T): T { return x; }\n"
+        "func value_shadow(ShadowedByParam: int): int {\n"
+        "  return ShadowedByParam;\n"
+        "}\n"
+        "func type_still_visible(\n"
+        "  UsedWithSameParam: int,\n"
+        "  raw: models.Widget\n"
+        "): int {\n"
+        "  let w: UsedWithSameParam = raw;\n"
+        "  return UsedWithSameParam + w.value;\n"
+        "}\n"
+        "func local_aliases(raw: models.Widget): int {\n"
+        "  let LocalWidget = models.Widget;\n"
+        "  let _IgnoredLocal = models.Widget;\n"
+        "  let ShadowedByLocal = models.Widget;\n"
+        "  let UnusedLocalGuard = models.Guard;\n"
+        "  let a: LocalWidget = raw;\n"
+        "  let b: ShadowedByLocal = raw;\n"
+        "  return a.value + b.value + generic_id<int>(1);\n"
+        "}\n"
+      )
+      main_sp.write_text(main_code, encoding="utf-8")
+      checker = _check(main_code, file_path=str(main_sp))
+      codes = [d.code for d in checker.diagnostics]
+      self.assertEqual(
+        codes,
+        [WarningCode.W_UNUSED_VARIABLE] * 5,
+        checker.diagnostics,
+      )
+      messages = [d.message for d in checker.diagnostics]
+      self.assertIn("Unused variable 'UnusedWidget'.", messages)
+      self.assertIn("Unused variable 'T'.", messages)
+      self.assertIn("Unused variable 'ShadowedByParam'.", messages)
+      self.assertIn("Unused variable 'ShadowedByLocal'.", messages)
+      self.assertIn("Unused variable 'UnusedLocalGuard'.", messages)
+
 
 if __name__ == "__main__":
   unittest.main()

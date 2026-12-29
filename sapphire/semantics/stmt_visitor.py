@@ -429,6 +429,7 @@ class StmtVisitorMixin(LvalueCheckerMixin):
     ):
       sym.is_type_alias = True
       self.symbol_table.define_type(name, var_type)
+      self.context.type_alias_bindings.add((node, name))
     self.symbol_table.define(name, sym)
     return sym
 

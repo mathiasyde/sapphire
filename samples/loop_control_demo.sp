@@ -40,10 +40,10 @@ func main() {
 
   // 4. For-in range iteration demonstration
   print("--- Range Iteration Demo ---");
-  for i in range(0, 10, step = 2) {
-    if i == 4 {
+  for step_val in range(0, 10, step = 2) {
+    if step_val == 4 {
       continue;  // Skip 4
     }
-    print(f"Range step: {i}");
+    print(f"Range step: {step_val}");
   }
 }

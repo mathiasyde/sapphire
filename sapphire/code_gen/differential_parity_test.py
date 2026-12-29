@@ -518,8 +518,8 @@ func tick_gen(start: int, step_by: int): Coroutine<int> {
 }
 
 func guard_eval(x: int, opt: int?, thresh: int): int {
-  guard let x ?= opt; x >= thresh else { return x * 10; }
-  return x + 1;
+  guard let val ?= opt; val >= thresh else { return x * 10; }
+  return val + 1;
 }
 """
     cases: list[tuple[str, str]] = []

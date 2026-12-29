@@ -39,10 +39,10 @@ func opt_default(val: int? = 42): int {
 }
 
 func guard_shadow(val: int, opt: int?): int {
-  guard let val ?= opt; val > 10 else {
+  guard let unwrapped ?= opt; unwrapped > 10 else {
     return val;
   }
-  return val * 2;
+  return unwrapped * 2;
 }
 
 @test

@@ -691,26 +691,45 @@ class TestSoundnessMatrix(unittest.TestCase):
     self._assert_compiles(code)
 
   def test_fp9_shadowed_arena_name_uses_symbol_identity(self):
-    good = """
+    # Inner-scope arena shadowing is statically rejected.
+    shadowed = """
     proto Goblin { var hp: int; }
-    func good(): int {
+    func bad_shadow(): int {
       var a = Arena();
       let outer_g = Goblin { hp = 42 } in a;
       {
         var a = Arena();
         let inner_g = Goblin { hp = 7 } in a;
-        a = Arena();
+        let _ = inner_g.hp;
       }
       return outer_g.hp;
     }
     """
+    self._assert_compile_error(shadowed, "shadows an existing declaration")
+
+    # Sibling scopes with identical arena names stay independent.
+    good = """
+    proto Goblin { var hp: int; }
+    func good(): int {
+      var sum = 0;
+      {
+        var a = Arena();
+        let g1 = Goblin { hp = 42 } in a;
+        sum += g1.hp;
+      }
+      {
+        var a = Arena();
+        let g2 = Goblin { hp = 7 } in a;
+        sum += g2.hp;
+      }
+      return sum;
+    }
+    """
     self._assert_compiles(good)
 
-    bad_inner = """
+    bad_reset = """
     proto Goblin { var hp: int; }
     func bad(): int {
-      var a = Arena();
-      let outer_g = Goblin { hp = 42 } in a;
       {
         var a = Arena();
         let inner_g = Goblin { hp = 7 } in a;
@@ -719,7 +738,7 @@ class TestSoundnessMatrix(unittest.TestCase):
       }
     }
     """
-    self._assert_compile_error(bad_inner, "reassigned or reset")
+    self._assert_compile_error(bad_reset, "reassigned or reset")
 
   def test_fp2_type_reachability_for_var_sinks_and_mutating_methods(self):
     good = """
@@ -1062,9 +1081,9 @@ class TestSoundnessMatrix(unittest.TestCase):
     self._assert_compile_error(bad, "inner_a")
 
   def test_fp16_guard_binding_inside_lambda_shadows_outer_arena_var(self):
-    code = """
+    shadowed = """
     proto Goblin { var hp: int; }
-    func good(): () -> int {
+    func bad(): () -> int {
       var a = Arena();
       let g = Goblin { hp = 1 } in a;
       let _ = g.hp;
@@ -1075,7 +1094,22 @@ class TestSoundnessMatrix(unittest.TestCase):
       };
     }
     """
-    self._assert_compiles(code)
+    self._assert_compile_error(shadowed, "shadows an existing declaration")
+
+    good = """
+    proto Goblin { var hp: int; }
+    func good(): () -> int {
+      var a = Arena();
+      let g = Goblin { hp = 1 } in a;
+      let _ = g.hp;
+      return () -> int {
+        let opt: int? = 42;
+        guard let inner_g ?= opt else { return 0; }
+        return inner_g;
+      };
+    }
+    """
+    self._assert_compiles(good)
 
   def test_fp17_indexed_arena_allocation_and_invalidation(self):
     good = """

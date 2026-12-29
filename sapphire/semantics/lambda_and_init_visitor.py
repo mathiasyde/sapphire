@@ -350,13 +350,22 @@ class LambdaAndInitMixin(_TypeCheckerBase):
     seen_param_names: set[str] = set()
     param_types: list[Type] = []
     for idx, p in enumerate(node.parameters):
+      can_define = True
       if p.name in seen_param_names:
         self.error(f"Duplicate parameter name '{p.name}' in lambda.", node=node)
+        can_define = False
       elif p.name in explicit_cap_types:
         self.error(
           f"Closure parameter '{p.name}' shadows explicit capture '{p.name}'.",
           node=p,
         )
+        can_define = False
+      else:
+        from sapphire.semantics.shadowing_checker import (
+          check_binding_not_shadowed,
+        )
+
+        can_define = check_binding_not_shadowed(self, p.name, p)
       seen_param_names.add(p.name)
       if p.param_type:
         ptype = self._resolve_type_node(p.param_type)
@@ -378,10 +387,13 @@ class LambdaAndInitMixin(_TypeCheckerBase):
         # is ambiguous so that no false errors are emitted.
         inferred = self._infer_lambda_param_type(p.name, node.body)
         ptype = inferred if inferred is not None else InferredType()
-      self.symbol_table.define(
-        p.name,
-        VariableSymbol(p.name, ptype, is_mutable=False, is_parameter=True),
-      )
+      if can_define and p.name != "_":
+        self.symbol_table.define(
+          p.name,
+          VariableSymbol(
+            p.name, ptype, is_mutable=False, is_parameter=True, ast_decl=p
+          ),
+        )
       param_types.append(ptype)
     return param_types
 

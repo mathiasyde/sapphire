@@ -1317,23 +1317,19 @@ class TestArenaChecker(unittest.TestCase):
           "Ref",
         )
 
-    # Shadowing parameter name inside lambda control flow does not capture param
-    self._check_source(
+    # Shadowing parameter name inside lambda is rejected by the no-shadowing rule
+    self._expect_source_error(
       """
       proto Goblin { var hp: int = 10; }
-      func ok(incoming: Goblin) {
+      func bad_shadow(incoming: Goblin) {
         let boxed = Ref(() -> int {
           let incoming = 42;
-          let opt: int? = 1;
-          if let x ?= opt {
-            return incoming + x;
-          } else {
-            return incoming;
-          }
+          return incoming;
         });
         let _ = move boxed;
       }
-      """
+      """,
+      "shadows an existing declaration in an enclosing scope",
     )
 
     # Also verify AST-walk fallback (checker=None) across all control-flow forms
@@ -1397,18 +1393,19 @@ class TestArenaChecker(unittest.TestCase):
         )
         _ = fn_decl
 
-    # Shadowed param returns False in AST-walk fallback
-    shadow_src = """
+    # Distinct lambda param name returns False in AST-walk fallback even when
+    # `incoming` is bound in the enclosing symbol table
+    non_capture_src = """
     proto Goblin { var hp: int = 10; }
     func f(incoming: Goblin) {
-      let cb = (incoming: int) -> int {
-        let local_v = incoming;
+      let cb = (val: int) -> int {
+        let local_v = val;
         return local_v;
       };
       let _ = cb(1);
     }
     """
-    ast_sh = self._parse(shadow_src)
+    ast_sh = self._parse(non_capture_src)
     checker_sh = TypeChecker()
     checker_sh.check(ast_sh)
     lam_sh = _find_first_lambda(ast_sh)

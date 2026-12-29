@@ -2975,7 +2975,9 @@ class TestPythonTranspiler(unittest.TestCase):
 
       func helper() {
         let r = Res { name = "outer" };
-        guard let r ?= make_opt("inner") else { return; }
+        guard let inner_r ?= make_opt("inner") else { return; }
+        let _ = r.name;
+        let _ = inner_r.name;
       }
 
       func run_test(): String {
@@ -3871,14 +3873,17 @@ class TestPhase5PythonFixes(unittest.TestCase):
     }
 
     func run(): [int] {
-      // 1. Block-scoped shadowing + global assignment in same function
+      // 1. Sibling block scoping + global assignment in same function
       g = 100;
       var x = 1;
       if true {
-        var x = x + 10;
-        x += 1;
-        var g = 5;
-        g += 1;
+        var inner_x = x + 10;
+        inner_x += 1;
+        let _ = inner_x;
+      } else {
+        var inner_x = 5;
+        inner_x += 1;
+        let _ = inner_x;
       }
       g += 1;
 

@@ -677,7 +677,7 @@ class TestSemanticTokens(unittest.TestCase):
 
     code = (
         'func foo(): int { return 1; }\n'
-        'func bar(foo: int) {\n'
+        'func bar(val: int) {\n'
         '  let s = "🚀"; let a, b = 1, "hi";\n'
         '}\n'
     )
@@ -687,8 +687,18 @@ class TestSemanticTokens(unittest.TestCase):
     checker.check(ast)
     self.assertEqual(checker.lsp_errors, [])
 
-    # Parameter `foo` must NOT overwrite global `func foo`'s ast_decl.
-    global_foo = checker.symbol_table.lookup("foo")
+    # Even when a parameter illegally shadows global `func foo`, global
+    # `func foo`'s ast_decl must NOT be overwritten.
+    bad_code = "func foo(): int { return 1; }\nfunc bar(foo: int) {}\n"
+    bad_ast = ASTBuilder().visit(
+        SapphireParser(CommonTokenStream(SapphireLexer(InputStream(bad_code)))).program()
+    )
+    bad_checker = SemanticTokensTypeChecker(doc_text=bad_code)
+    from sapphire.semantics.type_checker import SemanticError
+
+    with self.assertRaises(SemanticError):
+      bad_checker.check(bad_ast)
+    global_foo = bad_checker.symbol_table.lookup("foo")
     self.assertEqual(type(global_foo.ast_decl).__name__, "FuncDeclNode")
 
     # Both `a` and `b` in multi-var decl must get variable tokens.

@@ -284,12 +284,15 @@ ERROR_EXPLANATIONS: dict[ErrorCode, ErrorExplanation] = {
   ),
   ErrorCode.E_DUPLICATE_SYMBOL: ErrorExplanation(
     code="E_DUPLICATE_SYMBOL",
-    title="Symbol declared more than once in the same scope",
+    title="Symbol redeclared or shadowed in an active scope",
     why=(
-      "Redeclaring a variable, parameter, field, method, or type with the "
-      "same name in one scope makes references ambiguous."
+      "Redeclaring a variable, parameter, field, method, or type in the same "
+      "scope—or shadowing an existing declaration in an enclosing scope—makes "
+      "references ambiguous and masks accidental bugs."
     ),
-    how_to_fix="Rename one of the conflicting declarations or remove the copy.",
+    how_to_fix=(
+      "Rename one of the conflicting declarations or remove the duplicate."
+    ),
   ),
   ErrorCode.E_ARITY_MISMATCH: ErrorExplanation(
     code="E_ARITY_MISMATCH",
@@ -928,7 +931,7 @@ _CLASSIFICATION_RULES: tuple[tuple[tuple[str, ...], ErrorCode], ...] = (
     ErrorCode.E_UNDEFINED_SYMBOL,
   ),
   (
-    ("already defined", "duplicate", "redeclared", "redefinition"),
+    ("already defined", "duplicate", "redeclared", "redefinition", "shadows"),
     ErrorCode.E_DUPLICATE_SYMBOL,
   ),
   (

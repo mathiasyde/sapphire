@@ -27,6 +27,10 @@ from sapphire.semantics.lints import (
   check_for_keys_values_allocation,
   check_if_contains_access,
 )
+from sapphire.semantics.shadowing_checker import (
+  check_for_loop_vars,
+  check_header_binding_name,
+)
 from sapphire.semantics.symbol_table import (
   ArrayType,
   FrozenLvalue,
@@ -231,8 +235,31 @@ class ControlFlowVisitorMixin(MatchVisitorMixin, NllUnwrapMixin):
               f"{freeze_reason} (mutable aliasing violation).",
               node=binding.expr,
             )
+    self._define_header_binding_symbols(
+      binding, owner_node, names_and_types, is_borrowed_unwrap, src_root_sym,
+      src_path,
+    )
+    return self._register_unwrap_binding_freeze(
+      binding, freeze_label, names_and_types
+    )
+
+  def _define_header_binding_symbols(
+    self,
+    binding: HeaderBindingNode,
+    owner_node: ASTNode,
+    names_and_types: list[tuple[str, Type]],
+    is_borrowed_unwrap: bool,
+    src_root_sym: VariableSymbol | None,
+    src_path: tuple[str, list[str]] | None,
+  ) -> None:
+    """Checks shadowing and defines `if`/`guard` header binding symbols."""
+    seen_in_binding: set[str] = set()
     for name, b_type in names_and_types:
-      sym = VariableSymbol(name, b_type, is_mutable=binding.is_mutable)
+      if not check_header_binding_name(self, name, binding, seen_in_binding):
+        continue
+      sym = VariableSymbol(
+        name, b_type, is_mutable=binding.is_mutable, ast_decl=binding
+      )
       sym.is_borrowed_unwrap = is_borrowed_unwrap
       if src_root_sym is not None and src_path is not None:
         sym.borrow_source_symbol = src_root_sym
@@ -240,7 +267,6 @@ class ControlFlowVisitorMixin(MatchVisitorMixin, NllUnwrapMixin):
         sym.arena_owner_symbol = ArenaChecker._follow_arena_owner(src_root_sym)
         if binding.is_unwrap and src_root_sym.is_borrowed_local:
           sym.is_borrowed_local = True
-      sym.ast_decl = binding
       self.symbol_table.define(name, sym)
       if isinstance(binding.binding_types, dict):
         binding.binding_types[name] = b_type
@@ -258,10 +284,6 @@ class ControlFlowVisitorMixin(MatchVisitorMixin, NllUnwrapMixin):
         lambda msg: self.error(msg, node=owner_node),
         checker=self,
       )
-
-    return self._register_unwrap_binding_freeze(
-      binding, freeze_label, names_and_types
-    )
 
   def _visit_if_else_branch(
     self,
@@ -676,6 +698,135 @@ class ControlFlowVisitorMixin(MatchVisitorMixin, NllUnwrapMixin):
           node=node.iterable,
         )
 
+  def _bind_borrowed_for_sym(
+    self,
+    node: ForNode,
+    name: str,
+    sym_type: Type,
+    is_mutable: bool,
+    iter_src_sym: VariableSymbol | None,
+    iter_res: tuple[str, list[str]] | None,
+    iter_owner_sym: VariableSymbol | None,
+    *,
+    can_define: bool,
+  ) -> VariableSymbol:
+    """Creates, defines, and escape-checks a borrowed `for-in` loop variable."""
+    sym = VariableSymbol(name, sym_type, is_mutable, ast_decl=node)
+    sym.is_borrowed_unwrap = True
+    if iter_src_sym is not None and iter_res is not None:
+      sym.borrow_source_symbol = iter_src_sym
+      sym.borrow_source_path = [*list(iter_res[1]), "[]"]
+    if iter_owner_sym is not None:
+      sym.arena_owner_symbol = iter_owner_sym
+    if can_define and name != "_":
+      self.symbol_table.define(name, sym)
+    ArenaChecker.validate_arena_escape(
+      self.symbol_table,
+      sym,
+      node.iterable,
+      lambda msg: self.error(msg, node=node),
+      checker=self,
+    )
+    ArenaChecker.validate_stack_borrow_escape(
+      self.symbol_table,
+      sym,
+      node.iterable,
+      lambda msg: self.error(msg, node=node),
+      checker=self,
+    )
+    return sym
+
+  def _define_for_map_bindings(
+    self,
+    node: ForNode,
+    iter_type: MapType,
+    val_var_name: str,
+    iter_src_sym: VariableSymbol | None,
+    iter_res: tuple[str, list[str]] | None,
+    iter_owner_sym: VariableSymbol | None,
+    for_freeze: FrozenLvalue | None,
+    *,
+    key_ok: bool,
+    val_ok: bool,
+  ) -> None:
+    """Defines key and value bindings for `for key, val in map` loops."""
+    self.node_types[node] = iter_type.value_type
+    if node.key_var is None:
+      self.error(
+        "Map iteration requires key and value loop variables: 'for key, "
+        "val in map'."
+      )
+    else:
+      # Map keys are always immutable during iteration (SEM-6).
+      self._bind_borrowed_for_sym(
+        node, node.key_var, iter_type.key_type, False, iter_src_sym, iter_res,
+        iter_owner_sym, can_define=key_ok,
+      )
+    val_sym = self._bind_borrowed_for_sym(
+      node, val_var_name, iter_type.value_type, node.is_mutable, iter_src_sym,
+      iter_res, iter_owner_sym, can_define=val_ok,
+    )
+    if for_freeze is not None:
+      for_freeze.holder_name = val_var_name
+      for_freeze.holder_symbol = val_sym
+
+  def _define_for_loop_bindings(
+    self,
+    node: ForNode,
+    iter_type: Type,
+    iter_src_sym: VariableSymbol | None,
+    iter_res: tuple[str, list[str]] | None,
+    iter_owner_sym: VariableSymbol | None,
+    for_freeze: FrozenLvalue | None,
+  ) -> None:
+    """Validates and defines `for-in` loop variables in the loop scope."""
+    val_var_name = node.val_var or node.loop_var
+    key_ok, val_ok = check_for_loop_vars(self, node, val_var_name)
+    if isinstance(iter_type, ArrayType):
+      if node.key_var is not None:
+        self.error(
+          "Cannot iterate over an array with key-value syntax; use a single "
+          "loop variable."
+        )
+      self.node_types[node] = iter_type.element_type
+      val_sym = self._bind_borrowed_for_sym(
+        node, val_var_name, iter_type.element_type, node.is_mutable,
+        iter_src_sym, iter_res, iter_owner_sym, can_define=val_ok,
+      )
+      if for_freeze is not None:
+        for_freeze.holder_name = val_var_name
+        for_freeze.holder_symbol = val_sym
+    elif isinstance(iter_type, RangeType):
+      if node.key_var is not None:
+        self.error(
+          "Cannot iterate over a range with key-value syntax; use a single "
+          "loop variable."
+        )
+      self.node_types[node] = PrimitiveType("int")
+      if val_ok and val_var_name != "_":
+        self.symbol_table.define(
+          val_var_name,
+          VariableSymbol(
+            val_var_name, PrimitiveType("int"), node.is_mutable, ast_decl=node
+          ),
+        )
+    elif isinstance(iter_type, MapType):
+      self._define_for_map_bindings(
+        node, iter_type, val_var_name, iter_src_sym, iter_res, iter_owner_sym,
+        for_freeze, key_ok=key_ok, val_ok=val_ok,
+      )
+    else:
+      self.error("For-in loop source must be an array, map, or range type.")
+      self.node_types[node] = PrimitiveType("none")
+      for name, ok in ((node.key_var, key_ok), (val_var_name, val_ok)):
+        if name and ok and name != "_":
+          self.symbol_table.define(
+            name,
+            VariableSymbol(
+              name, PrimitiveType("none"), node.is_mutable, ast_decl=node
+            ),
+          )
+
   def visit_ForNode(self, node: ForNode) -> None:
     """Type-checks `for-in` loops and freezes the iterated collection against
     mutation.
@@ -745,135 +896,9 @@ class ControlFlowVisitorMixin(MatchVisitorMixin, NllUnwrapMixin):
         )
         self.symbol_table.current_scope.frozen_lvalues.append(for_freeze)
 
-      val_var_name = node.val_var or node.loop_var
-      if isinstance(iter_type, ArrayType):
-        if node.key_var is not None:
-          self.error(
-            "Cannot iterate over an array with key-value syntax; use a single "
-            "loop variable."
-          )
-        elem_type = iter_type.element_type
-        self.node_types[node] = elem_type
-        val_sym = VariableSymbol(val_var_name, elem_type, node.is_mutable)
-        val_sym.is_borrowed_unwrap = True
-        if iter_src_sym is not None and iter_res is not None:
-          val_sym.borrow_source_symbol = iter_src_sym
-          val_sym.borrow_source_path = [*list(iter_res[1]), "[]"]
-        if iter_owner_sym is not None:
-          val_sym.arena_owner_symbol = iter_owner_sym
-        if for_freeze is not None:
-          for_freeze.holder_name = val_var_name
-          for_freeze.holder_symbol = val_sym
-        self.symbol_table.define(val_var_name, val_sym)
-        ArenaChecker.validate_arena_escape(
-          self.symbol_table,
-          val_sym,
-          node.iterable,
-          lambda msg: self.error(msg, node=node),
-          checker=self,
-        )
-        ArenaChecker.validate_stack_borrow_escape(
-          self.symbol_table,
-          val_sym,
-          node.iterable,
-          lambda msg: self.error(msg, node=node),
-          checker=self,
-        )
-      elif isinstance(iter_type, RangeType):
-        if node.key_var is not None:
-          self.error(
-            "Cannot iterate over a range with key-value syntax; use a single "
-            "loop variable."
-          )
-        self.node_types[node] = PrimitiveType("int")
-        self.symbol_table.define(
-          val_var_name,
-          VariableSymbol(val_var_name, PrimitiveType("int"), node.is_mutable),
-        )
-      elif isinstance(iter_type, MapType):
-        self.node_types[node] = iter_type.value_type
-        if node.key_var is None:
-          self.error(
-            "Map iteration requires key and value loop variables: 'for key, "
-            "val in map'."
-          )
-          val_sym = VariableSymbol(
-            val_var_name, iter_type.value_type, node.is_mutable
-          )
-          val_sym.is_borrowed_unwrap = True
-          if iter_src_sym is not None and iter_res is not None:
-            val_sym.borrow_source_symbol = iter_src_sym
-            val_sym.borrow_source_path = [*list(iter_res[1]), "[]"]
-          if iter_owner_sym is not None:
-            val_sym.arena_owner_symbol = iter_owner_sym
-          if for_freeze is not None:
-            for_freeze.holder_name = val_var_name
-            for_freeze.holder_symbol = val_sym
-          self.symbol_table.define(val_var_name, val_sym)
-          ArenaChecker.validate_arena_escape(
-            self.symbol_table,
-            val_sym,
-            node.iterable,
-            lambda msg: self.error(msg, node=node),
-            checker=self,
-          )
-          ArenaChecker.validate_stack_borrow_escape(
-            self.symbol_table,
-            val_sym,
-            node.iterable,
-            lambda msg: self.error(msg, node=node),
-            checker=self,
-          )
-        else:
-          # Map keys are always immutable during iteration (SEM-6).
-          key_sym = VariableSymbol(node.key_var, iter_type.key_type, False)
-          val_sym = VariableSymbol(
-            val_var_name, iter_type.value_type, node.is_mutable
-          )
-          key_sym.is_borrowed_unwrap = True
-          val_sym.is_borrowed_unwrap = True
-          if iter_src_sym is not None and iter_res is not None:
-            key_sym.borrow_source_symbol = iter_src_sym
-            key_sym.borrow_source_path = [*list(iter_res[1]), "[]"]
-            val_sym.borrow_source_symbol = iter_src_sym
-            val_sym.borrow_source_path = [*list(iter_res[1]), "[]"]
-          if iter_owner_sym is not None:
-            key_sym.arena_owner_symbol = iter_owner_sym
-            val_sym.arena_owner_symbol = iter_owner_sym
-          if for_freeze is not None:
-            for_freeze.holder_name = val_var_name
-            for_freeze.holder_symbol = val_sym
-          self.symbol_table.define(node.key_var, key_sym)
-          self.symbol_table.define(val_var_name, val_sym)
-          for sym in (key_sym, val_sym):
-            ArenaChecker.validate_arena_escape(
-              self.symbol_table,
-              sym,
-              node.iterable,
-              lambda msg: self.error(msg, node=node),
-              checker=self,
-            )
-            ArenaChecker.validate_stack_borrow_escape(
-              self.symbol_table,
-              sym,
-              node.iterable,
-              lambda msg: self.error(msg, node=node),
-              checker=self,
-            )
-      else:
-        self.error("For-in loop source must be an array, map, or range type.")
-        self.node_types[node] = PrimitiveType("none")
-        if node.key_var is not None:
-          self.symbol_table.define(
-            node.key_var,
-            VariableSymbol(
-              node.key_var, PrimitiveType("none"), node.is_mutable
-            ),
-          )
-        self.symbol_table.define(
-          val_var_name,
-          VariableSymbol(val_var_name, PrimitiveType("none"), node.is_mutable),
-        )
+      self._define_for_loop_bindings(
+        node, iter_type, iter_src_sym, iter_res, iter_owner_sym, for_freeze
+      )
 
       self.visit(node.block)
       body_terminates = isinstance(

@@ -414,8 +414,8 @@ class TestSingleFileRename(unittest.TestCase):
         "}",
       ]
     )
-    # Rename outer `x` -> `outer_x`: inner `let x = outer_x + 1; let _ = x;`
-    # must update the RHS `x` (outer) while leaving the inner `x` untouched!
+    # Renaming outer `x` -> `outer_x` disambiguates the shadowed buffer into
+    # valid Sapphire while updating RHS `x` and leaving inner `let x` untouched.
     out, _ = self._rename(src, "let x = 10", "outer_x", offset=4)
     _assert_valid_sapphire(out)
     self.assertIn("let outer_x = 10;", out)
@@ -425,20 +425,22 @@ class TestSingleFileRename(unittest.TestCase):
     self.assertIn("Box { v = outer_x }", out)
     self.assertIn("return b2.v + outer_x;", out)
 
-    # Rename inner `x` -> `inner_x`: leaves outer `x` untouched.
+    # Renaming inner `x` -> `inner_x` also produces valid Sapphire and leaves outer `x` untouched.
     out_inner, _ = self._rename(src, "let x = x + 1", "inner_x", offset=4)
     _assert_valid_sapphire(out_inner)
     self.assertIn("let x = 10;", out_inner)
     self.assertIn("let inner_x = x + 1;", out_inner)
     self.assertIn("let _ = inner_x;", out_inner)
 
-    # Rename `b` (including `move b`) -> `boxed`
-    out_move, _ = self._rename(src, "move b", "boxed", offset=5)
+    # Rename `b` (including `move b`) -> `boxed` on the disambiguated valid source.
+    out_move, _ = self._rename(out_inner, "move b", "boxed", offset=5)
     _assert_valid_sapphire(out_move)
     self.assertIn("let boxed = Box", out_move)
     self.assertIn("move boxed;", out_move)
 
   def test_if_let_guard_for_and_lambda_scoping(self):
+    # Error-tolerant rename on a buffer with shadowed guard/lambda bindings
+    # isolates each binding cleanly; renaming both yields valid Sapphire.
     src = "\n".join(
       [
         "func demo(opt: int?, items: [String: int]): int {",
@@ -461,20 +463,19 @@ class TestSingleFileRename(unittest.TestCase):
     )
     # Guard binding `val` must NOT rename the `return val;` inside `else`!
     out_guard, _ = self._rename(src, "guard let val", "unwrapped", offset=10)
-    _assert_valid_sapphire(out_guard)
     self.assertIn("guard let unwrapped ?= opt else {", out_guard)
     self.assertIn("return val;", out_guard)
     self.assertIn("var total = unwrapped;", out_guard)
 
     # Lambda param `v` must NOT rename outer `if let v ?= opt` or `fn(v)`!
-    out_lam, _ = self._rename(src, "(v: int)", "arg_v", offset=1)
+    out_lam, _ = self._rename(out_guard, "(v: int)", "arg_v", offset=1)
     _assert_valid_sapphire(out_lam)
     self.assertIn("(arg_v: int) -> arg_v + 1;", out_lam)
     self.assertIn("if let v ?= opt {", out_lam)
     self.assertIn("let _ = fn(v);", out_lam)
 
-    # For-loop key and val vars rename cleanly.
-    out_for, _ = self._rename(src, "for key, num", "entry_val", offset=9)
+    # For-loop key and val vars rename cleanly on the valid disambiguated source.
+    out_for, _ = self._rename(out_lam, "for key, num", "entry_val", offset=9)
     _assert_valid_sapphire(out_for)
     self.assertIn("for key, entry_val in items {", out_for)
     self.assertIn("total += entry_val;", out_for)

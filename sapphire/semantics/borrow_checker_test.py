@@ -998,7 +998,7 @@ class TestBorrowCheckerSoundness(TypeCheckerTestBase, unittest.TestCase):
       }
       """,
       """
-      func use(var f: () -> void) {}
+      func use(var cb: () -> void) {}
       func f() {
         var n = 0;
         var fs: [() -> void] = [];

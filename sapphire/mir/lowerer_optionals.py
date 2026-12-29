@@ -24,6 +24,8 @@ from sapphire.parser.ast import (
 )
 from sapphire.semantics.types import CoroutineType as SemaCoroutineType
 from sapphire.semantics.types import OptionalType as SemaOptionalType
+from sapphire.semantics.types import RefType as SemaRefType
+from sapphire.semantics.types import SharedRefType as SemaSharedRefType
 from sapphire.semantics.types import StructType as SemaStructType
 from sapphire.semantics.types import TraitType as SemaTraitType
 from sapphire.semantics.types import Type as SemaType
@@ -62,6 +64,8 @@ from .schema import (
   PanicTerm,
   ProtoType,
   ReceiverKind,
+  RefType,
+  SharedRefType,
   StructType,
   SwitchTarget,
   SwitchTerm,
@@ -240,6 +244,9 @@ class _MirOptionalsLoweringMixin:
       expr: ASTNode,
       span: MirSpan,
     ) -> tuple[Lvalue, TypeId, TypeId] | None: ...
+    def _unwrap_smart_ref_lvalue(
+      self, lv: Lvalue, tid: TypeId
+    ) -> tuple[Lvalue, TypeId]: ...
 
   def _unwrap_optional_payload(
     self, opt_lv: Lvalue, inner_tid: TypeId
@@ -454,6 +461,9 @@ class _MirOptionalsLoweringMixin:
     unwrapped_lv, inner_tid = self._unwrap_optional_payload(
       opt_lv, raw_inner_tid
     )
+    unwrapped_lv, inner_tid = self._unwrap_smart_ref_lvalue(
+      unwrapped_lv, inner_tid
+    )
     inner_mir_t = self._interner.get(inner_tid)
     if not isinstance(inner_mir_t, (StructType, ProtoType)):
       raise self._error(
@@ -512,6 +522,8 @@ class _MirOptionalsLoweringMixin:
     inner_sema = (
       recv_sema.base_type if isinstance(recv_sema, SemaOptionalType) else None
     )
+    while isinstance(inner_sema, (SemaRefType, SemaSharedRefType)):
+      inner_sema = inner_sema.inner_type
     if isinstance(inner_sema, SemaStructType):
       info = self._lookup_struct_info(inner_sema, call)
       entry = self._resolve_instance_method(info, callee.member, call)
@@ -551,6 +563,11 @@ class _MirOptionalsLoweringMixin:
   ) -> tuple[Operand, TypeId]:
     """Dispatches the inner method call inside the `some` branch of `?.`."""
     inner_mir_t = self._interner.get(inner_tid)
+    if isinstance(inner_mir_t, (RefType, SharedRefType)):
+      unwrapped_lv, inner_tid = self._unwrap_smart_ref_lvalue(
+        unwrapped_lv, inner_tid
+      )
+      inner_mir_t = self._interner.get(inner_tid)
     if isinstance(inner_mir_t, (StructType, ProtoType)):
       info = self._struct_by_def_id[inner_mir_t.def_id]
       entry = self._resolve_instance_method(info, callee.member, call)

@@ -790,7 +790,7 @@ def _get_cli_version() -> str:
   try:
     return version("sapphire-lang")
   except PackageNotFoundError:  # pragma: no cover
-    return "0.2.0"
+    return "0.2.1"
 
 
 def _add_build_subparser(subparsers: Any) -> None:

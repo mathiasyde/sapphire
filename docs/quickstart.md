@@ -142,7 +142,6 @@ mode hot-reloading. Create a file named `game.sp`:
 
 ```sapphire
 import lib.love2d.enums;
-import lib.love2d.graphics;
 import lib.love2d.love2d;
 
 @extern

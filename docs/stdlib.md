@@ -324,7 +324,6 @@ Lua 5.1 / Love2D game packages.
 
 ```sapphire
 import lib.love2d.enums;
-import lib.love2d.graphics;
 import lib.love2d.love2d;
 
 @extern

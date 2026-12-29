@@ -347,7 +347,7 @@ jobs:
           out_lua="$(/tmp/wheel-smoke/bin/sapphire /tmp/wheel_hello.sp -t lua)"
           printf '%s\n' "$out_lua" | grep -qx "42"
           /tmp/wheel-smoke/bin/sapphire check /tmp/wheel_hello.sp --json | grep -q '"ok": true'
-          printf 'import lib.love2d.enums;\nimport lib.love2d.love2d;\n@extern var love: love2d.LoveEngine;\n@export("love.load")\nfunc load() {}\n' > /tmp/wheel_love.sp
+          printf 'import lib.love2d.enums;\nimport lib.love2d.love2d;\n@extern var love: love2d.Love;\n@export("love.load")\nfunc load() {}\n' > /tmp/wheel_love.sp
           rm -rf /tmp/wheel_love_out
           /tmp/wheel-smoke/bin/sapphire build /tmp/wheel_love.sp -t love2d -o /tmp/wheel_love_out/main.lua --dev
           test -f /tmp/wheel_love_out/main.lua

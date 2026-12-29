@@ -116,7 +116,7 @@ func main() {
   } in arena;
 
   // Dynamic cloning with live delegation and local property shadowing
-  var elite_goblin = clone base_goblin {
+  let elite_goblin = clone base_goblin {
     self.health = 120;
   };
   var target_ref: Entity? = elite_goblin;

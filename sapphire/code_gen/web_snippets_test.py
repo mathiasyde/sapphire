@@ -69,6 +69,31 @@ class WebSnippetsTest(unittest.TestCase):
             [],
             f"Showcase tab '{tab_id}' failed type-check: {checker.errors}",
         )
+        self.assertEqual(
+            checker.warnings,
+            [],
+            f"Showcase tab '{tab_id}' emitted warnings: {checker.warnings}",
+        )
+
+  def test_readme_at_a_glance_snippet_compiles_without_warnings(self):
+    readme = self._read_repo_file("README.md")
+    blocks = re.findall(r"```sapphire\n([\s\S]*?)\n```", readme)
+    self.assertGreaterEqual(len(blocks), 1, "Expected Sapphire snippet in README.md")
+    for idx, code in enumerate(blocks):
+      with self.subTest(block=idx):
+        ast = parse_source(code)
+        checker = TypeChecker()
+        checker.check(ast)
+        self.assertEqual(
+            checker.errors,
+            [],
+            f"README.md block #{idx} failed type-check: {checker.errors}",
+        )
+        self.assertEqual(
+            checker.warnings,
+            [],
+            f"README.md block #{idx} emitted warnings: {checker.warnings}",
+        )
 
   def test_index_astro_host_interop_snippet_and_lua_preview(self):
     src = self._read_repo_file("web", "src", "pages", "index.astro")
@@ -90,6 +115,18 @@ class WebSnippetsTest(unittest.TestCase):
       out_lua = os.path.join(tmp_dir, "main.lua")
       with open(sp_path, "w", encoding="utf-8") as f:
         f.write(sp_code)
+      checker = TypeChecker(source_file_path=sp_path, source_content=sp_code)
+      checker.check(parse_source(sp_code))
+      self.assertEqual(
+          checker.errors,
+          [],
+          f"hostSapphireCode failed type-check: {checker.errors}",
+      )
+      self.assertEqual(
+          checker.warnings,
+          [],
+          f"hostSapphireCode emitted warnings: {checker.warnings}",
+      )
       transpile_file(
           sp_path,
           out_lua,

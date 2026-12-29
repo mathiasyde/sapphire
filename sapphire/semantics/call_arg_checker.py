@@ -388,6 +388,10 @@ class CallArgCheckerMixin(MemberAccessVisitorMixin):
       for a in getattr(ast_decl, "annotations", [])
     ):
       return True
+    if isinstance(callee_node, MemberAccessNode):
+      recv_t = self.context.get_type(callee_node.receiver)
+      if isinstance(recv_t, TraitType) and recv_t.is_extern_handle:
+        return True
     cur = callee_node
     while isinstance(cur, MemberAccessNode):
       cur = cur.receiver

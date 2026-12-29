@@ -1010,6 +1010,58 @@ class TestGenericAndTraitResolverDiagnostics(
       "'@extern' on trait 'BadExtern' does not take an argument",
     )
 
+    # 5. Mutually recursive traits resolve regardless of declaration order.
+    self._check("""
+    @extern
+    trait Body {
+      func getWorld(): World;
+      func getFixtures(): [Fixture];
+    }
+    @extern
+    trait Fixture {
+      func getBody(): Body;
+    }
+    @extern
+    trait World {
+      func getBodies(): [Body];
+    }
+    """)
+
+    # 6. Duplicate trait name still triggers redefinition error.
+    self._fails(
+      """
+      trait DupTrait { func a(): int; }
+      trait DupTrait { func b(): int; }
+      """,
+      "Redefinition of identifier 'DupTrait'",
+    )
+
+    # 7. Calling static methods on an @extern trait parameter handle works,
+    # while calling static methods on a non-@extern trait instance still fails.
+    self._check("""
+    struct Box { var x: int = 0; }
+    @extern
+    trait HostMod {
+      static func ping(x: int): int;
+      static func mutate(var b: Box);
+    }
+    func helper(mod: HostMod, var box: Box): int {
+      mod.mutate(box);
+      return mod.ping(box.x);
+    }
+    """)
+    self._fails(
+      """
+      trait RegularTrait {
+        static func make(): int;
+      }
+      func helper(t: RegularTrait): int {
+        return t.make();
+      }
+      """,
+      "Cannot call static method 'make' on an instance of trait 'RegularTrait'",
+    )
+
   def test_move_only_traits_semantics(self):
     # 1. Move-only structs (__del__, Ref<T>, Arena, Coroutine<T>?) can
     # implement traits, and concrete copy before erasure succeeds.

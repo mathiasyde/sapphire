@@ -77,18 +77,33 @@ as a first-class example of host interoperability.
 
 * `lib.love2d.love2d`: Master binding exporting `LoveEngine` (bound via
   `@extern var love: love2d.LoveEngine;`).
-* `lib.love2d.graphics`: `Graphics`, `Image`, `Canvas`, `Font`, `Quad`, and
-  `Color`.
-* `lib.love2d.enums`: Typed string enums (`DrawMode`, `KeyCode`, `FilterMode`,
-  `WrapMode`, `AlignMode`, `ArcMode`, `HintingMode`, `GamepadButton`,
-  `GamepadAxis`).
-* `lib.love2d.keyboard`: Keyboard polling and key-repeat controls.
-* `lib.love2d.mouse`: `Cursor` and `Mouse` traits for cursor management and
-  mouse button/position queries.
-* `lib.love2d.joystick`: `Joystick` and `JoystickModule` traits for gamepad and
-  joystick queries and callbacks.
-* `lib.love2d.timer`: Frame delta time, FPS queries, and sleep helpers.
+* `lib.love2d.audio`: `Audio` and `Source` playback and spatial audio controls.
+* `lib.love2d.conf`: `LoveConfig`, `AudioConfig`, `WindowConfig`, and
+  `ModulesConfig` structs for `@export("love.conf")`.
+* `lib.love2d.data`: `ByteData`, `CompressedData`, `DataModule`, and typed
+  compression/encoding helper functions.
+* `lib.love2d.enums`: Typed string enums across all Love2D 11.x subsystems.
 * `lib.love2d.event`: Engine lifecycle events such as `quit`.
+* `lib.love2d.filesystem`: `Filesystem`, `File`, `FileData`, and `FileInfo` for
+  save-directory and asset I/O.
+* `lib.love2d.graphics`: `Graphics`, `Image`, `Canvas`, `Font`, `Quad`,
+  `Shader`, `SpriteBatch`, `Mesh`, `ParticleSystem`, `Text`, `Color`, and
+  `GraphicsStats`.
+* `lib.love2d.image`: `ImageModule`, `ImageData`, and `CompressedImageData`.
+* `lib.love2d.joystick`: `Joystick` and `JoystickModule` for gamepad/joystick
+  polling, mappings, and vibration.
+* `lib.love2d.keyboard`: Key/scancode polling, key repeat, and text input.
+* `lib.love2d.math`: `Math`, `RandomGenerator`, `Transform`, `BezierCurve`,
+  noise, triangulation, and color conversion helpers.
+* `lib.love2d.mouse`: `Cursor` and `Mouse` for cursor management, system
+  cursors, grabbing, and relative mode.
+* `lib.love2d.physics`: `Physics`, `World`, `Body`, `Fixture`, `Contact`, and
+  unified `Shape`/`Joint` handles.
+* `lib.love2d.sound`: `Sound`, `SoundData`, and `Decoder` audio decoding APIs.
+* `lib.love2d.system`: OS/CPU queries, clipboard, power info, and `openURL`.
+* `lib.love2d.timer`: Frame delta time, FPS queries, and sleep helpers.
+* `lib.love2d.touch`: Opaque `TouchId` handles and `Touch` queries.
+* `lib.love2d.window`: `Window`, `WindowFlags`, and `DisplayMode` controls.
 
 ### Complete Love2D example
 

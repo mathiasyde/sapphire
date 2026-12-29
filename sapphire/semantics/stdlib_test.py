@@ -1341,3 +1341,577 @@ class TestStdlibModules(unittest.TestCase):
       print("OK")
       """
       self.assertEqual(self._run_lua(harness), "OK")
+
+  def test_love2d_expanded_subsystems_lua_codegen_and_mock_runtime(self):
+    """Exercises all new and expanded lib.love2d bindings in Lua mock runtime."""
+    import pathlib
+
+    from sapphire.code_gen.transpiler import transpile_file
+
+    code = """
+    import lib.love2d.audio;
+    import lib.love2d.conf;
+    import lib.love2d.data;
+    import lib.love2d.enums;
+    import lib.love2d.filesystem;
+    import lib.love2d.graphics;
+    import lib.love2d.image;
+    import lib.love2d.joystick;
+    import lib.love2d.keyboard;
+    import lib.love2d.love2d;
+    import lib.love2d.math;
+    import lib.love2d.mouse;
+    import lib.love2d.physics;
+    import lib.love2d.sound;
+    import lib.love2d.system;
+    import lib.love2d.touch;
+    import lib.love2d.window;
+
+    export {
+      exercise_all_subsystems,
+    }
+
+    @extern
+    var love: love2d.LoveEngine;
+
+    @export("love.conf")
+    func configure(var t: conf.LoveConfig) {
+      t.identity = "sapphire_game";
+      t.version = "11.5";
+      t.console = true;
+      t.audio.mic = false;
+      t.window.title = "Sapphire Test";
+      t.window.width = 1280;
+      t.window.height = 720;
+      t.window.fullscreentype = enums.FullscreenType.Desktop;
+      t.modules.physics = true;
+    }
+
+    func exercise_all_subsystems(): int {
+      var score = 0;
+
+      // 1. Audio & Sound
+      let decoder = love.sound.newDecoder("bgm.ogg");
+      let decoded = decoder.decode();
+      if let sdata ?= decoded {
+        let raw_sd = love.sound.newSoundDataRaw(64, 44100, 16, 2);
+        raw_sd.setSample(0, 0.5);
+        let src_from_sd = love.audio.newSourceFromSoundData(sdata);
+        let src = love.audio.newSource("sfx.wav", enums.SourceType.Static);
+        let cloned = src.cloneSource();
+        cloned.setLooping(true);
+        cloned.setVolume(0.75);
+        cloned.setPosition(1.0, 2.0, 3.0);
+        love.audio.setDistanceModel(enums.DistanceModel.InverseClamped);
+        love.audio.play(src_from_sd);
+        love.audio.stopAll();
+        if cloned.isLooping() && raw_sd.getSample(0) == 0.5 {
+          score += 1;
+        }
+      }
+
+      // 2. Filesystem
+      love.filesystem.setIdentity("sapphire_save");
+      let ok_write, _ = love.filesystem.write("save.txt", "hello");
+      let ok_append, _ = love.filesystem.append("save.txt", "!");
+      let content = love.filesystem.read("save.txt") ?? "";
+      let info = love.filesystem.getInfo("save.txt");
+      let items = love.filesystem.getDirectoryItems("");
+      let mk_ok = love.filesystem.createDirectory("saves");
+      let rm_ok = love.filesystem.remove("save.txt");
+      if let fi ?= info {
+        if ok_write && ok_append && content == "hello!" &&
+           fi.type == enums.FileType.File && items.size() == 1 &&
+           mk_ok && rm_ok {
+          score += 1;
+        }
+      }
+
+      // 3. Window
+      let flags = window.WindowFlags { resizable = true, vsync = 1 };
+      let mode_ok = love.window.setMode(1280, 720, flags);
+      let mw, mh, mflags = love.window.getMode();
+      love.window.setTitle("Sapphire");
+      let fs_ok = love.window.setFullscreen(false, enums.FullscreenType.Desktop);
+      love.window.setVSync(1);
+      let dpi = love.window.getDPIScale();
+      let dw, dh = love.window.getDesktopDimensions();
+      let msg_ok = love.window.showMessageBox(
+          "Info", "Ready", enums.MessageBoxType.Info);
+      let btn = love.window.showMessageBoxButtons(
+          "Confirm", "Proceed?", ["Yes", "No"], enums.MessageBoxType.Warning);
+      if mode_ok && mw == 1280 && mh == 720 && mflags.resizable && fs_ok &&
+         dpi == 2.0 && dw == 1920 && dh == 1080 && msg_ok && btn == 1 {
+        score += 1;
+      }
+
+      // 4. Physics (unified Shape & Joint)
+      love.physics.setMeter(64.0);
+      let world = love.physics.newWorld(0.0, 9.81 * 64.0, true);
+      let b1 = love.physics.newBody(world, 0.0, 0.0, enums.BodyType.Dynamic);
+      let b2 = love.physics.newBody(world, 10.0, 0.0, enums.BodyType.Static);
+      let circle = love.physics.newCircleShape(16.0);
+      let rect = love.physics.newRectangleShape(32.0, 32.0);
+      let poly = love.physics.newPolygonShape([0.0, 0.0, 10.0, 0.0, 5.0, 10.0]);
+      let edge = love.physics.newEdgeShape(0.0, 0.0, 100.0, 0.0);
+      let fix1 = love.physics.newFixture(b1, circle, 1.0);
+      let fix2 = love.physics.newFixture(b2, rect, 0.0);
+      let joint = love.physics.newDistanceJoint(b1, b2, 0.0, 0.0, 10.0, 0.0);
+      world.setCallbacks(
+          begin_contact = (a, b, c) -> { let _ = c.isTouching(); });
+      world.rayCast(0.0, 0.0, 10.0, 0.0,
+                    (f, x, y, nx, ny, frac) -> frac);
+      world.update(0.016);
+      if fix1.getShape().getType() == enums.ShapeType.Circle &&
+         fix2.getShape().getType() == enums.ShapeType.Polygon &&
+         poly.getType() == enums.ShapeType.Polygon &&
+         edge.getType() == enums.ShapeType.Edge &&
+         joint.getType() == enums.JointType.Distance {
+        score += 1;
+      }
+
+      // 5. Math
+      let rng = love.math.newRandomGenerator(42);
+      let r1 = rng.randomMax(10);
+      let n2 = love.math.noise2(0.5, 0.5);
+      let xf = love.math.newTransform(10.0, 20.0);
+      let xf2 = xf.cloneTransform();
+      let tx, ty = xf2.transformPoint(1.0, 2.0);
+      let curve = love.math.newBezierCurve([0.0, 0.0, 5.0, 10.0, 10.0, 0.0]);
+      let cx, cy = curve.evaluate(0.5);
+      let tris = love.math.triangulate([0.0, 0.0, 10.0, 0.0, 10.0, 10.0]);
+      let cr, cg, cb, ca = love.math.colorFromBytes(255, 128, 0, 255);
+      if r1 == 7 && n2 == 0.5 && tx == 11.0 && ty == 22.0 &&
+         cx == 5.0 && cy == 5.0 && tris.size() == 1 && cr == 1.0 &&
+         cg > 0.0 && cb == 0.0 && ca == 1.0 {
+        score += 1;
+      }
+
+      // 6. Data (typed helpers + @extern methods)
+      let bd = love.data.newByteData("abc");
+      let bd2 = bd.cloneByteData();
+      let cstr = data.compress_string(
+          love.data, enums.CompressedDataFormat.Zlib, "hello");
+      let dstr = data.decompress_string(
+          love.data, enums.CompressedDataFormat.Zlib, cstr);
+      let cdata = data.compress_to_data(
+          love.data, enums.CompressedDataFormat.LZ4, "world");
+      let ddata = data.decompress_data_to_string(love.data, cdata);
+      let dbytes = data.decompress_data(love.data, cdata);
+      let b64 = data.encode_string(
+          love.data, enums.EncodeFormat.Base64, "sapphire");
+      let b64_bd = data.encode_to_data(
+          love.data, enums.EncodeFormat.Base64, "sapphire");
+      let dec = data.decode_string(love.data, enums.EncodeFormat.Base64, b64);
+      let dec_bd = data.decode_to_data(
+          love.data, enums.EncodeFormat.Base64, b64);
+      let digest = love.data.hash(enums.HashFunction.SHA256, "sapphire");
+      if bd2.getSize() == 3 && dstr == "hello" && ddata == "world" &&
+         dbytes.getString() == "world" && b64_bd.getSize() > 0 &&
+         dec == "sapphire" && dec_bd.getString() == "sapphire" &&
+         digest == "sha256:sapphire" {
+        score += 1;
+      }
+
+      // 7. System & Touch
+      let os_name = love.system.getOS();
+      let cpus = love.system.getProcessorCount();
+      love.system.setClipboardText("copied");
+      let clip = love.system.getClipboardText();
+      let url_ok = love.system.openURL("https://love2d.org");
+      let touches = love.touch.getTouches();
+      var touch_ok = false;
+      if touches.size() == 1 {
+        let tid = touches[0];
+        let ux, uy = love.touch.getPosition(tid);
+        touch_ok = tid == touches[0] && ux == 100.0 && uy == 200.0;
+      }
+      if os_name == "Linux" && cpus == 8 && clip == "copied" &&
+         url_ok && touch_ok {
+        score += 1;
+      }
+
+      // 8. Image + Graphics expanded APIs
+      let idata = love.image.newImageData(16, 16, enums.PixelFormat.RGBA8);
+      idata.setPixel(0, 0, 1.0, 0.5, 0.25, 1.0);
+      let pr, pg, pb, pa = idata.getPixel(0, 0);
+      let img = love.graphics.newImageFromData(idata);
+      img.setWrap(enums.WrapMode.Repeat, enums.WrapMode.Clamp);
+
+      love.graphics.push(enums.StackType.All);
+      love.graphics.translate(10.0, 20.0);
+      love.graphics.rotate(0.5);
+      love.graphics.scale(2.0, 2.0);
+      love.graphics.applyTransform(xf);
+      love.graphics.setScissor(0, 0, 100, 100);
+      love.graphics.stencil(() -> {
+        love.graphics.circle(enums.DrawMode.Fill, 50.0, 50.0, 20.0);
+      }, enums.StencilAction.Replace, 1);
+      love.graphics.setStencilTest(enums.CompareMode.Greater, 0);
+      love.graphics.setBlendMode(
+          enums.BlendMode.Add, enums.BlendAlphaMode.AlphaMultiply);
+      love.graphics.setLineWidth(3.0);
+      love.graphics.setLineStyle(enums.LineStyle.Smooth);
+      love.graphics.polygon(enums.DrawMode.Fill, [0.0, 0.0, 10.0, 0.0, 5.0, 5.0]);
+      love.graphics.arc(enums.DrawMode.Fill, 0.0, 0.0, 10.0, 0.0, 1.5);
+      love.graphics.ellipse(enums.DrawMode.Line, 0.0, 0.0, 10.0, 5.0);
+      love.graphics.points([1.0, 2.0, 3.0, 4.0]);
+
+      let shader = love.graphics.newShader("vec4 effect() { return vec4(1.0); }");
+      shader.sendFloat("time", 1.5);
+      shader.sendFloats("resolution", [1280.0, 720.0]);
+      shader.sendImage("tex", img);
+      love.graphics.setShader(shader);
+
+      let batch = love.graphics.newSpriteBatch(img, 100);
+      let sidx = batch.add(10.0, 20.0);
+      love.graphics.drawSpriteBatch(batch, 0.0, 0.0);
+
+      let mesh = love.graphics.newMesh([[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]]);
+      love.graphics.drawMesh(mesh, 0.0, 0.0);
+
+      let ps = love.graphics.newParticleSystem(img, 64);
+      let ps2 = ps.cloneParticleSystem();
+      ps2.emit(5);
+      ps2.update(0.016);
+      love.graphics.drawParticleSystem(ps2, 0.0, 0.0);
+
+      let font = love.graphics.newFontSized(14);
+      let text = love.graphics.newText(font, "Hi");
+      love.graphics.drawText(text, 5.0, 5.0);
+      let stats = love.graphics.getStats();
+      love.graphics.origin();
+      love.graphics.pop();
+
+      if pr == 1.0 && pg == 0.5 && pb == 0.25 && pa == 1.0 &&
+         sidx == 1 && stats.drawcalls == 4 {
+        score += 1;
+      }
+
+      // 9. Joystick, Keyboard, Mouse expanded APIs
+      let sticks = love.joystick.getJoysticks();
+      var input_ok = false;
+      if sticks.size() == 1 {
+        let js = sticks[0];
+        let vib = js.setVibration(0.5, 0.5, 0.2);
+        input_ok = js.isGamepadDown(enums.GamepadButton.A) &&
+            js.getGamepadAxis(enums.GamepadAxis.LeftX) == 0.75 &&
+            js.getAxis(1) == 0.5 &&
+            js.getHat(1) == enums.JoystickHat.Up && vib;
+      }
+      let scan_ok = love.keyboard.isScancodeDown(enums.Scancode.W) &&
+          love.keyboard.getKeyFromScancode(enums.Scancode.W) == "w";
+      love.keyboard.setTextInput(true);
+      let ti_ok = love.keyboard.hasTextInput();
+      love.mouse.setPosition(50.0, 60.0);
+      love.mouse.setGrabbed(true);
+      love.mouse.setRelativeMode(true);
+      let cur = love.mouse.getSystemCursor(enums.CursorType.Hand);
+      love.mouse.setCursor(cur);
+      if input_ok && scan_ok && ti_ok && love.mouse.isGrabbed() &&
+         love.mouse.getRelativeMode() && cur.getType() == "hand" {
+        score += 1;
+      }
+
+      return score;
+    }
+    """
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+      sp_path = os.path.join(tmpdir, "full_love2d.sp")
+      out_lua = os.path.join(tmpdir, "full_love2d.lua")
+      pathlib.Path(sp_path).write_text(code, encoding="utf-8")
+      transpile_file(
+        sp_path,
+        output_file=out_lua,
+        target="lua",
+        quiet=True,
+        raise_on_error=True,
+        _output_root=tmpdir,
+      )
+      lua_code = pathlib.Path(out_lua).read_text(encoding="utf-8")
+      # Verify key @export aliases and Lua dot/colon calling conventions.
+      self.assertIn("function love.conf(t)", lua_code)
+      self.assertIn(":clone()", lua_code)
+      self.assertIn('shader:send("time", 1.5)', lua_code)
+      self.assertIn("love.graphics.draw(batch", lua_code)
+      self.assertIn("love.graphics.draw(mesh", lua_code)
+      self.assertIn("love.graphics.draw(ps2", lua_code)
+      self.assertIn("love.graphics.draw(text", lua_code)
+      self.assertIn("love.window.showMessageBox(", lua_code)
+      self.assertIn("love.physics.newCircleShape(16.0)", lua_code)
+
+      harness = f"""
+      package.path = {tmpdir!r} .. "/?.lua;" .. package.path
+      local draw_calls = 0
+      local clip_text = ""
+      local files = {{}}
+      local text_input = false
+      local grabbed = false
+      local rel_mode = false
+
+      local function make_source()
+        local s = {{ looping = false, vol = 1.0 }}
+        function s:setLooping(v) self.looping = v end
+        function s:isLooping() return self.looping end
+        function s:setVolume(v) self.vol = v end
+        function s:setPosition(x, y, z) end
+        function s:clone() return make_source() end
+        return s
+      end
+
+      local function make_shape(stype)
+        return {{ getType = function(_) return stype end }}
+      end
+
+      local function make_transform(ox, oy)
+        local xf = {{ ox = ox, oy = oy }}
+        function xf:clone() return make_transform(self.ox, self.oy) end
+        function xf:transformPoint(x, y) return x + self.ox, y + self.oy end
+        return xf
+      end
+
+      local touch_handle = {{}}
+      _G.love = {{
+        sound = {{
+          newDecoder = function(_)
+            return {{
+              decode = function(_) return {{ kind = "sounddata" }} end,
+            }}
+          end,
+          newSoundData = function(...)
+            local samples = {{}}
+            return {{
+              setSample = function(_, i, v) samples[i] = v end,
+              getSample = function(_, i) return samples[i] or 0.0 end,
+            }}
+          end,
+        }},
+        audio = {{
+          newSource = function(...) return make_source() end,
+          setDistanceModel = function(_) end,
+          play = function(_) end,
+          stop = function() end,
+        }},
+        filesystem = {{
+          setIdentity = function(_) end,
+          write = function(name, content)
+            files[name] = content
+            return true, nil
+          end,
+          append = function(name, content)
+            files[name] = (files[name] or "") .. content
+            return true, nil
+          end,
+          read = function(name) return files[name], #(files[name] or "") end,
+          getInfo = function(name)
+            if files[name] then
+              return {{ type = "file", size = #files[name], modtime = 100 }}
+            end
+            return nil
+          end,
+          getDirectoryItems = function(_) return {{ "save.txt" }} end,
+          createDirectory = function(_) return true end,
+          remove = function(name) files[name] = nil; return true end,
+        }},
+        window = {{
+          setMode = function(w, h, flags)
+            assert(w == 1280 and h == 720 and flags.resizable == true)
+            return true
+          end,
+          getMode = function() return 1280, 720, {{ resizable = true }} end,
+          setTitle = function(_) end,
+          setFullscreen = function(_, _) return true end,
+          setVSync = function(_) end,
+          getDPIScale = function() return 2.0 end,
+          getDesktopDimensions = function() return 1920, 1080 end,
+          showMessageBox = function(title, msg, arg3, arg4)
+            if type(arg3) == "table" then return 1 end
+            return true
+          end,
+        }},
+        physics = {{
+          setMeter = function(_) end,
+          newWorld = function(_, _, _)
+            return {{
+              setCallbacks = function(_, _, _, _, _) end,
+              rayCast = function(_, x1, y1, x2, y2, cb)
+                cb({{}}, 0, 0, 0, 1, 0.5)
+              end,
+              update = function(_, _) end,
+            }}
+          end,
+          newBody = function(_, _, _, _) return {{}} end,
+          newCircleShape = function(_) return make_shape("circle") end,
+          newRectangleShape = function(_, _) return make_shape("polygon") end,
+          newPolygonShape = function(_) return make_shape("polygon") end,
+          newEdgeShape = function(_, _, _, _) return make_shape("edge") end,
+          newFixture = function(_, shape, _)
+            return {{ getShape = function(_) return shape end }}
+          end,
+          newDistanceJoint = function(...)
+            return {{ getType = function(_) return "distance" end }}
+          end,
+        }},
+        math = {{
+          newRandomGenerator = function(_)
+            return {{ random = function(_, _) return 7 end }}
+          end,
+          noise = function(_, _) return 0.5 end,
+          newTransform = function(x, y) return make_transform(x, y) end,
+          newBezierCurve = function(_)
+            return {{ evaluate = function(_, _) return 5.0, 5.0 end }}
+          end,
+          triangulate = function(poly) return {{ poly }} end,
+          colorFromBytes = function(r, g, b, a)
+            return r / 255.0, g / 255.0, b / 255.0, (a or 255) / 255.0
+          end,
+        }},
+        data = {{
+          newByteData = function(s)
+            local bd = {{ s = s }}
+            function bd:getSize() return #self.s end
+            function bd:getString() return self.s end
+            function bd:clone() return _G.love.data.newByteData(self.s) end
+            return bd
+          end,
+          compress = function(container, fmt, src, _)
+            if container == "string" then return "Z:" .. src end
+            return {{ payload = src, getFormat = function(_) return fmt end }}
+          end,
+          decompress = function(container, arg2, arg3)
+            local raw = type(arg2) == "table" and arg2.payload or string.sub(arg3, 3)
+            if container == "data" then
+              return _G.love.data.newByteData(raw)
+            end
+            return raw
+          end,
+          encode = function(container, fmt, src, _)
+            local enc = "E:" .. src
+            if container == "data" then
+              return _G.love.data.newByteData(enc)
+            end
+            return enc
+          end,
+          decode = function(container, fmt, src)
+            local raw = string.sub(src, 3)
+            if container == "data" then
+              return _G.love.data.newByteData(raw)
+            end
+            return raw
+          end,
+          hash = function(fn, src) return fn .. ":" .. src end,
+        }},
+        system = {{
+          getOS = function() return "Linux" end,
+          getProcessorCount = function() return 8 end,
+          setClipboardText = function(t) clip_text = t end,
+          getClipboardText = function() return clip_text end,
+          openURL = function(_) return true end,
+        }},
+        touch = {{
+          getTouches = function() return {{ touch_handle }} end,
+          getPosition = function(_) return 100.0, 200.0 end,
+          getPressure = function(_) return 1.0 end,
+        }},
+        image = {{
+          newImageData = function(w, h, fmt)
+            local px = {{}}
+            return {{
+              setPixel = function(_, x, y, r, g, b, a)
+                px[x .. ":" .. y] = {{ r, g, b, a or 1.0 }}
+              end,
+              getPixel = function(_, x, y)
+                local p = px[x .. ":" .. y]
+                return p[1], p[2], p[3], p[4]
+              end,
+            }}
+          end,
+        }},
+        graphics = {{
+          newImage = function(_)
+            return {{ setWrap = function(_, _, _) end }}
+          end,
+          push = function(_) end,
+          pop = function() end,
+          origin = function() end,
+          translate = function(_, _) end,
+          rotate = function(_) end,
+          scale = function(_, _) end,
+          applyTransform = function(_) end,
+          setScissor = function(...) end,
+          stencil = function(fn, _, _) fn() end,
+          setStencilTest = function(_, _) end,
+          setBlendMode = function(_, _) end,
+          setLineWidth = function(_) end,
+          setLineStyle = function(_) end,
+          circle = function(...) end,
+          polygon = function(_, _) end,
+          arc = function(...) end,
+          ellipse = function(...) end,
+          points = function(_) end,
+          newShader = function(_)
+            return {{ send = function(_, _, _) end }}
+          end,
+          setShader = function(_) end,
+          newSpriteBatch = function(_, _)
+            return {{ add = function(_, _, _) return 1 end }}
+          end,
+          newMesh = function(_) return {{}} end,
+          newParticleSystem = function(_, _)
+            local ps = {{}}
+            function ps:clone() return ps end
+            function ps:emit(_) end
+            function ps:update(_) end
+            return ps
+          end,
+          newFont = function(_) return {{}} end,
+          newText = function(_, _) return {{}} end,
+          draw = function(...) draw_calls = draw_calls + 1 end,
+          getStats = function() return {{ drawcalls = draw_calls }} end,
+        }},
+        joystick = {{
+          getJoysticks = function()
+            return {{{{
+              isGamepadDown = function(_, btn) return btn == "a" end,
+              getGamepadAxis = function(_, axis)
+                return axis == "leftx" and 0.75 or 0.0
+              end,
+              getAxis = function(_, _) return 0.5 end,
+              getHat = function(_, _) return "u" end,
+              setVibration = function(_, _, _, _) return true end,
+            }}}}
+          end,
+        }},
+        keyboard = {{
+          isScancodeDown = function(sc) return sc == "w" end,
+          getKeyFromScancode = function(sc) return sc end,
+          setTextInput = function(v) text_input = v end,
+          hasTextInput = function() return text_input end,
+        }},
+        mouse = {{
+          setPosition = function(_, _) end,
+          setGrabbed = function(v) grabbed = v end,
+          isGrabbed = function() return grabbed end,
+          setRelativeMode = function(v) rel_mode = v end,
+          getRelativeMode = function() return rel_mode end,
+          getSystemCursor = function(ct)
+            return {{ getType = function(_) return ct end }}
+          end,
+          setCursor = function(_) end,
+        }},
+      }}
+
+      local m = dofile({out_lua!r})
+      local cfg = {{ audio = {{}}, window = {{}}, modules = {{}} }}
+      love.conf(cfg)
+      assert(cfg.identity == "sapphire_game")
+      assert(cfg.window.width == 1280)
+      assert(cfg.window.fullscreentype == "desktop")
+      assert(cfg.modules.physics == true)
+      local score = m.exercise_all_subsystems()
+      assert(score == 9, "expected score 9, got " .. tostring(score))
+      print("OK")
+      """
+      self.assertEqual(self._run_lua(harness), "OK")
+

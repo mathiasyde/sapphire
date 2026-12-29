@@ -58,19 +58,52 @@ func main() {
     id: 'optionals',
     label: 'Optionals & guard',
     summary:
-      'No throwable exceptions or surprise nil crashes. guard unwraps optional values safely and keeps them available in the outer scope.',
-    code: `struct Player {
-  var health: int;
+      'No throwable exceptions or surprise nil crashes. Use ?. for optional chaining, ?? for fallback values, and if let or guard to unwrap safely.',
+    code: `struct Weapon {
   let name: String;
+  var damage: int;
 }
 
+impl Weapon {
+  var func boost(bonus: int) {
+    self.damage += bonus;
+  }
+}
+
+struct Player {
+  let name: String;
+  var health: int;
+  var weapon: Weapon? = none;
+}
+
+// Multi-hop optional chaining (?.) with nil-coalescing (??)
+func describe_gear(player: Player?): String {
+  let weapon = player?.weapon?.name ?? "Bare hands";
+  let damage = player?.weapon?.damage ?? 1;
+  return f"{weapon} ({damage} dmg)";
+}
+
+// guard unwraps into the outer scope with an inline condition
 func heal(var target_opt: Player?, amount: int): bool {
   guard var target ?= target_opt; target.health > 0 else {
     print("Target is missing or defeated.");
     return false;
   }
   target.health += amount;
+  target.weapon?.boost(bonus = 2);  // Skipped safely when weapon is none
   return true;
+}
+
+func main() {
+  let blade = Weapon { name = "Frostblade", damage = 18 };
+  var hero: Player? = Player { name = "Aria", health = 40, weapon = blade };
+  let missing: Player? = none;
+
+  let healed = heal(hero, amount = 25);
+  if let active ?= hero; healed {
+    print(f"{active.name}: {active.health} HP, {describe_gear(active)}");
+  }
+  print(f"Fallback: {describe_gear(missing)}");
 }`,
   },
   {

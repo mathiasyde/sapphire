@@ -17,11 +17,11 @@ import lib.love2d.timer;
 import lib.love2d.touch;
 import lib.love2d.window;
 
-// Usage: `@extern var love: love2d.LoveEngine;`
-export { LoveEngine }
+// Usage: `@extern var love: love2d.Love;`
+export { Love }
 
-// Root Love2D engine namespace binding all runtime subsystems.
-struct LoveEngine {
+// Root Love2D framework namespace binding all runtime subsystems.
+struct Love {
   var audio: audio.Audio;
   var data: data.DataModule;
   var event: event.Event;

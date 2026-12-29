@@ -12,7 +12,7 @@ import lib.love2d.love2d;
 import samples.dungeon_autobattler.visualizer;
 
 @extern
-var love: love2d.LoveEngine;
+var love: love2d.Love;
 
 var app_state: visualizer.VisualizerState?;
 

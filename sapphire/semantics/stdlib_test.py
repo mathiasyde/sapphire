@@ -247,7 +247,7 @@ class TestStdlibModules(unittest.TestCase):
       self.assertTrue(os.path.isdir(tmp_dir))
 
   def test_love2d_bindings_type_checking(self):
-    """Verifies updated Love2D graphics and LoveEngine.joystick bindings."""
+    """Verifies updated Love2D graphics and Love.joystick bindings."""
     from sapphire.common.errors import SapphireTypeError
 
     valid_code = """
@@ -255,7 +255,7 @@ class TestStdlibModules(unittest.TestCase):
     import lib.love2d.enums as enums;
 
     @extern
-    var love: love2d.LoveEngine;
+    var love: love2d.Love;
 
     func check() {
       let count = love.joystick.getJoystickCount();
@@ -282,7 +282,7 @@ class TestStdlibModules(unittest.TestCase):
     import lib.love2d.love2d as love2d;
 
     @extern
-    var love: love2d.LoveEngine;
+    var love: love2d.Love;
 
     func check() {
       let img = love.graphics.newImage("sprite.png");
@@ -297,7 +297,7 @@ class TestStdlibModules(unittest.TestCase):
     import lib.love2d.love2d as love2d;
 
     @extern
-    var love: love2d.LoveEngine;
+    var love: love2d.Love;
 
     func check() {
       let img = love.graphics.newImage("sprite.png");
@@ -756,7 +756,7 @@ class TestStdlibModules(unittest.TestCase):
   def test_love2d_mouse_set_cursor_optional(self):
     code = """
     import lib.love2d.love2d;
-    @extern var love: love2d.LoveEngine;
+    @extern var love: love2d.Love;
 
     func demo() {
       let cur = love.mouse.newCursor("arrow.png");
@@ -1065,7 +1065,7 @@ class TestStdlibModules(unittest.TestCase):
       run_frame,
     }
 
-    @extern var love: love2d.LoveEngine;
+    @extern var love: love2d.Love;
 
     func run_frame(): int {
       let col = graphics.Color { r = 0.2, g = 0.4, b = 0.6 };
@@ -1205,7 +1205,7 @@ class TestStdlibModules(unittest.TestCase):
     }
 
     @extern
-    var love: love2d.LoveEngine;
+    var love: love2d.Love;
 
     struct Sprite {
       var img: graphics.Image;
@@ -1303,7 +1303,7 @@ class TestStdlibModules(unittest.TestCase):
 
     @extern
     trait MockLoveHost {
-      static func create_engine(): love2d.LoveEngine;
+      static func create_engine(): love2d.Love;
       static func get_draw_count(): int;
     }
 
@@ -1311,7 +1311,7 @@ class TestStdlibModules(unittest.TestCase):
     var mock_host: MockLoveHost;
 
     @extern
-    var love: love2d.LoveEngine;
+    var love: love2d.Love;
 
     func run_headless_mock_check(): int {
       love = mock_host.create_engine();
@@ -1372,7 +1372,7 @@ class TestStdlibModules(unittest.TestCase):
     }
 
     @extern
-    var love: love2d.LoveEngine;
+    var love: love2d.Love;
 
     @export("love.conf")
     func configure(var t: conf.LoveConfig) {

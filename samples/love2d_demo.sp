@@ -9,7 +9,7 @@ import lib.love2d.graphics;
 import lib.love2d.love2d;
 
 @extern
-var love: love2d.LoveEngine;
+var love: love2d.Love;
 
 let SPEED = 250.0;
 

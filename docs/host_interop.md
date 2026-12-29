@@ -17,7 +17,7 @@ specify an explicit type and cannot have an initializer expression:
 
 ```sapphire
 @extern
-var love: LoveEngine;
+var love: Love;
 
 @extern("wsgiref.simple_server")
 var wsgiref: WsgiModule;
@@ -75,8 +75,8 @@ as a first-class example of host interoperability.
 
 ### Built-in `lib.love2d` modules
 
-* `lib.love2d.love2d`: Master binding exporting `LoveEngine` (bound via
-  `@extern var love: love2d.LoveEngine;`).
+* `lib.love2d.love2d`: Master binding exporting `Love` (bound via
+  `@extern var love: love2d.Love;`).
 * `lib.love2d.audio`: `Audio` and `Source` playback and spatial audio controls.
 * `lib.love2d.conf`: `LoveConfig`, `AudioConfig`, `WindowConfig`, and
   `ModulesConfig` structs for `@export("love.conf")`.
@@ -117,7 +117,7 @@ import lib.love2d.graphics;
 import lib.love2d.love2d;
 
 @extern
-var love: love2d.LoveEngine;
+var love: love2d.Love;
 
 let SPEED = 240.0;
 
@@ -173,7 +173,7 @@ sapphire build samples/love2d_demo.sp -t lua -o main.lua --no-sourcemap
 > and cannot be implemented by Sapphire `struct` or `proto` types. For headless
 > `sapphire test -t lua` suites running without Love2D, bind a lightweight Lua
 > mock module via `@extern("my_love_mock")` and assign it to
-> `@extern var love: love2d.LoveEngine;`.
+> `@extern var love: love2d.Love;`.
 
 > **Note on headless testing with `@export("love.*")`**: In Lua 5.1,
 > `@export("love.load")` emits a fail-fast top-level `function love.load(...)`

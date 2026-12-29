@@ -1805,7 +1805,7 @@ the runtime environment:
 
 ```sapphire
 @extern
-var love: LoveEngine;
+var love: Love;
 
 @extern("math")
 var py_math: PyMath;

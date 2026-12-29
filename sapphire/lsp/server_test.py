@@ -1074,12 +1074,12 @@ func test() {
       func clear(r: float);
     }
 
-    struct LoveEngine {
+    struct Love {
       var graphics: Graphics;
     }
 
     @extern("love")
-    var love: LoveEngine;
+    var love: Love;
 
     @export("love.update")
     func update(dt: float) {
@@ -2033,10 +2033,10 @@ let field_ref = c_var.p.x;
       func setBackgroundColor(r: float, g: float, b: float);
       func circle(x: float, y: float, r: float);
     }
-    struct LoveEngine {
+    struct Love {
       var graphics: Graphics;
     }
-    func test(love: LoveEngine) {
+    func test(love: Love) {
       love.graphics.
     }
     """
@@ -2071,10 +2071,10 @@ let field_ref = c_var.p.x;
     trait Graphics {
       func rectangle(mode: int, x: float, y: float, w: float, h: float);
     }
-    struct LoveEngine {
+    struct Love {
       var graphics: Graphics;
     }
-    func test(love: LoveEngine) {
+    func test(love: Love) {
       love.graphics.rectangle(1, 10.0, 20.0, 30.0, 40.0);
     }
     """

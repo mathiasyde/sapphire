@@ -292,3 +292,114 @@ def format_did_you_mean_hint(
   """Returns a `'Did you mean ...?'` hint string when a close match exists."""
   suggestion = suggest_close_match(name, candidates, cutoff=cutoff)
   return f"Did you mean '{suggestion}'?" if suggestion else None
+
+
+# Curated cross-language synonym hints for built-in types whose idiomatic
+# Sapphire method names are too far in edit distance for difflib matching
+# (e.g. `.len()` -> `.size()`, `.get_mut()` -> `if var ?=`).
+_SHARED_COLLECTION_SYNONYMS: dict[str, str] = {
+  "len": "Sapphire uses '.size()' to get the length.",
+  "length": "Sapphire uses '.size()' to get the length.",
+  "count": "Sapphire uses '.size()' to get the length.",
+  "is_empty": "Sapphire uses '.empty()' to check if a value is empty.",
+  "isEmpty": "Sapphire uses '.empty()' to check if a value is empty.",
+}
+
+_BUILTIN_MEMBER_SYNONYMS: dict[str, dict[str, str]] = {
+  "Array": {
+    **_SHARED_COLLECTION_SYNONYMS,
+    "append": "Sapphire uses '.push(value)' to append to an array.",
+    "push_back": "Sapphire uses '.push(value)' to append to an array.",
+    "add": "Sapphire uses '.push(value)' to append to an array.",
+    "includes": "Sapphire uses '.contains(value)' to check membership.",
+    "has": "Sapphire uses '.contains(value)' to check membership.",
+    "get_mut": (
+      "Sapphire has no '.get_mut()'; mutate in place with "
+      "'arr[i].method()' or 'if var v ?= arr.get(i) { ... }'."
+    ),
+    "extend": "Append elements in a loop with '.push(item)'.",
+  },
+  "Map": {
+    **_SHARED_COLLECTION_SYNONYMS,
+    "get_mut": (
+      "Sapphire has no '.get_mut()'; mutate entries in place with "
+      "'if var v ?= map.get(k) { ... }'."
+    ),
+    "contains_key": "Sapphire uses '.contains(key)' to check map membership.",
+    "has_key": "Sapphire uses '.contains(key)' to check map membership.",
+    "hasKey": "Sapphire uses '.contains(key)' to check map membership.",
+    "has": "Sapphire uses '.contains(key)' to check map membership.",
+    "delete": "Sapphire uses '.remove(key)' to delete a map entry.",
+    "erase": "Sapphire uses '.remove(key)' to delete a map entry.",
+    "pop": "Sapphire uses '.remove(key)' to delete a map entry.",
+    "set": "Assign directly with 'map[key] = value;' or call '.insert(k, v)'.",
+    "put": "Assign directly with 'map[key] = value;' or call '.insert(k, v)'.",
+    "setdefault": (
+      "Sapphire uses '.get_or_insert(key, default)' or "
+      "'if var v ?= map.get(k) { ... } else { map[k] = ...; }'."
+    ),
+    "entry": (
+      "Sapphire uses '.get_or_insert(key, default)' or "
+      "'if var v ?= map.get(k) { ... } else { map[k] = ...; }'."
+    ),
+  },
+  "String": {
+    **_SHARED_COLLECTION_SYNONYMS,
+    "substr": "Sapphire uses '.slice(start, end)' for UTF-8 character slicing.",
+    "substring": (
+      "Sapphire uses '.slice(start, end)' for UTF-8 character slicing."
+    ),
+    "trim": "Sapphire uses '.strip()' to remove surrounding whitespace.",
+    "to_lowercase": "Sapphire uses '.lower()'.",
+    "toLowerCase": "Sapphire uses '.lower()'.",
+    "to_uppercase": "Sapphire uses '.upper()'.",
+    "toUpperCase": "Sapphire uses '.upper()'.",
+    "startswith": "Sapphire uses '.starts_with(prefix)'.",
+    "startsWith": "Sapphire uses '.starts_with(prefix)'.",
+    "endswith": "Sapphire uses '.ends_with(suffix)'.",
+    "endsWith": "Sapphire uses '.ends_with(suffix)'.",
+    "includes": "Sapphire uses '.contains(sub)'.",
+    "indexOf": "Sapphire uses '.find(sub)' (returns 'int?').",
+    "index": "Sapphire uses '.find(sub)' (returns 'int?').",
+    "parse": (
+      "Sapphire uses '.to_int()', '.to_float()', or '.to_bool()' "
+      "(returning optionals)."
+    ),
+  },
+  "Coroutine": {
+    "next": "Sapphire uses '.step()' to advance a coroutine.",
+    "resume": "Sapphire uses '.step()' to advance a coroutine.",
+    "done": "Sapphire uses '.is_done()' to check coroutine completion.",
+    "is_finished": "Sapphire uses '.is_done()' to check coroutine completion.",
+  },
+}
+
+_CROSS_LANGUAGE_IDENT_HINTS: dict[str, str] = {
+  "len": (
+    "Sapphire has no global 'len()'; call '.size()' on arrays, maps, "
+    "or strings."
+  ),
+  "str": (
+    "Sapphire has no global 'str()'; use an f-string like 'f\"{value}\"' "
+    "or 'String.from(...)'."
+  ),
+  "True": "Sapphire uses lowercase boolean literals 'true' and 'false'.",
+  "False": "Sapphire uses lowercase boolean literals 'true' and 'false'.",
+}
+
+
+def format_builtin_member_hint(
+  owner: str, member: str, candidates: Iterable[str]
+) -> str | None:
+  """Returns a cross-language synonym hint or typo hint for a missing member."""
+  synonym_table = _BUILTIN_MEMBER_SYNONYMS.get(owner)
+  if synonym_table is not None:
+    synonym_hint = synonym_table.get(member)
+    if synonym_hint is not None:
+      return synonym_hint
+  return format_did_you_mean_hint(member, candidates)
+
+
+def format_cross_language_ident_hint(name: str) -> str | None:
+  """Returns a recovery hint for common foreign-language bare identifiers."""
+  return _CROSS_LANGUAGE_IDENT_HINTS.get(name)

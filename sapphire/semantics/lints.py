@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from typing import Any
 
+from sapphire.common.error_codes import WarningCode
 from sapphire.parser.ast import (
   ArrayLiteralNode,
   AssignmentNode,
@@ -301,9 +302,10 @@ def _maybe_warn_contains_access(
   else_hint = " else { ... }" if kind == "guard" else ""
   checker.warning(
     "Double lookup on map via '.contains(...)' followed by "
-    "indexing/'.get(...)'. "
-    f"Prefer '{kw} v ?= <map>.get(<key>){else_hint}' for a single lookup.",
+    "indexing/'.get(...)'.",
     node=call_node,
+    code=str(WarningCode.W_DOUBLE_MAP_LOOKUP),
+    hint=f"Prefer '{kw} v ?= <map>.get(<key>){else_hint}' for a single lookup.",
   )
 
 
@@ -372,9 +374,13 @@ def check_discarded_optional(
       return
 
   checker.warning(
-    f"Discarded optional result of type '{expr_type}'. Handle the value "
-    "(e.g. with 'if let ?=') or explicitly discard it with 'let _ = ...;'.",
+    f"Discarded optional result of type '{expr_type}'.",
     node=stmt_node,
+    code=str(WarningCode.W_DISCARDED_OPTIONAL),
+    hint=(
+      "Handle the value (e.g. with 'if let ?=') or explicitly discard it "
+      "with 'let _ = ...;'."
+    ),
   )
 
 
@@ -427,6 +433,57 @@ def _extract_map_get_call(
   return recv, expr.arguments[0].expr
 
 
+def _warn_unaliased_copy_writeback(
+  checker: Any,
+  stmt: VarDeclNode,
+  var_name: str,
+  src: ASTNode,
+  src_t: Any,
+  later_stmts: Sequence[ASTNode],
+) -> None:
+  """Warns on `var p = copy slot; ... slot = p;` when parent is unaliased."""
+  if src_t is None or src_t.is_implicitly_copyable_type(checker.symbol_table):
+    return
+  if not _is_mutable_lvalue(checker, src):
+    return
+  lval_path = ArenaChecker.get_lvalue_path(checker.symbol_table, src)
+  if not lval_path:
+    return
+  parent_root = lval_path[0]
+
+  intervening_uses_parent = False
+  for later in later_stmts:
+    if (
+      isinstance(later, AssignmentNode)
+      and later.op == "="
+      and len(later.targets) == 1
+      and len(later.exprs) == 1
+      and _exprs_equal(later.targets[0], src)
+      and _unwrap_move_or_copy_ident(later.exprs[0]) == var_name
+    ):
+      if not intervening_uses_parent:
+        if isinstance(src_t, OptionalType):
+          rec = (
+            "'<slot>?.<method>(...)' or "
+            f"'if var {var_name} ?= <slot> {{ ... }}'"
+          )
+        else:
+          rec = (
+            f"a scoped mutable borrow ('var {var_name} = <slot>;') or "
+            "mutating '<slot>' directly (e.g. '<slot>.<method>(...)')"
+          )
+        checker.warning(
+          f"Copying into '{var_name}' and assigning back deep-copies the "
+          "value unnecessarily.",
+          node=stmt,
+          code=str(WarningCode.W_COPY_WRITEBACK),
+          hint=f"Prefer {rec}.",
+        )
+      return
+    if _subtree_references_root(later, parent_root):
+      intervening_uses_parent = True
+
+
 def check_block_copy_writeback_antipatterns(
   checker: Any, stmts: Sequence[ASTNode]
 ) -> None:
@@ -465,10 +522,13 @@ def check_block_copy_writeback_antipatterns(
           ):
             checker.warning(
               f"Coalescing '.get(...) ?? ...' into '{var_name}' copies any "
-              "existing entry before writing it back; use "
-              f"'if var {var_name} ?= <map>.get(<key>) {{ ... }} else {{ "
-              "<map>[<key>] = ...; }' to mutate in place without copying.",
+              "existing entry before writing it back.",
               node=stmt,
+              code=str(WarningCode.W_COPY_WRITEBACK),
+              hint=(
+                f"Use 'if var {var_name} ?= <map>.get(<key>) {{ ... }} else "
+                "{ <map>[<key>] = ...; }' to mutate in place without copying."
+              ),
             )
             break
       continue
@@ -479,47 +539,14 @@ def check_block_copy_writeback_antipatterns(
       init_expr.expr, (IndexExprNode, MemberAccessNode)
     ):
       src = init_expr.expr
-      src_t = checker.node_types.get(src)
-      if src_t is None or src_t.is_implicitly_copyable_type(
-        checker.symbol_table
-      ):
-        continue
-      if not _is_mutable_lvalue(checker, src):
-        continue
-      lval_path = ArenaChecker.get_lvalue_path(checker.symbol_table, src)
-      if not lval_path:
-        continue
-      parent_root = lval_path[0]
-
-      intervening_uses_parent = False
-      for later in stmts[idx + 1 :]:
-        if (
-          isinstance(later, AssignmentNode)
-          and later.op == "="
-          and len(later.targets) == 1
-          and len(later.exprs) == 1
-          and _exprs_equal(later.targets[0], src)
-          and _unwrap_move_or_copy_ident(later.exprs[0]) == var_name
-        ):
-          if not intervening_uses_parent:
-            if isinstance(src_t, OptionalType):
-              rec = (
-                f"'<slot>?.<method>(...)' or "
-                f"'if var {var_name} ?= <slot> {{ ... }}'"
-              )
-            else:
-              rec = (
-                f"a scoped mutable borrow ('var {var_name} = <slot>;') or "
-                "mutating '<slot>' directly (e.g. '<slot>.<method>(...)')"
-              )
-            checker.warning(
-              f"Copying into '{var_name}' and assigning back deep-copies the "
-              f"value unnecessarily; prefer {rec}.",
-              node=stmt,
-            )
-          break
-        if _subtree_references_root(later, parent_root):
-          intervening_uses_parent = True
+      _warn_unaliased_copy_writeback(
+        checker,
+        stmt,
+        var_name,
+        src,
+        checker.node_types.get(src),
+        stmts[idx + 1 :],
+      )
 
 
 def _body_may_mutate_map(node: Any, map_recv: ASTNode) -> bool:
@@ -579,15 +606,17 @@ def check_for_keys_values_allocation(checker: Any, node: ForNode) -> None:
   var_name = node.val_var
   if it.callee.member == "keys":
     checker.warning(
-      "Iterating over '.keys()' allocates a temporary key array; "
-      f"use 'for {var_name}, _ in <map>' to iterate without allocating.",
+      "Iterating over '.keys()' allocates a temporary key array.",
       node=it,
+      code=str(WarningCode.W_MAP_KEYS_VALUES_ALLOC),
+      hint=f"Use 'for {var_name}, _ in <map>' to iterate without allocating.",
     )
   else:
     checker.warning(
-      "Iterating over '.values()' allocates a temporary value array; "
-      f"use 'for _, {var_name} in <map>' to iterate without allocating.",
+      "Iterating over '.values()' allocates a temporary value array.",
       node=it,
+      code=str(WarningCode.W_MAP_KEYS_VALUES_ALLOC),
+      hint=f"Use 'for _, {var_name} in <map>' to iterate without allocating.",
     )
 
 
@@ -754,6 +783,7 @@ def check_block_test_size_before_index(
           f"Non-fatal '{member}' checks array length before indexing; "
           "subsequent indexing may panic out of bounds if the check fails.",
           node=call_node,
+          code=str(WarningCode.W_NONFATAL_TEST_PRECONDITION),
           hint=(
             f"Use '{recv_prefix}{fatal_member}(...)' for length "
             "preconditions before indexing."

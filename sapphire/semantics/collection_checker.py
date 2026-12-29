@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sapphire.common.diagnostics import format_did_you_mean_hint
+from sapphire.common.diagnostics import format_builtin_member_hint
 from sapphire.parser.ast import (
   ASTNode,
   BinaryOpNode,
@@ -329,11 +329,11 @@ class CollectionChecker(CollectionArrayMixin):
   def _err_method(
     checker: Any, kind: str, node: MemberAccessNode, methods: Any
   ) -> Type:
-    """Reports an unknown builtin method on Array or Map with a typo hint."""
+    """Reports an unknown Array/Map builtin method with a recovery hint."""
     checker.error(
       f"{kind} has no method '{node.member}'.",
       node=node,
-      hint=format_did_you_mean_hint(node.member, methods),
+      hint=format_builtin_member_hint(kind, node.member, methods),
     )
     return PrimitiveType("none")
 

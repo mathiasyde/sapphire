@@ -582,8 +582,26 @@ class TestErrorCodes(unittest.TestCase):
       self.assertEqual(diags[0].hint, expected_hint, msg=src)
 
   def test_warning_codes_end_to_end(self):
-    from sapphire.common.error_codes import WarningCode
+    from sapphire.common.error_codes import (
+      WARNING_EXPLANATIONS,
+      WarningCode,
+      format_error_explanation,
+      get_error_explanation,
+    )
     from sapphire.semantics.type_checker import TypeChecker
+
+    # Every WarningCode must have a complete explanation entry.
+    for code in WarningCode:
+      self.assertIn(code, WARNING_EXPLANATIONS)
+      exp = WARNING_EXPLANATIONS[code]
+      self.assertEqual(exp.code, code.value)
+      self.assertTrue(exp.title and exp.why and exp.how_to_fix)
+      self.assertIsNotNone(get_error_explanation(code.value))
+      self.assertIsNotNone(get_error_explanation(code.value.lower()))
+      self.assertIsNotNone(get_error_explanation(code.value.removeprefix("W_")))
+      rendered = format_error_explanation(code.value)
+      self.assertIn(code.value, rendered or "")
+    self.assertIsNone(get_error_explanation("W_DOES_NOT_EXIST"))
 
     source = (
       "import std.math;\n"
@@ -599,6 +617,33 @@ class TestErrorCodes(unittest.TestCase):
       codes,
       [WarningCode.W_UNUSED_IMPORT, WarningCode.W_UNUSED_VARIABLE],
     )
+
+  def test_cross_language_member_and_ident_recovery_hints(self):
+    import contextlib
+
+    from sapphire.semantics.type_checker import TypeChecker
+
+    def _first_hint(src: str) -> str | None:
+      ast = parse_source(src)
+      checker = TypeChecker(source_content=src)
+      with contextlib.suppress(Exception):
+        checker.check(ast)
+      return next((d.hint for d in checker.diagnostics if d.hint), None)
+
+    for src, expected in (
+      ("func f() { var a = [1]; let _ = a.len(); }", ".size()"),
+      ("func f() { var a = [1]; a.append(2); }", ".push(value)"),
+      ('func f() { var m = {"a": 1}; let _ = m.get_mut("a"); }', "if var v ?="),
+      ('func f() { var m = {"a": 1}; let _ = m.contains_key("a"); }', ".contains(key)"),
+      ('func f() { var m = {"a": 1}; m.delete("a"); }', ".remove(key)"),
+      ('func f() { let _ = "hi".substr(0, 1); }', ".slice(start, end)"),
+      ('func f() { let _ = "hi".trim(); }', ".strip()"),
+      ("func f() { let _ = len([1]); }", "global 'len()'"),
+      ("func f() { let _ = str(1); }", "global 'str()'"),
+      ("func f() { let _ = True; }", "'true' and 'false'"),
+    ):
+      hint = _first_hint(src)
+      self.assertIn(expected, hint or "", msg=f"{src} -> {hint}")
 
 
 if __name__ == "__main__":

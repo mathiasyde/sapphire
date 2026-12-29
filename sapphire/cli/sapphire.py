@@ -639,10 +639,13 @@ def _check_file_recursive(
 
 def check_command(args):
   """Handles `check` subcommand: runs semantic analysis and type checking."""
+  from sapphire.cli.diagnostics import emit_check_report
+
   source_file = args.source
   json_output = getattr(args, "json", False)
   target = getattr(args, "target", None)
   check_transitive = not getattr(args, "no_transitive", False)
+  deny_warnings = getattr(args, "deny_warnings", False)
 
   if not Path(source_file).exists():
     msg = f"Error: File '{source_file}' not found."
@@ -702,38 +705,15 @@ def check_command(args):
         unique.append(d)
     return unique
 
-  error_diags = _dedupe_diags(error_diags)
-  warning_diags = _dedupe_diags(warning_diags)
-  formatted_errors = list(dict.fromkeys(formatted_errors))
-  formatted_warnings = list(dict.fromkeys(formatted_warnings))
-
-  if json_output:
-    payload = {
-      "ok": len(error_diags) == 0,
-      "files_checked": files_checked,
-      "errors": [d.to_dict() for d in error_diags],
-      "warnings": [d.to_dict() for d in warning_diags],
-    }
-    print(json.dumps(payload, indent=2))
-    if error_diags:
-      sys.exit(1)
-    return
-
-  if formatted_warnings:
-    print("\nWarnings:\n" + "\n".join(formatted_warnings), file=sys.stderr)
-
-  if error_diags:
-    if formatted_errors:
-      all_syntax = all(d.code == "E_SYNTAX" for d in error_diags)
-      header = (
-        "\nSyntax Analysis failed with errors:\n"
-        if all_syntax
-        else "\nSemantic Analysis failed with errors:\n"
-      )
-      print(header + "\n".join(formatted_errors), file=sys.stderr)
-    sys.exit(1)
-
-  print("\nSemantic Analysis completed successfully with 0 errors!")
+  emit_check_report(
+    json_output=json_output,
+    deny_warnings=deny_warnings,
+    files_checked=files_checked,
+    error_diags=_dedupe_diags(error_diags),
+    warning_diags=_dedupe_diags(warning_diags),
+    formatted_errors=list(dict.fromkeys(formatted_errors)),
+    formatted_warnings=list(dict.fromkeys(formatted_warnings)),
+  )
 
 
 def test_command(args):
@@ -771,18 +751,24 @@ def lsp_command(args):
 
 
 def explain_command(args):
-  """Handles `explain` subcommand: prints explanation for an ErrorCode."""
+  """Handles `explain` subcommand for ErrorCode and WarningCode entries."""
   from sapphire.common.error_codes import (
     ERROR_EXPLANATIONS,
+    WARNING_EXPLANATIONS,
     ErrorCode,
+    WarningCode,
     format_error_explanation,
   )
 
   if getattr(args, "list", False) or not getattr(args, "code", None):
-    width = max(len(c.value) for c in ErrorCode)
+    all_codes = [c.value for c in ErrorCode] + [c.value for c in WarningCode]
+    width = max(len(c) for c in all_codes)
     for err_code in ErrorCode:
       exp = ERROR_EXPLANATIONS[err_code]
       print(f"{err_code.value:<{width}}  {exp.title}")
+    for warn_code in WarningCode:
+      exp = WARNING_EXPLANATIONS[warn_code]
+      print(f"{warn_code.value:<{width}}  {exp.title}")
     sys.exit(0)
 
   rendered = format_error_explanation(args.code)
@@ -990,6 +976,12 @@ def _add_misc_subparsers(subparsers: Any) -> None:
     "--json",
     action="store_true",
     help="Emit machine-readable JSON diagnostic report",
+  )
+  check_parser.add_argument(
+    "--deny-warnings",
+    dest="deny_warnings",
+    action="store_true",
+    help="Treat compiler warnings as check failures (exit non-zero)",
   )
   check_parser.set_defaults(func=check_command)
 

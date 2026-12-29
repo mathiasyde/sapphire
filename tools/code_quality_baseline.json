@@ -3,7 +3,6 @@
   "function_loc": {
     "sapphire/cli/sapphire.py:_check_file_recursive": 120,
     "sapphire/cli/sapphire.py:_run_dev_watcher": 82,
-    "sapphire/cli/sapphire.py:check_command": 97,
     "sapphire/cli/sapphire.py:run_command": 107,
     "sapphire/cli/test_lua_harness.py:_emit_lua_suite_tests": 137,
     "sapphire/cli/test_runner.py:_report_python_test_results": 100,
@@ -126,10 +125,9 @@
     "sapphire/semantics/import_loader.py:ImportLoaderMixin.declare_imports": 98,
     "sapphire/semantics/lambda_and_init_visitor.py:LambdaAndInitMixin._infer_lambda_param_type": 100,
     "sapphire/semantics/lambda_and_init_visitor.py:LambdaAndInitMixin.visit_LambdaNode": 180,
-    "sapphire/semantics/lambda_and_init_visitor.py:LambdaAndInitMixin.visit_StructInitializerNode": 145,
+    "sapphire/semantics/lambda_and_init_visitor.py:LambdaAndInitMixin.visit_StructInitializerNode": 125,
     "sapphire/semantics/lints.py:_scan_subtrees_for_map_access": 110,
     "sapphire/semantics/lints.py:_scan_subtrees_for_map_access._walk": 87,
-    "sapphire/semantics/lints.py:check_block_copy_writeback_antipatterns": 93,
     "sapphire/semantics/lvalue_checker.py:LvalueCheckerMixin._check_member_lvalue": 106,
     "sapphire/semantics/match_visitor.py:MatchVisitorMixin._check_match_pattern": 151,
     "sapphire/semantics/member_access_visitor.py:MemberAccessVisitorMixin._resolve_builtin_receiver_member": 168,
@@ -149,7 +147,6 @@
   },
   "undocumented_complex": [
     "sapphire/cli/sapphire.py:_run_dev_watcher",
-    "sapphire/cli/sapphire.py:check_command",
     "sapphire/cli/test_runner.py:_report_python_test_results",
     "sapphire/cli/test_runner.py:_run_single_sp_file",
     "sapphire/cli/test_runner.py:run_tests_lua",
@@ -261,7 +258,7 @@
   ],
   "mega_ast_walkers": {
     "sapphire/code_gen/lua_match_lifting.py:LuaMatchLiftingMixin._lift_match_expressions": 17,
-    "sapphire/code_gen/python_stmt_lifting.py:PythonStmtLiftingMixin._lift_match_expressions": 13,
+    "sapphire/code_gen/python_stmt_lifting.py:PythonStmtLiftingMixin._lift_match_expressions": 12,
     "sapphire/semantics/arena_deps.py:ArenaDepsMixin._collect_match_arena_dep_entries": 25,
     "sapphire/semantics/arena_deps.py:ArenaDepsMixin._collect_match_arena_dep_entries._resolve_expr_deps": 16,
     "sapphire/semantics/arena_deps.py:ArenaDepsMixin._collect_match_arena_dep_entries.walk_stmt": 13,

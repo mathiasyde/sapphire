@@ -58,6 +58,19 @@ class WarningCode(StrEnum):
 
   W_UNUSED_IMPORT = "W_UNUSED_IMPORT"
   W_UNUSED_VARIABLE = "W_UNUSED_VARIABLE"
+  W_DOUBLE_MAP_LOOKUP = "W_DOUBLE_MAP_LOOKUP"
+  W_DISCARDED_OPTIONAL = "W_DISCARDED_OPTIONAL"
+  W_COPY_WRITEBACK = "W_COPY_WRITEBACK"
+  W_MAP_KEYS_VALUES_ALLOC = "W_MAP_KEYS_VALUES_ALLOC"
+  W_NONFATAL_TEST_PRECONDITION = "W_NONFATAL_TEST_PRECONDITION"
+  W_UNIDIOMATIC_TEST_ASSERT = "W_UNIDIOMATIC_TEST_ASSERT"
+  W_UNCONDITIONAL_RECURSION = "W_UNCONDITIONAL_RECURSION"
+  W_DUPLICATE_EXPORT_ALIAS = "W_DUPLICATE_EXPORT_ALIAS"
+  W_UNNECESSARY_VAR = "W_UNNECESSARY_VAR"
+  W_PREFER_IN_PLACE = "W_PREFER_IN_PLACE"
+  W_STRING_CONCAT_IN_LOOP = "W_STRING_CONCAT_IN_LOOP"
+  W_REDUNDANT_COPY = "W_REDUNDANT_COPY"
+  W_PREFER_OPTIONAL_CHAIN = "W_PREFER_OPTIONAL_CHAIN"
 
 
 ERROR_EXPLANATIONS: dict[ErrorCode, ErrorExplanation] = {
@@ -514,18 +527,263 @@ ERROR_EXPLANATIONS: dict[ErrorCode, ErrorExplanation] = {
 }
 
 
+WARNING_EXPLANATIONS: dict[WarningCode, ErrorExplanation] = {
+  WarningCode.W_UNUSED_IMPORT: ErrorExplanation(
+    code="W_UNUSED_IMPORT",
+    title="Imported module is never referenced",
+    why=(
+      "Unused imports add unnecessary compile-time module loading and clutter "
+      "the module's dependency surface."
+    ),
+    how_to_fix="Remove the unused import statement.",
+    example="import std.math;  // remove if 'math' is never referenced",
+  ),
+  WarningCode.W_UNUSED_VARIABLE: ErrorExplanation(
+    code="W_UNUSED_VARIABLE",
+    title="Declared variable or binding is never read",
+    why=(
+      "Unused local variables often indicate dead code, a typo in a variable "
+      "name, or an overlooked return value."
+    ),
+    how_to_fix=(
+      "Use the variable, remove it, or prefix its name with '_' (or bind to "
+      "'_') to mark it intentionally unused."
+    ),
+    example="let _ = compute_side_effect();",
+  ),
+  WarningCode.W_DOUBLE_MAP_LOOKUP: ErrorExplanation(
+    code="W_DOUBLE_MAP_LOOKUP",
+    title="Map checked with '.contains(k)' and then looked up again",
+    why=(
+      "Calling 'map.contains(k)' followed by 'map[k]' or 'map.get(k)' hashes "
+      "the key twice and separates the presence check from the value binding."
+    ),
+    how_to_fix=(
+      "Bind the lookup once with 'if let v ?= map.get(k)' (read-only), "
+      "'if var v ?= map.get(k)' (in-place mutation), or 'guard let/var'."
+    ),
+    example=(
+      "if let score ?= scores.get(name) {\n"
+      "  print(score);\n"
+      "}"
+    ),
+  ),
+  WarningCode.W_DISCARDED_OPTIONAL: ErrorExplanation(
+    code="W_DISCARDED_OPTIONAL",
+    title="Optional ('T?') result of expression statement is ignored",
+    why=(
+      "Ignoring a non-void optional return value can silently drop a failure "
+      "or missing-value case."
+    ),
+    how_to_fix=(
+      "Handle the optional with 'if let ?=' / 'guard let ?=' / '??', or "
+      "explicitly discard it with 'let _ = expr;'."
+    ),
+    example="let _ = target?.take_damage(5);",
+  ),
+  WarningCode.W_COPY_WRITEBACK: ErrorExplanation(
+    code="W_COPY_WRITEBACK",
+    title="Container entry copied out, mutated, and written back",
+    why=(
+      "Coalescing 'map.get(k) ?? {}' or copying 'copy arr[i]' only to assign "
+      "it back deep-copies the entry unnecessarily—turning repeated updates "
+      "inside a loop into quadratic copying."
+    ),
+    how_to_fix=(
+      "Mutate existing entries in place using 'if var row ?= map.get(k) { ... "
+      "} else { map[k] = ...; }', a scoped mutable borrow ('var item = "
+      "arr[i];'), or direct member mutation ('arr[i].update()')."
+    ),
+    example=(
+      "if var row ?= grid.get(y) {\n"
+      "  row[x] = true;\n"
+      "} else {\n"
+      "  grid[y] = { x: true };\n"
+      "}"
+    ),
+    doc_ref="docs/ownership.md#scoped-borrows-and-frozen-values",
+  ),
+  WarningCode.W_MAP_KEYS_VALUES_ALLOC: ErrorExplanation(
+    code="W_MAP_KEYS_VALUES_ALLOC",
+    title="Temporary array allocated via '.keys()' or '.values()' in loop",
+    why=(
+      "Calling 'map.keys()' or 'map.values()' allocates a snapshot array "
+      "before iterating. When the loop body does not structurally mutate the "
+      "map, direct map iteration avoids the allocation."
+    ),
+    how_to_fix=(
+      "Iterate directly with 'for k, _ in map' or 'for _, v in map'. Reserve "
+      "'.keys()' / '.values()' for loops that insert or remove map keys."
+    ),
+    example="for key, _ in scores {\n  print(key);\n}",
+  ),
+  WarningCode.W_NONFATAL_TEST_PRECONDITION: ErrorExplanation(
+    code="W_NONFATAL_TEST_PRECONDITION",
+    title="Non-fatal 'expect_*' checks array length before indexing",
+    why=(
+      "Non-fatal 'expect_*' assertions record a failure and keep executing; "
+      "a subsequent 'arr[i]' index will then panic out of bounds instead of "
+      "reporting a clean test failure."
+    ),
+    how_to_fix=(
+      "Use the fatal 'assert_*' counterpart (e.g. 'self.assert_eq(arr.size(), "
+      "2)') for preconditions required before indexing."
+    ),
+    example="self.assert_eq(items.size(), 2);\nself.expect_eq(items[1], 42);",
+    doc_ref="docs/testing.md",
+  ),
+  WarningCode.W_UNIDIOMATIC_TEST_ASSERT: ErrorExplanation(
+    code="W_UNIDIOMATIC_TEST_ASSERT",
+    title="Boolean assertion wraps a top-level '==' or '!=' comparison",
+    why=(
+      "Passing 'a == b' to 'expect_true' only reports that a boolean was "
+      "false, hiding the actual and expected values."
+    ),
+    how_to_fix=(
+      "Use 'expect_eq' / 'expect_ne' / 'expect_none' / 'expect_not_none' (or "
+      "their 'assert_*' variants) for rich failure diffs."
+    ),
+    example="self.expect_eq(actual, expected);",
+    doc_ref="docs/testing.md",
+  ),
+  WarningCode.W_UNCONDITIONAL_RECURSION: ErrorExplanation(
+    code="W_UNCONDITIONAL_RECURSION",
+    title="Function or method unconditionally calls itself",
+    why=(
+      "A function or method that calls itself on every control-flow path "
+      "without a base case will recurse infinitely and overflow the stack at "
+      "runtime. In child struct trait 'impl' blocks, calling 'self.method()' "
+      "calls the child override recursively instead of the parent method."
+    ),
+    how_to_fix=(
+      "Add a terminating base case before recursing, or qualify ancestor "
+      "method dispatch with 'Parent.method(self, ...)'."
+    ),
+    example=(
+      "impl CameraTarget for Player {\n"
+      "  func get_height_offset(): float {\n"
+      "    return Character.get_height_offset(self);\n"
+      "  }\n"
+      "}"
+    ),
+  ),
+  WarningCode.W_DUPLICATE_EXPORT_ALIAS: ErrorExplanation(
+    code="W_DUPLICATE_EXPORT_ALIAS",
+    title="Multiple declarations share the same '@export' alias",
+    why=(
+      "When two functions or methods in the same scope share an "
+      "'@export(\"name\")' alias, the later definition overwrites the earlier "
+      "one on exported host tables (such as Lua modules or mock structs)."
+    ),
+    how_to_fix=(
+      "Use distinct '@export' names or consolidate the behavior into a single "
+      "exported function/method."
+    ),
+    example='@export("draw_sprite")\nstatic func draw_sprite(...) { ... }',
+    doc_ref="docs/host_interop.md",
+  ),
+  WarningCode.W_UNNECESSARY_VAR: ErrorExplanation(
+    code="W_UNNECESSARY_VAR",
+    title="Mutable 'var' binding or parameter is never mutated",
+    why=(
+      "Declaring an unmutated binding with 'var' obscures intent, prevents "
+      "callers from passing 'let' values to parameters, and can cause extra "
+      "reference-cell boxing for scalar 'var' parameters in Python/Lua."
+    ),
+    how_to_fix=(
+      "Change 'var' to 'let' for local bindings, or remove 'var' from the "
+      "parameter declaration."
+    ),
+    example="let limit = 10;\nfunc format_score(score: int): String { ... }",
+  ),
+  WarningCode.W_PREFER_IN_PLACE: ErrorExplanation(
+    code="W_PREFER_IN_PLACE",
+    title="Allocating array transform assigned back to the same variable",
+    why=(
+      "Writing 'arr = arr.sort()' or 'arr = arr.filter(fn)' allocates a new "
+      "array and discards the original when the array can be mutated directly."
+    ),
+    how_to_fix=(
+      "Pass 'in_place = true' (e.g. 'arr.sort(in_place = true);') to mutate "
+      "the dynamic array without allocating a copy."
+    ),
+    example="scores.sort(in_place = true);",
+  ),
+  WarningCode.W_STRING_CONCAT_IN_LOOP: ErrorExplanation(
+    code="W_STRING_CONCAT_IN_LOOP",
+    title="Repeated String concatenation inside a loop",
+    why=(
+      "Strings are immutable in Sapphire; concatenating with '+' or '+=' "
+      "inside a loop copies the accumulated prefix on every iteration, "
+      "resulting in O(N^2) allocation work across Python, Lua, and Native."
+    ),
+    how_to_fix=(
+      "Push chunks into a 'var parts: [String] = [];' array inside the loop "
+      "and combine them once afterward with 'parts.join(\"\")'."
+    ),
+    example=(
+      "var parts: [String] = [];\n"
+      "for item in items {\n"
+      "  parts.push(item);\n"
+      "}\n"
+      'let result = parts.join(", ");'
+    ),
+  ),
+  WarningCode.W_REDUNDANT_COPY: ErrorExplanation(
+    code="W_REDUNDANT_COPY",
+    title="Explicit 'copy' applied to an implicitly-copyable value",
+    why=(
+      "Primitives ('int', 'float', 'bool', 'none'), enums, immutable "
+      "'String', 'Range', 'WeakRef<T>', 'proto' handles, and fixed arrays of "
+      "copy types already copy implicitly by value."
+    ),
+    how_to_fix="Remove the redundant 'copy' keyword.",
+    example="let count = other_count;  // no 'copy' needed for int",
+    doc_ref="docs/ownership.md#the-four-ownership-tiers",
+  ),
+  WarningCode.W_PREFER_OPTIONAL_CHAIN: ErrorExplanation(
+    code="W_PREFER_OPTIONAL_CHAIN",
+    title="Single-statement 'if let' unwrap can use optional chaining '?.'",
+    why=(
+      "A single-statement 'if let x ?= opt { x.method(...); }' with no 'else' "
+      "branch adds boilerplate where optional chaining expresses the same "
+      "intent directly."
+    ),
+    how_to_fix=(
+      "Replace with 'opt?.method(...);' (or 'let _ = opt?.method(...);' if "
+      "the method returns a non-void value)."
+    ),
+    example="engine?.update(dt);",
+  ),
+}
+
+
 def get_error_explanation(code: str) -> ErrorExplanation | None:
-  """Looks up an ErrorExplanation by code (case-insensitive, E_ optional)."""
+  """Looks up an ErrorExplanation by ErrorCode or WarningCode.
+
+  Lookup is case-insensitive and allows omitting the leading ``E_`` or ``W_``.
+  """
   normalized = code.strip().upper()
   if not normalized:
     return None
-  if not normalized.startswith("E_"):
-    normalized = f"E_{normalized}"
+  if normalized.startswith("W_"):
+    try:
+      return WARNING_EXPLANATIONS.get(WarningCode(normalized))
+    except ValueError:
+      return None
+  if normalized.startswith("E_"):
+    try:
+      return ERROR_EXPLANATIONS.get(ErrorCode(normalized))
+    except ValueError:
+      return None
   try:
-    enum_code = ErrorCode(normalized)
+    return ERROR_EXPLANATIONS.get(ErrorCode(f"E_{normalized}"))
+  except ValueError:
+    pass
+  try:
+    return WARNING_EXPLANATIONS.get(WarningCode(f"W_{normalized}"))
   except ValueError:
     return None
-  return ERROR_EXPLANATIONS.get(enum_code)
 
 
 def format_error_explanation(code: str) -> str | None:

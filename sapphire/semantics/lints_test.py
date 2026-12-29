@@ -165,7 +165,9 @@ class TestLintsHelpers(unittest.TestCase):
     checker = SimpleNamespace(
         node_types={recv: MapType(PrimitiveType("String"), PrimitiveType("int"))},
         symbol_table=SymbolTable(),
-        warning=lambda msg, node=None: warnings.append(msg),
+        warning=lambda msg, node=None, code=None, hint=None: warnings.append(
+            (msg, code, hint)
+        ),
     )
     guard_node = GuardStmtNode(
         clauses=[],
@@ -175,7 +177,8 @@ class TestLintsHelpers(unittest.TestCase):
     remaining = [IndexExprNode(IdentifierNode("m"), IdentifierNode("k"))]
     check_guard_contains_access(checker, guard_node, remaining)
     self.assertEqual(len(warnings), 1)
-    self.assertIn("guard let v ?=", warnings[0])
+    self.assertEqual(warnings[0][1], "W_DOUBLE_MAP_LOOKUP")
+    self.assertIn("guard let v ?=", warnings[0][2])
 
   def test_maybe_warn_skips_in_place_mutation_on_immutable_lvalue(self):
     from sapphire.semantics.lints import _maybe_warn_contains_access
@@ -205,7 +208,7 @@ class TestLintsHelpers(unittest.TestCase):
     checker = SimpleNamespace(
         node_types={},
         symbol_table=sym_table,
-        warning=lambda msg, node=None: warnings.append(msg),
+        warning=lambda msg, node=None, code=None, hint=None: warnings.append(msg),
     )
     _maybe_warn_contains_access(checker, contains_call, recv, key, [mut_call], "if")
     self.assertEqual(warnings, [])

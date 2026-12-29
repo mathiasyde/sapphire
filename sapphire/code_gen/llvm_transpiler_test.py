@@ -373,8 +373,12 @@ class TestLLVMTranspiler(unittest.TestCase):
       acc /= 2;
       acc %= 7;
       {
-        var acc: int = 999;
-        acc += 1;
+        var tmp: int = 999;
+        tmp += 1;
+      }
+      {
+        var tmp: int = 500;
+        tmp -= 1;
       }
       return acc;
     }

@@ -656,7 +656,9 @@ class SemanticTokensTypeChecker(TypeChecker):
     binding_types = {}
     names = node.names or ([node.name] if node.name else [])
     for b_name in names:
-      sym = self.symbol_table.lookup(b_name)
+      # Only attach ast_decl to a symbol defined in the current scope so a
+      # rejected shadowing declaration never clobbers an enclosing symbol.
+      sym = self.symbol_table.lookup_current_scope(b_name)
       if sym is not None:
         binding_types[b_name] = sym.symbol_type
         sym.ast_decl = node

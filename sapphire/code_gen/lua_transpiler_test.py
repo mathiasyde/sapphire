@@ -3194,8 +3194,8 @@ class TestLuaTranspiler(unittest.TestCase):
       return x * 2;
     }
 
-    func end(end: int, end_: int): int {
-      return end + end_;
+    func end(a: int, b: int): int {
+      return a + b;
     }
 
     func end_(v: int): int {
@@ -4468,8 +4468,9 @@ class TestLuaPreReleaseBugFixes(unittest.TestCase):
       var c = clone orig;
       var arr = c.arr;
       if true {
-        var arr = [1];
-        let inner_sz = arr.size();
+        var inner_arr = [1];
+        let inner_sz = inner_arr.size();
+        let _ = inner_sz;
       }
       print(f"{arr.size()},{arr.empty()}");
     }
@@ -4528,7 +4529,7 @@ class TestLuaPreReleaseBugFixes(unittest.TestCase):
     self.assertEqual(self._run_sp(code), "[1, 2]|{'k': 3}")
 
   def test_lua_11_raii_shadowed_locals_and_guard(self):
-    """LUA-11: Shadowed destructible locals in blocks & guard run all destructors."""
+    """LUA-11: Destructible locals in blocks & guard run all destructors in LIFO."""
     code = """
     var log: [String] = [];
     struct Res {
@@ -4543,11 +4544,13 @@ class TestLuaPreReleaseBugFixes(unittest.TestCase):
     func run_test() {
       let r = Res { tag = "outer" };
       if true {
-        let r = Res { tag = "inner_blk" };
+        let blk_r = Res { tag = "inner_blk" };
       }
-      guard let r ?= make_opt("inner_guard") else {
+      guard let guard_r ?= make_opt("inner_guard") else {
         return;
       }
+      let _ = r.tag;
+      let _ = guard_r.tag;
     }
     func main() {
       run_test();
@@ -5334,7 +5337,7 @@ func main() {
     filler = "\n".join(f"func mf{i}(): int {{ return {i}; }}" for i in range(160))
     ns_code = f"""
     {filler}
-    let val: int = 100;
+    let mod_val: int = 100;
     struct Box {{}}
     impl Box {{
       func echo(val: int): int {{
@@ -5343,7 +5346,7 @@ func main() {
     }}
     func main() {{
       let b = Box {{}};
-      print(f"{{b.echo(5)}}");
+      print(f"{{b.echo(5) + (mod_val - mod_val)}}");
     }}
     """
     self.assertEqual(self._run_sp(ns_code), "6")

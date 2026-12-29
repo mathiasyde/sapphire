@@ -103,6 +103,9 @@ class UnusedLintsTest(unittest.TestCase):
       self.assertEqual(checker.warnings, [])
 
   def test_shadowed_import_still_warns_unused(self):
+    # Shadowing an imported module with a local or parameter is rejected.
+    from sapphire.semantics.type_checker import SemanticError
+
     code = (
       "import std.math;\n"
       "func demo(): int {\n"
@@ -110,10 +113,8 @@ class UnusedLintsTest(unittest.TestCase):
       "  return math;\n"
       "}\n"
     )
-    checker = _check(code)
-    self.assertEqual(len(checker.diagnostics), 1)
-    self.assertEqual(checker.diagnostics[0].code, WarningCode.W_UNUSED_IMPORT)
-    self.assertIn("std.math", checker.diagnostics[0].message)
+    with self.assertRaises(SemanticError):
+      _check(code)
 
     code_param = (
       "import std.math;\n"
@@ -121,11 +122,8 @@ class UnusedLintsTest(unittest.TestCase):
       "  return math;\n"
       "}\n"
     )
-    checker_param = _check(code_param)
-    self.assertEqual(len(checker_param.diagnostics), 1)
-    self.assertEqual(
-      checker_param.diagnostics[0].code, WarningCode.W_UNUSED_IMPORT
-    )
+    with self.assertRaises(SemanticError):
+      _check(code_param)
 
   def test_unused_local_multi_binding_and_exact_span(self):
     code = (
@@ -172,22 +170,22 @@ class UnusedLintsTest(unittest.TestCase):
     self.assertIn("Unused variable 'dead'", checker.diagnostics[0].message)
 
   def test_shadowing_and_redeclaration_rhs_evaluation_order(self):
+    # Sibling scopes with matching names track liveness independently.
     code = (
       "func main() {\n"
-      "  let outer_unused = 1;\n"
-      "  let outer_used = 10;\n"
       "  {\n"
-      "    let outer_unused = 2;\n"
-      "    print(f\"{outer_unused}\");\n"
-      "    let outer_used = outer_used + 1;\n"
-      "    let _ = outer_used;\n"
+      "    let sibling_unused = 1;\n"
+      "  }\n"
+      "  {\n"
+      "    let sibling_unused = 2;\n"
+      "    print(f\"{sibling_unused}\");\n"
       "  }\n"
       "}\n"
     )
     checker = _check(code)
     self.assertEqual(len(checker.diagnostics), 1)
-    self.assertEqual(checker.diagnostics[0].line, 2)
-    self.assertIn("outer_unused", checker.diagnostics[0].message)
+    self.assertEqual(checker.diagnostics[0].line, 3)
+    self.assertIn("sibling_unused", checker.diagnostics[0].message)
 
   def test_for_if_let_and_guard_let_bindings(self):
     code = (
@@ -430,7 +428,9 @@ class UnusedLintsTest(unittest.TestCase):
       self.assertEqual(checker.warnings, [])
 
   def test_type_alias_shadowing_local_aliases_and_unused_warnings(self):
-    """Unused aliases still warn; type params and local aliases shadow."""
+    """Unused module and local type aliases warn; shadowing them is rejected."""
+    from sapphire.semantics.type_checker import SemanticError
+
     with tempfile.TemporaryDirectory() as tmp:
       root = Path(tmp)
       (root / "models.sp").write_text(
@@ -444,28 +444,14 @@ class UnusedLintsTest(unittest.TestCase):
       main_code = (
         "import models;\n"
         "let UnusedWidget = models.Widget;\n"
-        "let T = models.Widget;\n"
-        "let ShadowedByParam = models.Widget;\n"
-        "let UsedWithSameParam = models.Widget;\n"
-        "let ShadowedByLocal = models.Widget;\n"
+        "let UsedModuleWidget = models.Widget;\n"
         "func generic_id<T>(x: T): T { return x; }\n"
-        "func value_shadow(ShadowedByParam: int): int {\n"
-        "  return ShadowedByParam;\n"
-        "}\n"
-        "func type_still_visible(\n"
-        "  UsedWithSameParam: int,\n"
-        "  raw: models.Widget\n"
-        "): int {\n"
-        "  let w: UsedWithSameParam = raw;\n"
-        "  return UsedWithSameParam + w.value;\n"
-        "}\n"
         "func local_aliases(raw: models.Widget): int {\n"
         "  let LocalWidget = models.Widget;\n"
         "  let _IgnoredLocal = models.Widget;\n"
-        "  let ShadowedByLocal = models.Widget;\n"
         "  let UnusedLocalGuard = models.Guard;\n"
         "  let a: LocalWidget = raw;\n"
-        "  let b: ShadowedByLocal = raw;\n"
+        "  let b: UsedModuleWidget = raw;\n"
         "  return a.value + b.value + generic_id<int>(1);\n"
         "}\n"
       )
@@ -474,15 +460,20 @@ class UnusedLintsTest(unittest.TestCase):
       codes = [d.code for d in checker.diagnostics]
       self.assertEqual(
         codes,
-        [WarningCode.W_UNUSED_VARIABLE] * 5,
+        [WarningCode.W_UNUSED_VARIABLE] * 2,
         checker.diagnostics,
       )
       messages = [d.message for d in checker.diagnostics]
       self.assertIn("Unused variable 'UnusedWidget'.", messages)
-      self.assertIn("Unused variable 'T'.", messages)
-      self.assertIn("Unused variable 'ShadowedByParam'.", messages)
-      self.assertIn("Unused variable 'ShadowedByLocal'.", messages)
       self.assertIn("Unused variable 'UnusedLocalGuard'.", messages)
+
+      shadow_code = (
+        "import models;\n"
+        "let AliasWidget = models.Widget;\n"
+        "func bad(AliasWidget: int): int { return AliasWidget; }\n"
+      )
+      with self.assertRaises(SemanticError):
+        _check(shadow_code, file_path=str(main_sp))
 
 
 if __name__ == "__main__":

@@ -2552,6 +2552,55 @@ func main() {
     self.assertEqual(py_val, lua_val)
     self.assertEqual(py_val, "42|true|55|1099|788|3")
 
+  def test_no_shadowing_and_sibling_scopes_parity(self):
+    """Verifies sibling scopes run identically on Python/Lua and shadowing fails compile."""
+    code = """
+    func run_sibling_scopes(opt: int?): int {
+      var total = 0;
+      {
+        let tmp = 10;
+        total += tmp;
+      }
+      {
+        let tmp = 20;
+        total += tmp;
+      }
+      for i in range(3) {
+        total += i;
+      }
+      for i in range(4) {
+        total += i;
+      }
+      if let v ?= opt {
+        total += v;
+      }
+      if let v ?= opt {
+        total += v * 2;
+      }
+      return total;
+    }
+    @test
+    func test_siblings(): int {
+      return run_sibling_scopes(5);
+    }
+    """
+    py_val, lua_val = self._execute_both(code, "test_siblings")
+    self.assertEqual(py_val, lua_val)
+    # 10 + 20 + (0+1+2) + (0+1+2+3) + 5 + 10 = 54
+    self.assertEqual(py_val, 54)
+
+    from sapphire.semantics.type_checker import SemanticError
+
+    for bad_src in (
+      "func f() { let a = 1; { let a = 2; } }",
+      "func f(x: int?) { if let x ?= x { let _ = x; } }",
+      "func f(opt: int?) { let x = 1; guard let x ?= opt else { return; } }",
+      "func f() { var i = 0; for i in range(2) { let _ = i; } }",
+    ):
+      with self.subTest(bad_src=bad_src):
+        with self.assertRaises(SemanticError):
+          self._execute_both(bad_src, "f")
+
 
 if __name__ == "__main__":
   unittest.main()

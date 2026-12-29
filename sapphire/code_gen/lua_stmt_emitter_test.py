@@ -620,14 +620,14 @@ class TestLuaStmtEmitter(unittest.TestCase):
     self.assertNotIn("_SP_DEV_WATCHER.check(dt)", user_code)
 
   def test_module_spill_does_not_shadow_for_if_let_guard_locals(self):
-    """Verifies >120 top-level decls do not shadow for / if-let / guard locals."""
+    """Verifies >120 top-level decls do not interfere with for / if-let / guard locals."""
     decls = "\n".join(f"let g_{i}: int = {i};" for i in range(125))
     code = (
       decls
       + """
-    let item: int = 999;
-    let found: int = 888;
-    let kept: int = 777;
+    let mod_item: int = 999;
+    let mod_found: int = 888;
+    let mod_kept: int = 777;
 
     func run(opt: int?): int {
       var total = 0;
@@ -640,7 +640,7 @@ class TestLuaStmtEmitter(unittest.TestCase):
       guard let kept ?= opt else {
         return -1;
       }
-      return total + kept;
+      return total + kept + (mod_item - mod_item) + (mod_found - mod_found) + (mod_kept - mod_kept);
     }
     """
     )

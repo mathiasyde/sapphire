@@ -745,7 +745,7 @@ class TestSignatureProvider(unittest.TestCase):
     from sapphire.lsp.definition_provider import DefinitionProvider
 
     uri = "file:///shadow_mod.sp"
-    base_code = (
+    shadow_code = (
       "import std.math;\n"
       "struct Sub { var v: int = 1; }\n"
       "struct MyCalc { var sub: Sub = Sub {}; }\n"
@@ -754,27 +754,48 @@ class TestSignatureProvider(unittest.TestCase):
       "}\n"
       "func demo(): int {\n"
       "  let math = MyCalc {};\n"
-      "  let x = math.sub.v;\n"
       "  return math.add(1, 2);\n"
+      "}\n"
+    )
+    ls_shadow = _make_ls(uri, shadow_code)
+    diags = ls_shadow.text_document_publish_diagnostics.call_args[0][0].diagnostics
+    self.assertTrue(
+      any("shadows an existing declaration" in d.message for d in diags),
+      diags,
+    )
+
+    # Non-shadowing local struct resolves method definition and chained dot-completion
+    base_code = (
+      "import std.math;\n"
+      "struct Sub { var v: int = 1; }\n"
+      "struct MyCalc { var sub: Sub = Sub {}; }\n"
+      "impl MyCalc {\n"
+      "  func add(a: int, b: int): int { return a + b; }\n"
+      "}\n"
+      "func demo(): int {\n"
+      "  let calc = MyCalc {};\n"
+      "  let x = calc.sub.v;\n"
+      "  let _ = math.abs(-x);\n"
+      "  return calc.add(1, 2);\n"
       "}\n"
     )
     ls = _make_ls(uri, base_code)
     lines = base_code.splitlines()
 
-    # Definition on `math.add` jumps to MyCalc.add (line 4), not std.math
+    # Definition on `calc.add` jumps to MyCalc.add (line 4)
     def_add = DefinitionProvider.provide_definition(
       ls,
       DefinitionParams(
         text_document=TextDocumentIdentifier(uri=uri),
-        position=Position(line=9, character=lines[9].index("add")),
+        position=Position(line=10, character=lines[10].index("add")),
       ),
     )
     self.assertIsNotNone(def_add)
     assert def_add is not None
     self.assertEqual(def_add.range.start.line, 4)
 
-    # Dot-completion on `math.sub.` returns `v`
-    _edit_doc(ls, uri, base_code.replace("math.sub.v", "math.sub."))
+    # Dot-completion on `calc.sub.` returns `v`
+    _edit_doc(ls, uri, base_code.replace("calc.sub.v", "calc.sub."))
     comp = CompletionProvider.provide_completion(
       ls,
       CompletionParams(
@@ -784,13 +805,13 @@ class TestSignatureProvider(unittest.TestCase):
     )
     self.assertIn("v", [i.label for i in comp.items])
 
-    # Signature help on `math.add(1, ` resolves MyCalc.add
-    _edit_doc(ls, uri, base_code.replace("math.add(1, 2)", "math.add(1, "))
+    # Signature help on `calc.add(1, ` resolves MyCalc.add
+    _edit_doc(ls, uri, base_code.replace("calc.add(1, 2)", "calc.add(1, "))
     sig = SignatureProvider.provide_signature_help(
       ls,
       SignatureHelpParams(
         text_document=TextDocumentIdentifier(uri=uri),
-        position=Position(line=9, character=21),
+        position=Position(line=10, character=21),
       ),
     )
     self.assertIsNotNone(sig)

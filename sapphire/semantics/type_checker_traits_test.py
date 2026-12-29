@@ -931,11 +931,24 @@ class TestGenericAndTraitResolverDiagnostics(
       "Concrete type arguments in 'impl' header for generic struct 'Box'",
     )
 
-    self._check(
+    self._fails(
       """
       struct Key {}
       struct Box<Key> { var v: Key; }
       impl Box<Key> { func get(): Key { return self.v; } }
+      func main(): int {
+        let b = Box<int> { v = 42 };
+        return b.get();
+      }
+      """,
+      "Type parameter 'Key' shadows an existing declaration in an enclosing scope.",
+    )
+
+    self._check(
+      """
+      struct Key {}
+      struct Box<K> { var v: K; }
+      impl Box<K> { func get(): K { return self.v; } }
       func main(): int {
         let b = Box<int> { v = 42 };
         return b.get();

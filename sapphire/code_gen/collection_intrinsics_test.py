@@ -57,12 +57,12 @@ class TestPhase4CodegenAndCollectionIntrinsics(unittest.TestCase):
   def test_multi_clause_guard_shadowed_binding_in_else(self):
     self._run_both("""
     func f(x: int, a: int?, b: int?): int {
-      guard let x ?= a; let y ?= b else { return x; }
-      return x + y;
+      guard let av ?= a; let y ?= b else { return x; }
+      return av + y;
     }
     func g(x: int, a: int?): int {
-      guard let x ?= a; x > 10 else { return x; }
-      return x;
+      guard let av ?= a; av > 10 else { return x; }
+      return av;
     }
     func main() {
       assert(f(99, none, 2) == 99);
@@ -91,7 +91,7 @@ class TestPhase4CodegenAndCollectionIntrinsics(unittest.TestCase):
     self._run_both("""
     proto Holder { var arr: [int]; }
     func mutate_arr(var arr: [int]) {
-      if true { var arr = [1, 2]; let _ = arr; }
+      if true { var inner_arr = [1, 2]; let _ = inner_arr; }
       arr.push(99);
     }
     func main() {

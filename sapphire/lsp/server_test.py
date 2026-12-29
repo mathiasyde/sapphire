@@ -833,7 +833,9 @@ class TestLSPServer(unittest.TestCase):
       from sapphire.semantics.symbol_table import PrimitiveType
 
       with patch.object(checker, "visit", return_value=PrimitiveType("int")):
-        with patch.object(checker, "symbol_table"):
+        with patch.object(checker, "symbol_table") as mock_st:
+          mock_st.lookup.return_value = None
+          mock_st.lookup_type.return_value = None
           checker.visit_IfNode(mock_if_node)
           self.assertEqual(checker.node_types[mock_if_node.init_binding], PrimitiveType("int"))
 
@@ -847,7 +849,9 @@ class TestLSPServer(unittest.TestCase):
       )
       mock_for_node.iterable = MagicMock()
       with patch.object(checker, "visit", return_value=PrimitiveType("int")):
-        with patch.object(checker, "symbol_table"):
+        with patch.object(checker, "symbol_table") as mock_st:
+          mock_st.lookup.return_value = None
+          mock_st.lookup_type.return_value = None
           checker.visit_ForNode(mock_for_node)
           self.assertEqual(checker.node_types[mock_for_node], PrimitiveType("none"))
 

@@ -206,12 +206,15 @@ class DeclarationPass(ImportLoaderMixin):
     return is_arena_safe, bool(extern_anns)
 
   @staticmethod
-  def _declare_trait_global(checker: Any, decl: TraitDeclNode) -> None:
+  def _register_trait_shell(
+    checker: Any, decl: TraitDeclNode
+  ) -> TraitType | None:
+    """Pass 1b.1: Registers the trait type name before resolving signatures."""
     if checker.symbol_table.lookup_current_scope(
       decl.name
     ) or checker.symbol_table.lookup_type(decl.name):
       checker.error(f"Redefinition of identifier '{decl.name}'.", node=decl)
-      return
+      return None
     DeclarationPass._validate_unique_type_params(
       checker, decl.type_params, decl
     )
@@ -226,11 +229,15 @@ class DeclarationPass(ImportLoaderMixin):
       is_arena_safe=is_arena_safe,
       is_extern_handle=is_extern_handle,
     )
-    # Forward-register trait before resolving member signatures so
-    # self-referencing
-    # traits (e.g. `trait Mergeable { func merge(other: Mergeable); }`) resolve.
     checker.symbol_table.define_type(decl.name, trait_type)
     checker.symbol_table.define(decl.name, TraitSymbol(decl.name, trait_type))
+    return trait_type
+
+  @staticmethod
+  def _populate_trait_members(
+    checker: Any, decl: TraitDeclNode, trait_type: TraitType
+  ) -> None:
+    """Pass 1b.2: Resolves trait member signatures after all traits register."""
     if decl.type_params:
       checker.symbol_table.enter_scope()
       for tp in decl.type_params:
@@ -282,6 +289,18 @@ class DeclarationPass(ImportLoaderMixin):
         trait_type.default_methods[member.name] = member
     if decl.type_params:
       checker.symbol_table.exit_scope()
+
+  @staticmethod
+  def _declare_traits_global(checker: Any, valid_decls: list[ASTNode]) -> None:
+    """Pass 1b: Registers all trait shells, then populates member signatures."""
+    registered: list[tuple[TraitDeclNode, TraitType]] = []
+    for decl in valid_decls:
+      if isinstance(decl, TraitDeclNode):
+        trait_type = DeclarationPass._register_trait_shell(checker, decl)
+        if trait_type is not None:
+          registered.append((decl, trait_type))
+    for trait_decl, trait_type in registered:
+      DeclarationPass._populate_trait_members(checker, trait_decl, trait_type)
 
   @staticmethod
   def _declare_var_global(checker: Any, decl: VarDeclNode) -> None:
@@ -539,10 +558,8 @@ class DeclarationPass(ImportLoaderMixin):
             checker.symbol_table.define(name, sym)
             alias_progress = True
 
-    # Pass 1b: Register traits (now able to reference structs/enums/aliases).
-    for decl in valid_decls:
-      if isinstance(decl, TraitDeclNode):
-        DeclarationPass._declare_trait_global(checker, decl)
+    # Pass 1b: Register traits (two-phase so mutually referencing traits work).
+    DeclarationPass._declare_traits_global(checker, valid_decls)
 
     # Pass 1b.5: Register remaining module variables (including @extern globals
     # and aliases to traits declared in Pass 1b) before function signatures.

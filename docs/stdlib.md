@@ -277,20 +277,48 @@ Lua 5.1 / Love2D game packages.
 
 ### Submodules
 
+* `lib.love2d.audio`: `Source` and `Audio` traits for playback, volume/pitch,
+  looping, queueable buffers, and spatial audio.
+* `lib.love2d.conf`: Typed configuration structs (`LoveConfig`, `AudioConfig`,
+  `WindowConfig`, `ModulesConfig`) for `@export("love.conf")`.
+* `lib.love2d.data`: `ByteData`, `CompressedData`, `DataModule`, and typed
+  compression/encoding helpers (`compress_string`, `compress_to_data`,
+  `decompress_string`, `decompress_data_to_string`, `decompress_data`,
+  `encode_string`, `encode_to_data`, `decode_string`, `decode_to_data`).
+* `lib.love2d.enums`: Typed string enums covering graphics, audio, filesystem,
+  window, physics, data, image, keyboard (`KeyCode`, `Scancode`), gamepad
+  (`GamepadButton`, `GamepadAxis`, `JoystickHat`), mouse (`CursorType`), and
+  system (`PowerState`) constants.
 * `lib.love2d.event`: Engine event triggers such as `quit`.
-* `lib.love2d.graphics`: Canvas, Color, Font, Graphics, Image, Quad.
-* `lib.love2d.joystick`: `Joystick` (`getName`, `isGamepad`) and
-  `JoystickModule` (`getJoysticks`, `getJoystickCount`) traits for joystick and
-  gamepad callbacks.
-* `lib.love2d.keyboard`: Keyboard input handling and key repeat controls.
-* `lib.love2d.mouse`: `Cursor` and `Mouse` traits for cursor management and
-  mouse position/button polling.
-* `lib.love2d.timer`: Frame delta time, FPS reporting, and timer sleeping.
-* `lib.love2d.enums`: Typed string enums (`DrawMode`, `FilterMode`, `WrapMode`,
-  `AlignMode`, `ArcMode`, `HintingMode`, `KeyCode`, `GamepadButton`, and
-  `GamepadAxis`).
+* `lib.love2d.filesystem`: `FileInfo`, `File`, `FileData`, and `Filesystem` for
+  save-directory identity, file I/O, directory listings, and archive mounting.
+* `lib.love2d.graphics`: `Canvas`, `Color`, `Font`, `Graphics`,
+  `GraphicsStats`, `Image`, `Mesh`, `ParticleSystem`, `Quad`, `Shader`,
+  `SpriteBatch`, and `Text` (including transform stack, scissor/stencil/blend
+  modes, and additional geometry primitives).
+* `lib.love2d.image`: `ImageData`, `CompressedImageData`, and `ImageModule` for
+  pixel manipulation and image encoding.
+* `lib.love2d.joystick`: `Joystick` and `JoystickModule` traits for gamepad
+  buttons/axes, raw axes/hats, mappings, and haptic vibration.
+* `lib.love2d.keyboard`: Key and scancode polling, key repeat, and text-input
+  controls.
 * `lib.love2d.love2d`: Master engine binding exporting `LoveEngine` (bound via
   `@extern var love: love2d.LoveEngine;`).
+* `lib.love2d.math`: `RandomGenerator`, `Transform`, `BezierCurve`, `Math`
+  noise, polygon triangulation/convexity, and byte/gamma color helpers.
+* `lib.love2d.mouse`: `Cursor` and `Mouse` traits for cursor management, system
+  cursors, mouse position, grabbing, and relative mode.
+* `lib.love2d.physics`: Box2D `World`, `Body`, `Fixture`, `Contact`, unified
+  `Shape` and `Joint` handles (discriminated via `getType()`), and `Physics`.
+* `lib.love2d.sound`: `SoundData`, `Decoder`, and `Sound` traits for audio
+  decoding and PCM sample access.
+* `lib.love2d.system`: OS/CPU queries, clipboard access, power info, and URL
+  opening.
+* `lib.love2d.timer`: Frame delta time, FPS reporting, and timer sleeping.
+* `lib.love2d.touch`: Opaque `TouchId` handles and `Touch` position/pressure
+  queries.
+* `lib.love2d.window`: `DisplayMode`, `WindowFlags`, and `Window` traits for
+  display mode configuration, fullscreen, VSync, DPI scale, and message boxes.
 
 ### Usage example
 

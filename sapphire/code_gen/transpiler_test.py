@@ -406,13 +406,23 @@ class TranspilerHygieneTest(unittest.TestCase):
 
         for mod_name in (
             "love2d",
+            "audio",
+            "data",
             "enums",
             "event",
+            "filesystem",
             "graphics",
+            "image",
             "joystick",
             "keyboard",
+            "math",
             "mouse",
+            "physics",
+            "sound",
+            "system",
             "timer",
+            "touch",
+            "window",
         ):
           self.assertTrue(
               os.path.isfile(

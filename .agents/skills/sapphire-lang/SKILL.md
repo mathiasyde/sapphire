@@ -505,30 +505,43 @@ var elite_goblin = clone base_goblin {
   ```
 
 ### Love2D bindings (`sapphire/lib/love2d/`) and trait rules
-- **Host API Traits (`static func`)**: `graphics.Graphics`, `timer.Timer`,
-  `keyboard.Keyboard`, `mouse.Mouse`, `joystick.JoystickModule`, and
-  `event.Event` declare module functions with `static func` (transpiling to Lua
-  dot syntax `love.graphics.rectangle(...)`).
-- **Resource Handle Traits (implicit `self`)**: `graphics.Image`, `graphics.Quad`,
-  `graphics.Canvas`, `graphics.Font`, `mouse.Cursor`, and `joystick.Joystick`
-  use `func` / `var func` without `self` (transpiling to Lua colon syntax
-  `quad:getViewport()`), while module traits use `static func` (transpiling to
-  Lua dot syntax). Explicit `self` in parameter lists is a compiler error.
-- **String Enums (`lib.love2d.enums`)**: Includes `DrawMode`, `FilterMode`,
-  `WrapMode`, `AlignMode`, `ArcMode`, `HintingMode`, `KeyCode` (full Love2D
-  `KeyConstant` set: `A`–`Z`, `Num0`–`Num9`, `F1`–`F12`, navigation/editing,
-  modifiers/locks, punctuation, numpad, and misc keys), `GamepadButton`, and
-  `GamepadAxis`.
+- **Subsystems on `LoveEngine`**: `audio`, `data`, `event`, `filesystem`,
+  `graphics`, `image`, `joystick`, `keyboard`, `math`, `mouse`, `physics`,
+  `sound`, `system`, `timer`, `touch`, and `window` (plus `lib.love2d.conf`
+  exporting `LoveConfig` / `WindowConfig` / `AudioConfig` / `ModulesConfig` for
+  `@export("love.conf")`).
+- **Host API Traits (`@extern trait` with `static func`)**: Subsystem traits
+  declare module functions with `static func` (transpiling to Lua dot syntax
+  `love.graphics.rectangle(...)`).
+- **Resource Handle Traits (`@extern trait` with implicit `self`)**: Handles
+  such as `Image`, `Quad`, `Canvas`, `Font`, `Shader`, `SpriteBatch`, `Mesh`,
+  `ParticleSystem`, `Text`, `Source`, `SoundData`, `Decoder`, `ImageData`,
+  `ByteData`, `Transform`, `BezierCurve`, `RandomGenerator`, `World`, `Body`,
+  `Fixture`, `Shape`, `Joint`, `Contact`, `File`, `Cursor`, `Joystick`, and
+  `TouchId` are opaque `O(1)` copyable handles using `func` without `self`
+  (Lua colon syntax). Methods named `clone` in Love2D are aliased via
+  `@export("clone")` (e.g., `cloneSource`, `cloneTransform`, `cloneByteData`).
+- **String Enums (`lib.love2d.enums`)**: Full Love2D 11.x string enum set
+  covering graphics (`DrawMode`, `FilterMode`, `WrapMode`, `AlignMode`,
+  `ArcMode`, `HintingMode`, `BlendMode`, `BlendAlphaMode`, `LineStyle`,
+  `LineJoin`, `StackType`, `StencilAction`, `CompareMode`, `MeshDrawMode`,
+  `SpriteBatchUsage`, `ParticleInsertMode`, `AreaSpreadDistribution`,
+  `CullMode`, `VertexWinding`, `MipmapMode`), audio, filesystem, window,
+  physics (`BodyType`, `ShapeType`, `JointType`), data, image, keyboard
+  (`KeyCode`, `Scancode`), gamepad (`GamepadButton`, `GamepadAxis`,
+  `JoystickHat`), mouse (`CursorType`), and system (`PowerState`).
+- **Polymorphic `physics` and `data` patterns**: `lib.love2d.physics` uses
+  unified `Shape` and `Joint` handles (discriminate via `getType()`).
+  `lib.love2d.data` provides typed helpers (`data.compress_string(love.data,
+  ...)`, `data.encode_string`, etc.) that pin `ContainerType` to match the
+  return type.
 - **Quad-less `love.graphics.draw` (`drawImageAt` / `drawCanvasAt`)**: Never
   pass `none` (`nil`) as `quad` to `drawImage` / `drawCanvas` — Love2D rejects
   `nil` in argument #2 (`Quad expected, got nil`). Branch on `if let quad ?=
   opts.quad` and call `drawImageAt` / `drawCanvasAt` when `quad` is `none`.
-- When implementing mock traits (e.g. for headless unit tests), match
-  `static func`, `var func`, parameter types, defaults, and `@export("...")`
-  aliases exactly. Note that multiple `static func`s sharing an
-  `@export("draw")` alias on the same mock struct collide on the single Lua
-  table key `draw` (the last definition wins), so assertions should check call
-  counts/coordinates rather than overloaded variant names.
+- **Headless mocking**: Because `lib.love2d` traits are `@extern trait`s
+  (cannot be implemented by user structs), mock Love2D in headless Lua tests
+  via `@extern("my_love_mock")` returning a `love2d.LoveEngine` table.
 
 ## 7. Testing with `std.testing`
 

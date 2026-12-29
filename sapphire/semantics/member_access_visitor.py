@@ -365,11 +365,10 @@ class MemberAccessVisitorMixin(_TypeCheckerBase):
             node=node,
           )
           return ErrorType()
-        if (
-          not is_type_recv
-          and is_static
-          and not self._is_extern_receiver(node.receiver)
-        ):
+        is_ext = receiver_type.is_extern_handle or self._is_extern_receiver(
+          node.receiver
+        )
+        if not is_type_recv and is_static and not is_ext:
           self.error(
             f"Cannot call static method '{node.member}' on an instance of "
             f"trait '{receiver_type.name}'; call "

@@ -2418,7 +2418,12 @@ func run() {
       self.assertIsNotNone(def_enum_type)
       self.assertTrue(def_enum_type.uri.startswith("file:///"))
       self.assertEqual(def_enum_type.uri, enums_uri)
-      self.assertEqual(def_enum_type.range.start.line, 14)  # line 15 in enums.sp: 'enum DrawMode {'
+      with open(enums_file, encoding="utf-8") as f:
+        enums_lines = f.read().splitlines()
+      expected_draw_mode_line = next(
+          i for i, ln in enumerate(enums_lines) if "enum DrawMode {" in ln
+      )
+      self.assertEqual(def_enum_type.range.start.line, expected_draw_mode_line)
 
   def test_hover_parameter_default_values(self):
     """Verifies that hover on functions/methods displays default values for parameters."""

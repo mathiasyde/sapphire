@@ -1,9 +1,9 @@
 import lib.lovr3d.headset;
-import lib.lovr3d.pass as pass_lib;
+import lib.lovr3d.pass;
 
 export {
   Lovr,
-  pass_lib.Pass
+  pass.Pass
 }
 
 struct Lovr {

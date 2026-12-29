@@ -230,6 +230,8 @@ class SemanticContext:
     self.already_type_checked_funcs: set[FuncDeclNode] = set()
     self.return_lowering_plans: dict[ReturnNode, ReturnLoweringPlan] = {}
     self.guard_lowering_plans: dict[GuardStmtNode, GuardLoweringPlan] = {}
+    self.type_alias_bindings: set[tuple[VarDeclNode, str]] = set()
+    self.original_monomorphized_names: dict[ASTNode, str] = {}
     self.diagnostics: list[Diagnostic] = []
     self.errors: list[str] = []
 

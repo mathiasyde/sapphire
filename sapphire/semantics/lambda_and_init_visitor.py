@@ -908,6 +908,40 @@ class LambdaAndInitMixin(_TypeCheckerBase):
       ):
         self._init_used_arena_fields.add(node.arena_expr.member)
 
+  def _resolve_struct_init_type(
+    self, node: StructInitializerNode, struct_type: StructType, raw_name: str
+  ) -> StructType | None:
+    """Validates generic type args and monomorphizes a struct initializer."""
+    if struct_type.type_params:
+      if not node.type_args:
+        self.error(
+          f"Generic struct '{node.struct_name}' requires explicit type "
+          "arguments."
+        )
+        return None
+      resolved_type_args = [
+        self._resolve_type_node(t) for t in node.type_args
+      ]
+      struct_type = self._monomorphize_struct(
+        struct_type, node.type_args, resolved_type_args
+      )
+      # Preserve the source name before mangling so unused-lint analysis
+      # still credits type aliases such as `let MyBox = models.Box;`.
+      self.context.original_monomorphized_names.setdefault(node, raw_name)
+      if "." in raw_name:
+        mod_prefix = raw_name.rsplit(".", 1)[0]
+        node.struct_name = f"{mod_prefix}.{struct_type.name}"
+      else:
+        node.struct_name = struct_type.name
+      return struct_type
+    if node.type_args:
+      self.error(
+        f"Struct '{node.struct_name}' is not generic and does not accept "
+        "type arguments.",
+        node=node,
+      )
+    return struct_type
+
   def visit_StructInitializerNode(self, node: StructInitializerNode) -> Type:
     struct_type = self.symbol_table.lookup_type(node.struct_name)
     if not struct_type or not isinstance(struct_type, StructType):
@@ -915,32 +949,12 @@ class LambdaAndInitMixin(_TypeCheckerBase):
       return PrimitiveType("none")
 
     raw_name = node.struct_name
-
-    if struct_type.type_params:
-      if node.type_args:
-        resolved_type_args = [
-          self._resolve_type_node(t) for t in node.type_args
-        ]
-        struct_type = self._monomorphize_struct(
-          struct_type, node.type_args, resolved_type_args
-        )
-        if "." in raw_name:
-          mod_prefix = raw_name.rsplit(".", 1)[0]
-          node.struct_name = f"{mod_prefix}.{struct_type.name}"
-        else:
-          node.struct_name = struct_type.name
-      else:
-        self.error(
-          f"Generic struct '{node.struct_name}' requires explicit type "
-          "arguments."
-        )
-        return PrimitiveType("none")
-    elif node.type_args:
-      self.error(
-        f"Struct '{node.struct_name}' is not generic and does not accept "
-        "type arguments.",
-        node=node,
-      )
+    resolved_struct = self._resolve_struct_init_type(
+      node, struct_type, raw_name
+    )
+    if resolved_struct is None:
+      return PrimitiveType("none")
+    struct_type = resolved_struct
 
     if self._struct_has_init(struct_type):
       self.error(

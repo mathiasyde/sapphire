@@ -397,6 +397,9 @@ def check_constructor_call(
         callee_type, node.type_args, resolved_type_args
       )
       if isinstance(node.callee, IdentifierNode):
+        checker.context.original_monomorphized_names.setdefault(
+          node.callee, node.callee.name
+        )
         node.callee.name = callee_type.name
       elif isinstance(node.callee, MemberAccessNode):
         node.callee.member = callee_type.name

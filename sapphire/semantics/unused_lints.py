@@ -58,6 +58,7 @@ from sapphire.semantics.symbol_table import (
   RefType,
   StructType,
   Type,
+  VariableSymbol,
 )
 
 
@@ -155,6 +156,10 @@ class _UnusedAnalyzer:
     # Each scope frame maps identifier -> `_VarBinding` (tracked) or `None`
     # (untracked shadower such as a parameter, `self`, or `_`-prefixed binding).
     self.scopes: list[dict[str, _VarBinding | None]] = []
+    # Separate type namespace mirroring `Scope.types`: tracks type-alias `let`
+    # bindings independently of value-namespace shadowers while honoring
+    # generic type parameters and nested local type aliases.
+    self.type_scopes: list[dict[str, _VarBinding | None]] = []
     self.all_bindings: list[_VarBinding] = []
 
   def analyze(self) -> None:
@@ -163,12 +168,21 @@ class _UnusedAnalyzer:
     exported_locals = self._collect_exports()
 
     module_scope: dict[str, _VarBinding | None] = {}
+    module_type_scope: dict[str, _VarBinding | None] = {}
     self.scopes.append(module_scope)
-    self._register_module_vars(module_scope, exported_locals)
+    self.type_scopes.append(module_type_scope)
+    self._register_module_vars(
+      module_scope, module_type_scope, exported_locals
+    )
 
     for decl in self.program.declarations:
+      # Skip monomorphized clones appended during type checking; original
+      # templates are walked directly and foreign clones belong to other files.
+      if getattr(decl, "is_monomorphized", False):
+        continue
       self._walk_top_level_decl(decl)
 
+    self.type_scopes.pop()
     self.scopes.pop()
     self._emit_warnings()
 
@@ -203,6 +217,7 @@ class _UnusedAnalyzer:
   def _register_module_vars(
     self,
     module_scope: dict[str, _VarBinding | None],
+    module_type_scope: dict[str, _VarBinding | None],
     exported_locals: set[str],
   ) -> None:
     for decl in self.program.declarations:
@@ -215,8 +230,12 @@ class _UnusedAnalyzer:
       for name in decl.names:
         if name == "_":
           continue
+        sym = self.checker.symbol_table.lookup_current_scope(name)
+        is_type_alias = isinstance(sym, VariableSymbol) and sym.is_type_alias
         if has_host_ann or name in exported_locals or name.startswith("_"):
           module_scope[name] = None
+          if is_type_alias:
+            module_type_scope[name] = None
           continue
         binding = _VarBinding(
           name=name,
@@ -224,6 +243,8 @@ class _UnusedAnalyzer:
           kind="module",
         )
         module_scope[name] = binding
+        if is_type_alias:
+          module_type_scope[name] = binding
         self.all_bindings.append(binding)
 
   def _mark_import_used(self, name: str) -> None:
@@ -231,9 +252,18 @@ class _UnusedAnalyzer:
     if entry is not None:
       entry.used = True
 
-  def _mark_qualified_name(self, qualified: str | None) -> None:
-    if qualified and "." in qualified:
-      self._mark_import_used(qualified.split(".", 1)[0])
+  def _mark_type_used(self, name: str | None) -> None:
+    if not name:
+      return
+    if "." in name:
+      self._mark_import_used(name.split(".", 1)[0])
+      return
+    for frame in reversed(self.type_scopes):
+      if name in frame:
+        binding = frame[name]
+        if binding is not None:
+          binding.used = True
+        return
 
   def _mark_ident_used(self, name: str) -> None:
     for frame in reversed(self.scopes):
@@ -244,6 +274,30 @@ class _UnusedAnalyzer:
         return
     self._mark_import_used(name)
 
+  def _walk_impl_block(self, decl: ImplBlockNode) -> None:
+    # Target struct/trait names resolve in the enclosing module scope before
+    # impl-level generic type parameters shadow outer type aliases.
+    self._mark_type_used(decl.struct_name)
+    self._mark_type_used(decl.trait_name)
+    impl_type_params = self.checker._get_impl_type_params(decl)
+    self.type_scopes.append(dict.fromkeys(impl_type_params))
+    try:
+      for arg in decl.struct_type_args:
+        self._walk_type(arg)
+      for arg in decl.trait_type_args:
+        self._walk_type(arg)
+      for member in decl.members:
+        self._walk_func_like(
+          member.func_decl.parameters,
+          member.func_decl.return_types,
+          member.func_decl.base_initializers,
+          member.func_decl.body,
+          has_self=member.modifier != "static",
+          type_params=member.func_decl.type_params,
+        )
+    finally:
+      self.type_scopes.pop()
+
   def _walk_top_level_decl(self, decl: ASTNode) -> None:
     match decl:
       case VarDeclNode():
@@ -253,36 +307,32 @@ class _UnusedAnalyzer:
           self._walk_expr(expr)
       case StructDeclNode():
         for parent in decl.parent_names:
-          self._mark_qualified_name(parent)
-        for field in decl.fields:
-          self._walk_type(field.field_type)
-          self._walk_expr(field.default_expr)
+          self._mark_type_used(parent)
+        self.type_scopes.append(dict.fromkeys(decl.type_params))
+        try:
+          for field in decl.fields:
+            self._walk_type(field.field_type)
+            self._walk_expr(field.default_expr)
+        finally:
+          self.type_scopes.pop()
       case EnumDeclNode():
         pass
       case TraitDeclNode():
-        for member in decl.members:
-          self._walk_func_like(
-            member.parameters,
-            member.return_types,
-            [],
-            member.body,
-            has_self=True,
-          )
+        self.type_scopes.append(dict.fromkeys(decl.type_params))
+        try:
+          for member in decl.members:
+            self._walk_func_like(
+              member.parameters,
+              member.return_types,
+              [],
+              member.body,
+              has_self=True,
+              type_params=member.type_params,
+            )
+        finally:
+          self.type_scopes.pop()
       case ImplBlockNode():
-        self._mark_qualified_name(decl.struct_name)
-        self._mark_qualified_name(decl.trait_name)
-        for arg in decl.struct_type_args:
-          self._walk_type(arg)
-        for arg in decl.trait_type_args:
-          self._walk_type(arg)
-        for member in decl.members:
-          self._walk_func_like(
-            member.func_decl.parameters,
-            member.func_decl.return_types,
-            member.func_decl.base_initializers,
-            member.func_decl.body,
-            has_self=member.modifier != "static",
-          )
+        self._walk_impl_block(decl)
       case FuncDeclNode():
         self._walk_func_like(
           decl.parameters,
@@ -290,6 +340,7 @@ class _UnusedAnalyzer:
           decl.base_initializers,
           decl.body,
           has_self=False,
+          type_params=decl.type_params,
         )
 
   def _walk_func_like(
@@ -300,34 +351,39 @@ class _UnusedAnalyzer:
     body: BlockNode | None,
     *,
     has_self: bool,
+    type_params: list[str] | None = None,
   ) -> None:
-    for p in parameters:
-      self._walk_type(p.param_type)
-      self._walk_expr(p.default_expr)
-    for rt in return_types:
-      self._walk_type(rt)
-
-    param_scope: dict[str, _VarBinding | None] = {}
-    if has_self:
-      param_scope["self"] = None
-    for p in parameters:
-      param_scope[p.name] = None
-
-    self.scopes.append(param_scope)
+    self.type_scopes.append(dict.fromkeys(type_params or []))
     try:
-      for init_call in base_initializers:
-        self._walk_base_initializer(init_call)
-      if body is not None:
-        self._walk_block(body)
+      for p in parameters:
+        self._walk_type(p.param_type)
+        self._walk_expr(p.default_expr)
+      for rt in return_types:
+        self._walk_type(rt)
+
+      param_scope: dict[str, _VarBinding | None] = {}
+      if has_self:
+        param_scope["self"] = None
+      for p in parameters:
+        param_scope[p.name] = None
+
+      self.scopes.append(param_scope)
+      try:
+        for init_call in base_initializers:
+          self._walk_base_initializer(init_call)
+        if body is not None:
+          self._walk_block(body)
+      finally:
+        self.scopes.pop()
     finally:
-      self.scopes.pop()
+      self.type_scopes.pop()
 
   def _walk_base_initializer(self, call: CallNode) -> None:
     # Base initializers like `: mod.Parent(x)` reference parent types in
     # callee position (never shadowed by local parameters) while their
     # arguments are normal expressions in parameter scope.
     if isinstance(call.callee, IdentifierNode):
-      self._mark_qualified_name(call.callee.name)
+      self._mark_type_used(call.callee.name)
     elif isinstance(call.callee, MemberAccessNode):
       root = call.callee.receiver
       while isinstance(root, MemberAccessNode):
@@ -339,10 +395,12 @@ class _UnusedAnalyzer:
 
   def _walk_block(self, block: BlockNode) -> None:
     self.scopes.append({})
+    self.type_scopes.append({})
     try:
       for stmt in block.statements:
         self._walk_stmt(stmt)
     finally:
+      self.type_scopes.pop()
       self.scopes.pop()
 
   def _bind_local_var(
@@ -352,18 +410,25 @@ class _UnusedAnalyzer:
     kind: str,
     *,
     binding_type: Type | None = None,
+    is_type_alias: bool = False,
   ) -> None:
     frame = self.scopes[-1]
     if name == "_" or name.startswith("_"):
       frame[name] = None
+      if is_type_alias:
+        self.type_scopes[-1][name] = None
       return
-    if _type_has_destructor(binding_type, self.checker.symbol_table):
+    if not is_type_alias and _type_has_destructor(
+      binding_type, self.checker.symbol_table
+    ):
       # Locals holding RAII destructor types run cleanup on scope exit even
       # without explicit subsequent reads (e.g. scope guards/handles).
       frame[name] = None
       return
     binding = _VarBinding(name=name, node=span_node, kind=kind)
     frame[name] = binding
+    if is_type_alias:
+      self.type_scopes[-1][name] = binding
     self.all_bindings.append(binding)
 
   def _walk_header_binding(self, binding: HeaderBindingNode) -> None:
@@ -394,6 +459,7 @@ class _UnusedAnalyzer:
     for expr in stmt.exprs:
       self._walk_expr(expr)
     span_map = {bs.name: bs.span for bs in stmt.binding_spans}
+    type_alias_bindings = self.checker.context.type_alias_bindings
     for idx, name in enumerate(stmt.names):
       b_type = _resolve_var_binding_type(self.checker, stmt, idx, name)
       self._bind_local_var(
@@ -401,6 +467,7 @@ class _UnusedAnalyzer:
         _node_for_span(span_map.get(name), stmt),
         "local",
         binding_type=b_type,
+        is_type_alias=(stmt, name) in type_alias_bindings,
       )
 
   def _walk_if_stmt(self, stmt: IfNode) -> None:
@@ -493,13 +560,17 @@ class _UnusedAnalyzer:
           stmt.base_initializers,
           stmt.body,
           has_self=False,
+          type_params=stmt.type_params,
         )
 
   def _walk_scoped_expr(self, expr: ASTNode) -> None:
     """Walks composite expressions that introduce scopes or type references."""
     match expr:
       case StructInitializerNode():
-        self._mark_qualified_name(expr.struct_name)
+        orig_name = self.checker.context.original_monomorphized_names.get(
+          expr, expr.struct_name
+        )
+        self._mark_type_used(orig_name)
         for ta in expr.type_args:
           self._walk_type(ta)
         for field_arg in expr.fields:
@@ -510,10 +581,12 @@ class _UnusedAnalyzer:
         self._walk_expr(expr.arena_expr)
         if expr.initializer_block is not None:
           self.scopes.append({"self": None})
+          self.type_scopes.append({})
           try:
             for stmt in expr.initializer_block:
               self._walk_stmt(stmt)
           finally:
+            self.type_scopes.pop()
             self.scopes.pop()
       case LambdaNode():
         for p in expr.parameters:
@@ -541,7 +614,12 @@ class _UnusedAnalyzer:
     if expr is None:
       return
     match expr:
-      case IdentifierNode() | MoveNode():
+      case IdentifierNode():
+        orig_name = self.checker.context.original_monomorphized_names.get(
+          expr, expr.name
+        )
+        self._mark_ident_used(orig_name)
+      case MoveNode():
         self._mark_ident_used(expr.name)
       case CopyNode() | UnaryOpNode():
         self._walk_expr(expr.expr)
@@ -590,7 +668,7 @@ class _UnusedAnalyzer:
       return
     match type_node:
       case BasicTypeNode():
-        self._mark_qualified_name(type_node.name)
+        self._mark_type_used(type_node.name)
         for ta in type_node.type_args:
           self._walk_type(ta)
       case OptionalTypeNode():
@@ -599,7 +677,7 @@ class _UnusedAnalyzer:
         self._walk_type(type_node.element_type)
         if type_node.size_expr:
           if "." in type_node.size_expr:
-            self._mark_qualified_name(type_node.size_expr)
+            self._mark_import_used(type_node.size_expr.split(".", 1)[0])
           else:
             self._mark_ident_used(type_node.size_expr)
       case MapTypeNode():

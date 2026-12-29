@@ -76,12 +76,12 @@ class TestTypeCheckerModules(TypeCheckerTestBase, unittest.TestCase):
       func rectangle(mode: String, x: float, y: float, w: float, h: float);
     }
 
-    struct LoveEngine {
+    struct Love {
       var graphics: Graphics;
     }
 
     @extern("love")
-    var love: LoveEngine;
+    var love: Love;
 
     func main() {
       love.graphics.rectangle(mode = "fill", x = 10.0, y = 20.0, w = 100.0, h = 50.0);
@@ -94,12 +94,12 @@ class TestTypeCheckerModules(TypeCheckerTestBase, unittest.TestCase):
       func rectangle(mode: String, x: float, y: float, w: float, h: float);
     }
 
-    struct LoveEngine {
+    struct Love {
       var graphics: Graphics;
     }
 
     @extern("love")
-    var love: LoveEngine;
+    var love: Love;
 
     func main() {
       love.graphics.rectangle(mode = 123, x = 10.0, y = 20.0, w = 100.0, h = 50.0);
@@ -114,12 +114,12 @@ class TestTypeCheckerModules(TypeCheckerTestBase, unittest.TestCase):
       func rectangle(mode: String);
     }
 
-    struct LoveEngine {
+    struct Love {
       var graphics: Graphics;
     }
 
     @extern("love")
-    var love: LoveEngine;
+    var love: Love;
 
     func main() {
       love.graphics.non_existent();

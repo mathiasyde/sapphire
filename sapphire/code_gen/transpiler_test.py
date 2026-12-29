@@ -377,7 +377,7 @@ class TranspilerHygieneTest(unittest.TestCase):
               "import lib.love2d.love2d;\n"
               "import sub.render;\n"
               "@extern\n"
-              "var love: love2d.LoveEngine;\n"
+              "var love: love2d.Love;\n"
               "export { compute }\n"
               "func compute(): int {\n"
               "  let mode = enums.DrawMode.Fill;\n"

@@ -714,7 +714,7 @@ class MemberAccessVisitorMixin(_TypeCheckerBase):
 
   def _is_extern_receiver(self, expr: ASTNode) -> bool:
     """Returns True if *expr* is rooted at an `@extern` host variable
-    (e.g. `love.graphics` on `@extern var love: LoveEngine`).
+    (e.g. `love.graphics` on `@extern var love: Love`).
     """
     curr: ASTNode | None = expr
     while isinstance(curr, (MemberAccessNode, IndexExprNode)):

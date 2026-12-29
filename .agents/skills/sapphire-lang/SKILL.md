@@ -539,14 +539,14 @@ var elite_goblin = clone base_goblin {
   Python/Lua module with `@extern("module.path")`:
   ```sapphire
   @extern
-  var love: love2d.LoveEngine;
+  var love: love2d.Love;
 
   @extern("my_host_mock")
   var host_mock: HostMock;
   ```
 
 ### Love2D bindings (`sapphire/lib/love2d/`) and trait rules
-- **Subsystems on `LoveEngine`**: `audio`, `data`, `event`, `filesystem`,
+- **Subsystems on `Love`**: `audio`, `data`, `event`, `filesystem`,
   `graphics`, `image`, `joystick`, `keyboard`, `math`, `mouse`, `physics`,
   `sound`, `system`, `timer`, `touch`, and `window` (plus `lib.love2d.conf`
   exporting `LoveConfig` / `WindowConfig` / `AudioConfig` / `ModulesConfig` for
@@ -582,7 +582,7 @@ var elite_goblin = clone base_goblin {
   opts.quad` and call `drawImageAt` / `drawCanvasAt` when `quad` is `none`.
 - **Headless mocking**: Because `lib.love2d` traits are `@extern trait`s
   (cannot be implemented by user structs), mock Love2D in headless Lua tests
-  via `@extern("my_love_mock")` returning a `love2d.LoveEngine` table.
+  via `@extern("my_love_mock")` returning a `love2d.Love` table.
 
 ## 7. Testing with `std.testing`
 

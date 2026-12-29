@@ -302,8 +302,8 @@ Lua 5.1 / Love2D game packages.
   buttons/axes, raw axes/hats, mappings, and haptic vibration.
 * `lib.love2d.keyboard`: Key and scancode polling, key repeat, and text-input
   controls.
-* `lib.love2d.love2d`: Master engine binding exporting `LoveEngine` (bound via
-  `@extern var love: love2d.LoveEngine;`).
+* `lib.love2d.love2d`: Master framework binding exporting `Love` (bound via
+  `@extern var love: love2d.Love;`).
 * `lib.love2d.math`: `RandomGenerator`, `Transform`, `BezierCurve`, `Math`
   noise, polygon triangulation/convexity, and byte/gamma color helpers.
 * `lib.love2d.mouse`: `Cursor` and `Mouse` traits for cursor management, system
@@ -328,7 +328,7 @@ import lib.love2d.graphics;
 import lib.love2d.love2d;
 
 @extern
-var love: love2d.LoveEngine;
+var love: love2d.Love;
 
 @export("love.draw")
 func draw() {

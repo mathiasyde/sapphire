@@ -782,12 +782,12 @@ class TestPythonTranspiler(unittest.TestCase):
       func setColor(r: float);
     }
 
-    struct LoveEngine {
+    struct Love {
       var graphics: Graphics;
     }
 
     @extern("love")
-    var love: LoveEngine;
+    var love: Love;
 
     @export("love.update")
     func update(dt: float) {

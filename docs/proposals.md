@@ -1150,7 +1150,7 @@ evaluation`** (still weighing whether the change is worth adding), and
   ([Host interop & Love2D](host_interop.md),
   [SPEC.md](SPEC.md#host-runtime-interoperability-and-annotations)) target
   dynamic host runtimes (Lua globals and Python modules): `@extern` attaches to
-  typed variable declarations (`@extern var love: LoveEngine;`), `@export`
+  typed variable declarations (`@extern var love: Love;`), `@export`
   renames exported callbacks or trait methods, and top-level `func`
   declarations require a body. The Phase 2 native backend
   ([Roadmap and native backend](roadmap.md#c-abi-interoperability-and-standalone-targets))

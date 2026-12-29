@@ -20,7 +20,7 @@ import lib.love2d.graphics;
 import lib.love2d.love2d;
 
 @extern
-var love: love2d.LoveEngine;
+var love: love2d.Love;
 
 // Tune these constants and save while running `--dev` to watch live reload:
 let HERO_SPEED = 260.0;

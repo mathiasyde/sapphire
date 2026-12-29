@@ -1123,7 +1123,7 @@ class SapphireCLITest(unittest.TestCase):
               "import lib.love2d.enums;\n"
               "import lib.love2d.love2d;\n"
               "@extern\n"
-              "var love: love2d.LoveEngine;\n"
+              "var love: love2d.Love;\n"
               '@export("love.load")\n'
               "func load() {\n"
               "  let _m = enums.DrawMode.Fill;\n"

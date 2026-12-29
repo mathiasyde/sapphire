@@ -545,12 +545,12 @@ class TestLuaTranspiler(unittest.TestCase):
       func setColor(r: float);
     }
 
-    struct LoveEngine {
+    struct Love {
       var graphics: Graphics;
     }
 
     @extern
-    var love: LoveEngine;
+    var love: Love;
 
     @extern("host.mod")
     var host_mod: Graphics;
@@ -2731,7 +2731,7 @@ class TestLuaTranspiler(unittest.TestCase):
     import lib.love2d.love2d;
 
     @extern
-    var love: love2d.LoveEngine;
+    var love: love2d.Love;
 
     func load_fonts(): graphics.Font, graphics.Font {
       let f1 = love.graphics.newFontSized(16);
@@ -2750,7 +2750,7 @@ class TestLuaTranspiler(unittest.TestCase):
     import lib.love2d.love2d;
 
     @extern
-    var love: love2d.LoveEngine;
+    var love: love2d.Love;
 
     func inspect_joysticks(): int {
       let count = love.joystick.getJoystickCount();
@@ -3888,7 +3888,7 @@ class TestSharedFixtures(unittest.TestCase):
     import lib.love2d.love2d;
 
     @extern
-    var love: love2d.LoveEngine;
+    var love: love2d.Love;
 
     var loaded_sum: int = 0;
 

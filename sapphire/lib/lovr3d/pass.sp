@@ -15,6 +15,6 @@ trait Pass {
     ax: float,
     ay: float,
     az: float,
-    style: enums.DrawMode
+    style: enums.DrawStyle
   );
 }

@@ -1,8 +1,8 @@
 export {
-  DrawMode
+  DrawStyle
 }
 
-enum DrawMode {
+enum DrawStyle {
   Fill = "fill",
   Line = "line",
 }

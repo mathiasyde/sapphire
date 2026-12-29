@@ -1512,6 +1512,55 @@ class SapphireCLITest(unittest.TestCase):
     self.assertEqual(payload["warnings"][1]["code"], "W_UNUSED_VARIABLE")
     self.assertEqual(payload["warnings"][1]["tags"], ["unnecessary"])
 
+    # 3. `--deny-warnings` fails in both text and JSON modes when warnings exist
+    deny_json = io.StringIO()
+    with (
+      patch.object(
+        sys, "argv", ["sapphire", "check", unused_sp, "--json", "--deny-warnings"]
+      ),
+      redirect_stdout(deny_json),
+      self.assertRaises(SystemExit) as cm_json,
+    ):
+      main()
+    self.assertEqual(cm_json.exception.code, 1)
+    deny_payload = json.loads(deny_json.getvalue())
+    self.assertFalse(deny_payload["ok"])
+    self.assertEqual(len(deny_payload["warnings"]), 2)
+
+    deny_err = io.StringIO()
+    with (
+      patch.object(
+        sys, "argv", ["sapphire", "check", unused_sp, "--deny-warnings"]
+      ),
+      redirect_stdout(io.StringIO()),
+      redirect_stderr(deny_err),
+      self.assertRaises(SystemExit) as cm_txt,
+    ):
+      main()
+    self.assertEqual(cm_txt.exception.code, 1)
+    self.assertIn("--deny-warnings", deny_err.getvalue())
+
+    # 4. `sapphire explain` resolves WarningCode entries and lists them
+    exp_out = io.StringIO()
+    with (
+      patch.object(sys, "argv", ["sapphire", "explain", "W_DOUBLE_MAP_LOOKUP"]),
+      redirect_stdout(exp_out),
+      self.assertRaises(SystemExit) as cm_exp,
+    ):
+      main()
+    self.assertEqual(cm_exp.exception.code, 0)
+    self.assertIn("W_DOUBLE_MAP_LOOKUP", exp_out.getvalue())
+
+    list_out = io.StringIO()
+    with (
+      patch.object(sys, "argv", ["sapphire", "explain", "--list"]),
+      redirect_stdout(list_out),
+      self.assertRaises(SystemExit) as cm_list,
+    ):
+      main()
+    self.assertEqual(cm_list.exception.code, 0)
+    self.assertIn("W_UNCONDITIONAL_RECURSION", list_out.getvalue())
+
 
 if __name__ == "__main__":
   unittest.main()

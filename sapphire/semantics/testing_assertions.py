@@ -296,9 +296,12 @@ def _warn_unidiomatic_bool_assertion(
     if isinstance(callee_node.receiver, IdentifierNode)
     else ""
   )
+  from sapphire.common.error_codes import WarningCode
+
   checker.warning(
     f"Unidiomatic assertion '{member}' with '{bin_expr.op}' comparison.",
     node=call_node,
+    code=str(WarningCode.W_UNIDIOMATIC_TEST_ASSERT),
     hint=(
       f"Use '{recv_prefix}{suggested}(...)' for clearer failure diagnostics."
     ),

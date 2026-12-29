@@ -77,14 +77,16 @@ and a tight compile-and-test loop:
    the agent starts with exact syntax, borrowing rules, and idioms instead of
    guessing from neighboring languages.
 2. **Type-check with JSON diagnostics after edits**: Run `sapphire check` with
-   `--json` so the agent receives structured file, line, column, and error
-   messages without parsing prose (and use `sapphire explain <CODE>` for full
-   rationales and fix patterns):
+   `--json` (and `--deny-warnings` to gate on performance and idiom lints) so
+   the agent receives structured file, line, column, code, hint, and message
+   fields without parsing prose. Use `sapphire explain <CODE>` for full
+   rationales and fix patterns on both error (`E_*`) and warning (`W_*`) codes:
 
    ```bash
-   sapphire check path/to/file.sp --json
-   sapphire check path/to/file.sp -t lua --json
+   sapphire check path/to/file.sp --json --deny-warnings
+   sapphire check path/to/file.sp -t lua --json --deny-warnings
    sapphire explain E_FROZEN_LVALUE
+   sapphire explain W_COPY_WRITEBACK
    ```
 
 3. **Verify behavior with native tests**: Run the built-in test runner against

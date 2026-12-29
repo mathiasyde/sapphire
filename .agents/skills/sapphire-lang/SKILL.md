@@ -11,7 +11,8 @@ description: >-
 # Sapphire language reference
 
 Sapphire is a statically typed general-purpose programming language that
-compiles to Python (default) and Lua 5.1 / Love2D. It features zero-overhead
+compiles to Python (default), Lua 5.1 / Love2D, and standalone Native
+executables / LLVM 18 IR (`-t native`, `-t llvm`). It features zero-overhead
 static structural delegation, trait-based polymorphism, prototypal delegation
 with Copy-on-Write (`proto`/`clone` in `Arena`), a lifetime-annotation-free
 local borrow checker, compile-time null safety, exhaustive pattern matching,
@@ -20,6 +21,38 @@ and stackless coroutines (`Coroutine<T>`).
 For full specifications and formatting rules, see
 [docs/SPEC.md](../../../docs/SPEC.md) and
 [docs/style_guide.md](../../../docs/style_guide.md).
+
+## 0. Rosetta Stone & agent verification loop
+
+Quick translation from Rust, Swift, Python, and Lua muscle memory:
+
+| Foreign habit | Idiomatic Sapphire |
+| :--- | :--- |
+| `nil` / `None` / `null` | `none` |
+| `if let x = opt` / `let var x` | `if let x ?= opt` / `if var x ?= opt` |
+| `.len()` / `len(x)` / `.is_empty()` | `.size()` / `.empty()` |
+| `.append(v)` / `.delete(k)` | `.push(v)` / `.remove(k)` |
+| `map.get_mut(k)` / `m.get(k) ?? {}` | `if var v ?= map.get(k) { ... }` |
+| `arr = arr.sort()` / `.filter()` | `arr.sort(in_place = true);` |
+| `out += chunk` in a loop | `parts.push(chunk);` + `parts.join("")` |
+| `Child as Parent` | `trait` + `impl Trait for Child` |
+| `super.m()` / `self.m()` in override | `Parent.m(self, ...)` |
+| `match` value block / wildcard | `yield <expr>;`, `->`, trailing `,`, `... ->` |
+| `if let x ?= opt { x.f(); }` | `opt?.f();` (or `let _ = opt?.f();`) |
+| `var x = 1;` never mutated | `let x = 1;` (`var` only when mutated) |
+
+**Agent verification loop** (run after every edit):
+
+1. Check types and lints with strict JSON diagnostics:
+   `sapphire check path/to/file.sp --json --deny-warnings`
+   (and `-t lua` / `-t native` as needed). Fix **both** `errors` and
+   `warnings`—do not stop on `"ok": true` if warnings remain.
+2. When you hit an unfamiliar `E_*` or `W_*` code, run
+   `sapphire explain <CODE>` for the exact rule and fix pattern instead of
+   blindly inserting `copy`.
+3. Run native tests across shipped backends:
+   `sapphire test path/to/file_test.sp` and
+   `sapphire test path/to/file_test.sp -t lua`.
 
 ## 1. Formatting and style rules (`style_guide.md`)
 
@@ -174,7 +207,15 @@ referenced (mutably or immutably, including as `self`) in the same call.
     `.to_float()`, `.to_bool()` returning optionals).
   - Struct up-casting (`enemy as Character` is strictly prohibited; use traits).
 
-### Collections and standard library
+### Strings, collections, and standard library
+- **Strings (`String`)**: Immutable UTF-8 reference type (passed by constant
+  reference; implicitly copyable).
+  - Methods: `.size()`, `.empty()`, `.lower()`, `.upper()`,
+    `.strip(chars = none)`, `.split(sep = none)`, `.contains(sub)`,
+    `.starts_with(prefix)`, `.ends_with(suffix)`,
+    `.find(sub, start = 0, reverse = false)` (returns `int?`),
+    `.slice(start, end = none)`, `.to_int(radix = 10)` (`int?`),
+    `.to_float()` (`float?`), `.to_bool()` (`bool?`), plus `String.from(v)`.
 - **Arrays (`[T]`, fixed-size `[T; N]`, or legacy `Array<T>`)**: 0-indexed.
   `arr[i]` panics and `arr.get(i)` returns `none` for indices `< 0` or
   `>= size()`; `.slice()`, `.insert()`, `.remove()`, and `.swap()` wrap
@@ -619,6 +660,38 @@ impl testing.TestCase for MathTestSuite {
   `for x in range(width)`), and accumulate per-pass counts in a local `var`
   (writing back to a map key once after the loop) instead of reading and
   writing a map entry on every iteration.
+- **Anti-pattern pairs (avoid → prefer)**:
+  ```sapphire
+  // 1. Pruning an outer map while an unwrap borrow is live:
+  // Avoid: if var row ?= grid.get(k) { row.remove(x); grid.remove(k); }
+  var is_empty = false;
+  if var row ?= grid.get(k) {
+    row.remove(x);
+    is_empty = row.empty();
+  }
+  if is_empty { grid.remove(k); }
+
+  // 2. Parent/child call-site overlap:
+  // Avoid: update_unit(store.units[i], store);
+  update_unit_at(i, store);  // pass (index, var store) or disjoint fields
+
+  // 3. Ancestor dispatch inside a child trait impl:
+  // Avoid: impl Target for Player { func height(): float { return self.height(); } }
+  impl Target for Player {
+    func height(): float { return Character.height(self); }
+  }
+
+  // 4. Escaping closure capturing a local struct:
+  // Avoid: return () -> { store.draw(); };  // E_BORROW_ESCAPE
+  // Prefer: define a behavioral `trait Drawer { func draw(); }` for `Store`.
+
+  // 5. Loop string concatenation & in-place array transforms:
+  // Avoid: var s = ""; for x in xs { s += x; }  /  arr = arr.sort();
+  var parts: [String] = [];
+  for x in xs { parts.push(x); }
+  let joined = parts.join("");
+  arr.sort(in_place = true);
+  ```
 - **Measuring performance in Love2D & LuaJIT**: Time hot paths with
   `love.timer.getTime()` (or FFI `clock_gettime` in headless `luajit`), inspect
   JIT compilation ratios and line hotspots with `luajit -jp=vlF` (`jit.p`), and

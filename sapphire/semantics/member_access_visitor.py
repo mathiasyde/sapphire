@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from sapphire.common.diagnostics import format_did_you_mean_hint
+from sapphire.common.diagnostics import format_builtin_member_hint
 from sapphire.parser.ast import (
   ASTNode,
   IdentifierNode,
@@ -190,11 +190,11 @@ class MemberAccessVisitorMixin(_TypeCheckerBase):
     *,
     noun: str = "member",
   ) -> Type:
-    """Reports a missing field/method with an optional typo suggestion."""
+    """Reports a missing field/method with an optional typo or synonym hint."""
     self.error(
       f"{owner_desc} has no {noun} '{member}'.",
       node=node,
-      hint=format_did_you_mean_hint(member, candidates),
+      hint=format_builtin_member_hint(owner_desc, member, candidates),
     )
     return PrimitiveType("none")
 

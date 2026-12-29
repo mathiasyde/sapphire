@@ -135,7 +135,15 @@ class ExprVisitorMixin(LambdaAndInitMixin):
           hint="Sapphire uses 'none' for empty optional values.",
         )
       else:
-        self.error(f"Undefined identifier '{node.name}'.", node=node)
+        # Offer recovery hints for common foreign-language bare identifiers
+        # such as `len`, `str`, `True`, or `False`.
+        from sapphire.common.diagnostics import format_cross_language_ident_hint
+
+        self.error(
+          f"Undefined identifier '{node.name}'.",
+          node=node,
+          hint=format_cross_language_ident_hint(node.name),
+        )
       return ErrorType()
     if isinstance(sym, VariableSymbol):
       if (
